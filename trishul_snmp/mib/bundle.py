@@ -33,6 +33,10 @@ class MibBundle:
         """Render a resolved OID match using user-facing symbolic display policy."""
         return self._registry.display_symbolic_from_match(match)
 
+    def display_match(self, match: OidMatch) -> OidMatch:
+        """Normalize *match* using scalar .0 display resolution policy."""
+        return self._registry.display_match(match)
+
     def resolve(self, target: str) -> tuple[int, ...]:
         """Resolve MODULE::symbol[.suffix] to a numeric OID tuple."""
         return self._registry.resolve_symbolic(target)
@@ -88,6 +92,8 @@ class MibBundle:
         limit: int = 100,
     ) -> list[MibNode]:
         """Case-insensitive substring search over node names and descriptions."""
+        if limit <= 0:
+            return []
         needle = query.lower()
         results: list[MibNode] = []
         for mod_name, mod_record in self._registry.modules.items():

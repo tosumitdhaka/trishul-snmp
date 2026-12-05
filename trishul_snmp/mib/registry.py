@@ -23,9 +23,17 @@ _SUPPORTED_SCHEMA_VERSION = "1.1"
 def _schema_version_key(value: str) -> tuple[int, ...]:
     """Parse a dotted numeric schema version into a comparable tuple."""
     parts = value.split(".")
-    if not parts or any(not part.isdigit() for part in parts):
+    if not parts or any(not (part.isascii() and part.isdigit()) for part in parts):
         raise ValueError(f"invalid schema version: {value!r}")
     return tuple(int(part) for part in parts)
+
+
+def _schema_version_lte(left: tuple[int, ...], right: tuple[int, ...]) -> bool:
+    """Compare dotted version tuples after zero-padding to equal length."""
+    width = max(len(left), len(right))
+    padded_left = left + (0,) * (width - len(left))
+    padded_right = right + (0,) * (width - len(right))
+    return padded_left <= padded_right
 
 
 def validate_schema_version(
@@ -58,7 +66,7 @@ def validate_schema_version(
             path=path,
         ) from exc
 
-    if version_key <= _schema_version_key(_SUPPORTED_SCHEMA_VERSION):
+    if _schema_version_lte(version_key, _schema_version_key(_SUPPORTED_SCHEMA_VERSION)):
         return normalized
 
     producer_note = f" (producer_version {producer_version})" if producer_version else ""
@@ -80,30 +88,26 @@ def parse_oid(value: str | Sequence[int]) -> OID:
         text = value.strip()
         if not text:
             raise InvalidOidError("OID cannot be empty")
-        text = text.lstrip(".")
+        text = text.removeprefix(".")
         if not text:
             raise InvalidOidError("OID cannot be empty")
         parts = text.split(".")
-        try:
-            oid = tuple(int(part) for part in parts)
-        except ValueError as exc:
-            raise InvalidOidError(f"OID contains a non-numeric arc: {value}") from exc
-        if any(arc < 0 for arc in oid):
-            raise InvalidOidError(f"OID contains a negative arc: {value}")
-        return oid
+        if not all(part.isascii() and part.isdigit() for part in parts):
+            raise InvalidOidError(f"OID contains a non-numeric arc: {value}")
+        return tuple(int(part) for part in parts)
 
     oid = tuple(value)
     if not oid:
         raise InvalidOidError("OID cannot be empty")
-    if any(not isinstance(arc, int) or arc < 0 for arc in oid):
+    if any(not isinstance(arc, int) or isinstance(arc, bool) or arc < 0 for arc in oid):
         raise InvalidOidError(f"OID contains a non-integer or negative arc: {value}")
     return oid
 
 
 def is_numeric_oid_text(value: str) -> bool:
     """Return True when *value* is a dotted numeric OID."""
-    text = value.strip().lstrip(".")
-    return bool(text) and all(part.isdigit() for part in text.split("."))
+    text = value.strip().removeprefix(".")
+    return bool(text) and all(part.isascii() and part.isdigit() for part in text.split("."))
 
 
 def parse_symbolic_target(target: str) -> tuple[str, str, OID]:
@@ -146,6 +150,16 @@ class NodeValueMetadata:
     syntax: str | None
 
 
+def _node_precedence_key(node: MibNode) -> tuple[int, str, str]:
+    """Deterministic precedence for duplicate OIDs.
+
+    Prefer OBJECT-TYPE and NOTIFICATION-TYPE over OBJECT IDENTIFIER (and other
+    structural nodes), breaking ties lexicographically by (module, name).
+    """
+    rank = 0 if node.object_type in ("OBJECT-TYPE", "NOTIFICATION-TYPE") else 1
+    return (rank, node.module, node.name)
+
+
 class MibRegistry:
     """In-memory indexes over loaded MIB modules."""
 
@@ -164,7 +178,9 @@ class MibRegistry:
         for module in self._modules.values():
             for node in module.iter_nodes():
                 self._symbol_index[(module.module, node.name)] = node
-                self._exact_oid_index[node.oid] = node
+                existing = self._exact_oid_index.get(node.oid)
+                if existing is None or _node_precedence_key(node) < _node_precedence_key(existing):
+                    self._exact_oid_index[node.oid] = node
             for type_record in module.types.values():
                 self._type_index[(module.module, type_record.name)] = type_record
 
@@ -235,6 +251,10 @@ class MibRegistry:
         """Render *match* using user-facing symbolic display policy."""
         return self._display_match(match).symbolic
 
+    def display_match(self, match: OidMatch) -> OidMatch:
+        """Normalize *match* using scalar .0 display resolution policy."""
+        return self._display_match(match)
+
     def resolve_type(self, module: str, type_name: str) -> MibTypeRecord | None:
         """Return a type record from the local module or imported modules."""
         direct = self._type_index.get((module, type_name))
@@ -263,7 +283,7 @@ class MibRegistry:
         ``up(1)``-style values without re-reading raw MIB files.
         """
         try:
-            match = self.lookup_oid(value)
+            match = self._display_match(self.lookup_oid(value))
         except UnknownOidError:
             return None
         node = self._symbol_index.get((match.module, match.symbol))
@@ -275,7 +295,10 @@ class MibRegistry:
         entry = self._oid_index.get(oid)
         if entry is None:
             return None
-        return self._symbol_index.get((entry.module, entry.symbol))
+        node = self._symbol_index.get((entry.module, entry.symbol))
+        if node is None or node.oid != oid:
+            return None
+        return node
 
     def _display_match(self, match: OidMatch) -> OidMatch:
         if (
@@ -450,20 +473,38 @@ def _normalize_node_oid(
     path: Path,
 ) -> OID:
     if oid_path is not None:
-        if not isinstance(oid_path, list) or not all(
-            isinstance(arc, int) and arc >= 0 for arc in oid_path
+        if (
+            not isinstance(oid_path, list)
+            or not oid_path
+            or not all(
+                isinstance(arc, int) and not isinstance(arc, bool) and arc >= 0 for arc in oid_path
+            )
         ):
             raise BundleValidationError(f"Node {name!r} has an invalid oid_path", path=path)
         oid = tuple(oid_path)
-        if oid_value is not None and isinstance(oid_value, str) and parse_oid(oid_value) != oid:
-            raise BundleValidationError(
-                f"Node {name!r} has inconsistent oid and oid_path values",
-                path=path,
-            )
+        if oid_value is not None and isinstance(oid_value, str):
+            try:
+                parsed_oid_value = parse_oid(oid_value)
+            except InvalidOidError as exc:
+                raise BundleValidationError(
+                    f"Node {name!r} has invalid oid {oid_value!r}: {exc}",
+                    path=path,
+                ) from exc
+            if parsed_oid_value != oid:
+                raise BundleValidationError(
+                    f"Node {name!r} has inconsistent oid and oid_path values",
+                    path=path,
+                )
         return oid
 
     if isinstance(oid_value, str):
-        return parse_oid(oid_value)
+        try:
+            return parse_oid(oid_value)
+        except InvalidOidError as exc:
+            raise BundleValidationError(
+                f"Node {name!r} has invalid oid {oid_value!r}: {exc}",
+                path=path,
+            ) from exc
 
     raise BundleValidationError(f"Node {name!r} is missing both oid_path and oid", path=path)
 
