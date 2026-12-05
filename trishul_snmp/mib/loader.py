@@ -161,10 +161,7 @@ def _load_oid_index(path: Path) -> dict[OID, _OidIndexEntry]:
     if not isinstance(payload, dict):
         raise BundleValidationError("OID index must be a JSON object", path=path)
 
-    if "oids" in payload:
-        raw_index = payload["oids"]
-    else:
-        raw_index = payload
+    raw_index = payload.get("oids", payload)
 
     if not isinstance(raw_index, dict):
         raise BundleValidationError("OID index entries must be a JSON object", path=path)

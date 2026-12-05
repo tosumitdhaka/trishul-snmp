@@ -7,7 +7,7 @@ from pathlib import Path
 
 from trishul_snmp.mib.models import MibModuleRecord, MibNode, MibTypeRecord
 from trishul_snmp.mib.registry import MibRegistry, NodeValueMetadata
-from trishul_snmp.types import OidMatch
+from trishul_snmp.types import OID, OidMatch
 
 
 class MibBundle:
@@ -45,6 +45,10 @@ class MibBundle:
         """Find the closest known object for *oid*."""
         return self._registry.lookup_oid(oid)
 
+    def _lookup_validated_oid(self, oid: OID) -> OidMatch:
+        """Internal fast path for already-validated OID tuples."""
+        return self._registry._lookup_validated_oid(oid)
+
     def lookup_metadata(self, oid: str | Sequence[int]) -> NodeValueMetadata | None:
         """Resolve value-rendering metadata (enums/units) for the object owning *oid*."""
         return self._registry.lookup_metadata(oid)
@@ -56,6 +60,10 @@ class MibBundle:
     def resolve_node(self, module: str, symbol: str) -> MibNode | None:
         """Resolve an exact object or notification record."""
         return self._registry.resolve_node(module, symbol)
+
+    def reverse_enum_map(self, module: str, symbol: str) -> Mapping[int, str]:
+        """Return a cached reverse integer→label enum map for *(module, symbol)*."""
+        return self._registry.reverse_enum_map(module, symbol)
 
     def iter_objects(
         self,
