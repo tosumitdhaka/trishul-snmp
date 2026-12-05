@@ -5,9 +5,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from trishul_snmp.errors import ProtocolError
-from trishul_snmp.wire.asn1 import _decode_signed_integer
+from trishul_snmp.wire.asn1 import _decode_signed_integer, _encode_signed_integer
 from trishul_snmp.wire.ber import decode_tlv, encode_tlv, expect_end
-from trishul_snmp.wire.pdu import Pdu, PduType, decode_pdu, encode_pdu
+from trishul_snmp.wire.pdu import Pdu, PduType, decode_pdu_from, encode_pdu
 
 _SEQUENCE_TAG = 0x30
 _INTEGER_TAG = 0x02
@@ -81,25 +81,18 @@ def _decode_message_python(data: bytes) -> SnmpMessage:
     _validate_version(version)
     community, inner_offset = _decode_octet_string(content, inner_offset)
     pdu_tag, pdu_content, pdu_offset = decode_tlv(content, inner_offset)
-    pdu = decode_pdu(bytes([pdu_tag]) + _reencode_length_prefixed(pdu_content))
-    inner_offset = pdu_offset
-    expect_end(content, inner_offset)
+    pdu = decode_pdu_from(pdu_tag, pdu_content)
+    expect_end(content, pdu_offset)
     _validate_version_pdu(version, pdu.pdu_type)
     return SnmpMessage(version=version, community=community, pdu=pdu)
 
 
 def _encode_integer(value: int) -> bytes:
-    from trishul_snmp.types import IntegerValue
-    from trishul_snmp.wire.asn1 import encode_value
-
-    return encode_value(IntegerValue(value))
+    return encode_tlv(_INTEGER_TAG, _encode_signed_integer(value))
 
 
 def _encode_octet_string(value: bytes) -> bytes:
-    from trishul_snmp.types import OctetStringValue
-    from trishul_snmp.wire.asn1 import encode_value
-
-    return encode_value(OctetStringValue(value))
+    return encode_tlv(_OCTET_STRING_TAG, value)
 
 
 def _decode_integer(data: bytes, offset: int) -> tuple[int, int]:
@@ -125,9 +118,3 @@ def _encode_community(community: str) -> bytes:
         return community.encode("utf-8")
     except UnicodeEncodeError:
         return community.encode("latin-1")
-
-
-def _reencode_length_prefixed(content: bytes) -> bytes:
-    from trishul_snmp.wire.ber import encode_length
-
-    return encode_length(len(content)) + content
