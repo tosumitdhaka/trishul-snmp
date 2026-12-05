@@ -950,7 +950,7 @@ def test_cli_output_json_schema_empty_display_value_and_ipv6() -> None:
     assert parsed["varbinds"][0]["display_value"] == ""
     assert parsed["varbinds"][0]["value"] == "00"
 
-    # Non-UTF8 context_name falls back to hex, community=None omitted, IPv6 bracketed in text
+    # context_name is always hex; non-UTF8 omits context_name_text; community=None preserved
     ev = NotificationEvent(
         request_id=3,
         community=None,
@@ -967,10 +967,26 @@ def test_cli_output_json_schema_empty_display_value_and_ipv6() -> None:
     text = render_notification_event(ev, json_output=False, numeric=True)
     assert "source=[::1]:40162" in text
     data = json.loads(render_notification_event(ev, json_output=True, numeric=True))
-    assert "community" not in data
+    assert data["community"] is None
     assert data["context_name"] == "fffe"
+    assert "context_name_text" not in data
     assert data["varbinds"][0]["value"] == "ab"
     assert data["varbinds"][1]["value"] is None
+
+    # Non-printable UTF-8 context_name omits context_name_text while keeping hex context_name
+    ev_ctrl = NotificationEvent(
+        request_id=4,
+        community=None,
+        source_address=None,
+        pdu_type="snmpv2-trap",
+        varbinds=(),
+        snmp_version="3",
+        username="bob",
+        context_name=b"\x00\x01",
+    )
+    ctrl_data = json.loads(render_notification_event(ev_ctrl, json_output=True, numeric=True))
+    assert ctrl_data["context_name"] == "0001"
+    assert "context_name_text" not in ctrl_data
 
 
 def test_main_module_is_importable_without_executing_cli() -> None:
@@ -1014,3 +1030,800 @@ def test_public_exports_match_package_and_subpackages() -> None:
     assert notify.SnmpNotificationListener is SnmpNotificationListener
     assert notify.DropReason is DropReason
     assert issubclass(WalkError, TsnmpError)
+
+
+# ---------------------------------------------------------------------------
+# 6. PR 3 Review Findings & Targeted Coverage Boost
+# ---------------------------------------------------------------------------
+
+
+def test_has_object_prefix_bundle_and_heuristic_no_false_positives(tmp_path: Path) -> None:
+    """Blocker #1: has_object_prefix uses bundle nodetypes and avoids false positives."""
+    # Without a bundle: 1.99, 1.3.6.1.2.1.1.99, and 1.3.6.1.2.1.1 return noSuchObject.
+    responder = V2cResponder(
+        objects=[
+            ("1.3.6.1.2.1.1.1.0", OctetStringValue(b"router")),
+            ("1.3.6.1.2.1.2.2.1.10.1", Counter32Value(100)),
+        ]
+    )
+    req = SnmpMessage(
+        version=SNMP_V2C_VERSION,
+        community="public",
+        pdu=Pdu(
+            pdu_type=PduType.GET,
+            request_id=17,
+            error_status=0,
+            error_index=0,
+            varbinds=(
+                RawVarBind(oid=(1, 39), value=NullValue()),
+                RawVarBind(oid=(1, 3, 6, 1, 2, 1, 1, 99), value=NullValue()),
+                RawVarBind(oid=(1, 3, 6, 1, 2, 1, 1), value=NullValue()),
+                RawVarBind(oid=(1, 3, 6, 1, 2, 1, 1, 1, 1), value=NullValue()),
+                RawVarBind(oid=(1, 3, 6, 1, 2, 1, 1, 1), value=NullValue()),
+                RawVarBind(oid=(1, 3, 6, 1, 2, 1, 2, 2, 1, 10, 99), value=NullValue()),
+            ),
+        ),
+    )
+    resp = responder._build_response_message(req)
+    assert resp is not None
+    assert resp.pdu.varbinds[0].value == NoSuchObjectValue()
+    assert resp.pdu.varbinds[1].value == NoSuchObjectValue()
+    assert resp.pdu.varbinds[2].value == NoSuchObjectValue()
+    assert resp.pdu.varbinds[3].value == NoSuchInstanceValue()
+    assert resp.pdu.varbinds[4].value == NoSuchInstanceValue()
+    assert resp.pdu.varbinds[5].value == NoSuchInstanceValue()
+    assert isinstance(responder.source, object)
+    assert responder.source.has_object_prefix((1, 99)) is False  # type: ignore[attr-defined]
+
+    from trishul_snmp.responder.sources import InMemoryObjectSource
+
+    empty_src = InMemoryObjectSource()
+    assert empty_src.has_object_prefix(()) is False
+    assert empty_src.has_object_prefix((1, 3, 6)) is False
+
+    # With a bundle: only OBJECT-TYPE scalar/column resolves to noSuchInstance.
+    payload = _base_module("PREFIX-MIB")
+    payload["objects"] = {
+        "system": {
+            "oid": "1.3.6.1.2.1.1",
+            "oid_path": [1, 3, 6, 1, 2, 1, 1],
+            "object_type": "OBJECT IDENTIFIER",
+            "class": "objectidentity",
+        },
+        "sysDescr": {
+            "oid": "1.3.6.1.2.1.1.1",
+            "oid_path": [1, 3, 6, 1, 2, 1, 1, 1],
+            "object_type": "OBJECT-TYPE",
+            "class": "objecttype",
+            "nodetype": "scalar",
+            "syntax": "OCTET STRING",
+        },
+        "ifTable": {
+            "oid": "1.3.6.1.2.1.2.2",
+            "oid_path": [1, 3, 6, 1, 2, 1, 2, 2],
+            "object_type": "OBJECT-TYPE",
+            "class": "objecttype",
+            "nodetype": "table",
+        },
+        "ifInOctets": {
+            "oid": "1.3.6.1.2.1.2.2.1.10",
+            "oid_path": [1, 3, 6, 1, 2, 1, 2, 2, 1, 10],
+            "object_type": "OBJECT-TYPE",
+            "class": "objecttype",
+            "nodetype": "column",
+            "syntax": "Counter32",
+        },
+    }
+    mod_file = tmp_path / "PREFIX-MIB.json"
+    _write_json(mod_file, payload)
+    bundle = load_bundle(mod_file)
+
+    bundled_src = InMemoryObjectSource(bundle=bundle)
+    assert bundled_src.has_object_prefix((1, 3, 6, 1, 2, 1, 1, 1)) is True  # scalar without .0
+    assert bundled_src.has_object_prefix((1, 3, 6, 1, 2, 1, 1, 1, 1)) is True  # wrong scalar idx
+    assert bundled_src.has_object_prefix((1, 3, 6, 1, 2, 1, 2, 2, 1, 10, 99)) is True  # column
+    assert bundled_src.has_object_prefix((1, 3, 6, 1, 2, 1, 1, 99)) is False  # under system OID
+    assert bundled_src.has_object_prefix((1, 3, 6, 1, 2, 1, 2, 2)) is False  # table, not leaf
+    assert bundled_src.has_object_prefix((9, 9, 9)) is False  # unknown OID
+
+
+def test_octet_display_hint_zero_repeat_no_trailing_separator() -> None:
+    """Blocker #2: trailing separator must not be emitted when * repeat count is 0."""
+    assert format_octet_display_hint("1d-*1x:", bytes([42, 0])) == "42"
+    assert format_octet_display_hint("1d-*1x:/1d", bytes([1, 0, 2])) == "1-2"
+    assert format_octet_display_hint("1d-*1x:/1d", bytes([1, 2, 0xAA, 0xBB, 2])) == "1-aa:bb/2"
+    assert format_octet_display_hint("*1x:", bytes([2, 0x0A, 0x0B, 0])) == "0a:0b"
+
+
+@pytest.mark.asyncio
+async def test_v1_manager_get_bulk_fallback_no_such_name_too_big_and_errors(
+    tmp_path: Path,
+) -> None:
+    """Blocker #4: multi-column noSuchName, TOO_BIG fallback, error_index, and loop guard."""
+    v1 = V1Manager(host="127.0.0.1", community="public")
+
+    # 1. Multi-column noSuchName fallback: col 0 returns value, col 1 hits noSuchName,
+    # col 2 returns EndOfMibViewValue, col 3 returns non-increasing OID, col 4 returns empty.
+    async def _fake_multi_nsn(*targets: object) -> Response:
+        if len(targets) > 1:
+            return Response(
+                request_id=10,
+                error_status=ErrorStatus.NO_SUCH_NAME,
+                error_index=2,
+                varbinds=(),
+            )
+        target = targets[0]
+        if target == (1, 3, 6, 1, 1):
+            return Response(
+                request_id=11,
+                error_status=ErrorStatus.NO_ERROR,
+                error_index=0,
+                varbinds=(VarBind(oid=(1, 3, 6, 1, 1, 1), value=IntegerValue(11)),),
+            )
+        if target == (1, 3, 6, 1, 2):
+            return Response(
+                request_id=12,
+                error_status=ErrorStatus.NO_SUCH_NAME,
+                error_index=1,
+                varbinds=(),
+            )
+        if target == (1, 3, 6, 1, 3):
+            return Response(
+                request_id=13,
+                error_status=ErrorStatus.NO_ERROR,
+                error_index=0,
+                varbinds=(VarBind(oid=(1, 3, 6, 1, 3), value=EndOfMibViewValue()),),
+            )
+        if target == (1, 3, 6, 1, 4):
+            return Response(
+                request_id=14,
+                error_status=ErrorStatus.NO_ERROR,
+                error_index=0,
+                varbinds=(VarBind(oid=(1, 3, 6, 1, 4), value=IntegerValue(0)),),
+            )
+        if target == (1, 3, 6, 1, 5):
+            return Response(
+                request_id=15,
+                error_status=ErrorStatus.NO_ERROR,
+                error_index=0,
+                varbinds=(),
+            )
+        # Second repetition for col 0 only -> noSuchName
+        return Response(
+            request_id=16,
+            error_status=ErrorStatus.NO_SUCH_NAME,
+            error_index=1,
+            varbinds=(),
+        )
+
+    v1.get_next = _fake_multi_nsn  # type: ignore[method-assign]
+    resp = await v1.get_bulk(
+        "1.3.6.1.1",
+        "1.3.6.1.2",
+        "1.3.6.1.3",
+        "1.3.6.1.4",
+        "1.3.6.1.5",
+        non_repeaters=0,
+        max_repetitions=2,
+    )
+    assert resp.error_status is ErrorStatus.NO_ERROR
+    assert [vb.oid for vb in resp.varbinds] == [
+        (1, 3, 6, 1, 1, 1),
+        (1, 3, 6, 1, 2),
+        (1, 3, 6, 1, 3),
+        (1, 3, 6, 1, 4),
+        (1, 3, 6, 1, 1, 1),
+    ]
+    assert resp.varbinds[1].value == EndOfMibViewValue()
+    assert resp.varbinds[2].value == EndOfMibViewValue()
+    assert resp.varbinds[3].value == EndOfMibViewValue()
+    assert resp.varbinds[4].value == EndOfMibViewValue()
+
+    # 2. Batched TOO_BIG with len(active) > 1 falls back to per-column GETNEXT and succeeds
+    async def _fake_too_big_fallback(*targets: object) -> Response:
+        if len(targets) > 1:
+            return Response(
+                request_id=20,
+                error_status=ErrorStatus.TOO_BIG,
+                error_index=0,
+                varbinds=(),
+            )
+        target = targets[0]
+        assert isinstance(target, tuple)
+        return Response(
+            request_id=21,
+            error_status=ErrorStatus.NO_ERROR,
+            error_index=0,
+            varbinds=(VarBind(oid=target + (1,), value=IntegerValue(42)),),
+        )
+
+    v1.get_next = _fake_too_big_fallback  # type: ignore[method-assign]
+    tb_resp = await v1.get_bulk("1.3.6.1.1", "1.3.6.1.2", max_repetitions=1)
+    assert tb_resp.error_status is ErrorStatus.NO_ERROR
+    assert [vb.oid for vb in tb_resp.varbinds] == [(1, 3, 6, 1, 1, 1), (1, 3, 6, 1, 2, 1)]
+
+    # 3. Single-column TOO_BIG aborts (both direct single column and inside fallback loop)
+    async def _fake_single_too_big(*_targets: object) -> Response:
+        return Response(
+            request_id=30,
+            error_status=ErrorStatus.TOO_BIG,
+            error_index=0,
+            varbinds=(),
+        )
+
+    v1.get_next = _fake_single_too_big  # type: ignore[method-assign]
+    single_tb = await v1.get_bulk("1.3.6.1.1", max_repetitions=2)
+    assert single_tb.error_status is ErrorStatus.TOO_BIG
+    assert single_tb.error_index == 0
+
+    # 4. Per-column error inside fallback loop maps error_index to 1-based caller target index
+    async def _fake_fallback_col_err(*targets: object) -> Response:
+        if len(targets) > 1:
+            return Response(
+                request_id=40,
+                error_status=ErrorStatus.TOO_BIG,
+                error_index=0,
+                varbinds=(),
+            )
+        target = targets[0]
+        if target == (1, 3, 6, 1, 1):
+            return Response(
+                request_id=41,
+                error_status=ErrorStatus.NO_ERROR,
+                error_index=0,
+                varbinds=(VarBind(oid=(1, 3, 6, 1, 1, 1), value=IntegerValue(1)),),
+            )
+        return Response(
+            request_id=42,
+            error_status=ErrorStatus.GEN_ERR,
+            error_index=1,
+            varbinds=(),
+        )
+
+    v1.get_next = _fake_fallback_col_err  # type: ignore[method-assign]
+    col_err = await v1.get_bulk(
+        "1.3.6.1.1",  # non-repeater (idx 1)
+        "1.3.6.1.1",  # repeater 0 (idx 2)
+        "1.3.6.1.2",  # repeater 1 (idx 3) -> GEN_ERR
+        non_repeaters=1,
+        max_repetitions=1,
+    )
+    assert col_err.error_status is ErrorStatus.GEN_ERR
+    assert col_err.error_index == 3
+
+    # 5. Non-repeater GEN_ERR, empty varbinds, and non-increasing OID
+    async def _fake_nr_err(*_targets: object) -> Response:
+        return Response(
+            request_id=50,
+            error_status=ErrorStatus.GEN_ERR,
+            error_index=1,
+            varbinds=(),
+        )
+
+    v1.get_next = _fake_nr_err  # type: ignore[method-assign]
+    nr_err = await v1.get_bulk("1.3.6.1.1", non_repeaters=1, max_repetitions=0)
+    assert nr_err.error_status is ErrorStatus.GEN_ERR
+    assert nr_err.error_index == 1
+
+    nr_calls = 0
+
+    async def _fake_nr_edge(*_targets: object) -> Response:
+        nonlocal nr_calls
+        nr_calls += 1
+        if nr_calls == 1:
+            return Response(
+                request_id=51, error_status=ErrorStatus.NO_ERROR, error_index=0, varbinds=()
+            )
+        return Response(
+            request_id=52,
+            error_status=ErrorStatus.NO_ERROR,
+            error_index=0,
+            varbinds=(VarBind(oid=(1, 3, 6, 1, 2), value=IntegerValue(1)),),
+        )
+
+    v1.get_next = _fake_nr_edge  # type: ignore[method-assign]
+    nr_edge = await v1.get_bulk("1.3.6.1.1", "1.3.6.1.2", non_repeaters=2, max_repetitions=0)
+    assert len(nr_edge.varbinds) == 1
+    assert nr_edge.varbinds[0].value == EndOfMibViewValue()
+
+
+def test_registry_oid_index_lower_precedence_entry_filtered() -> None:
+    """Minor #5: lower-precedence oid_index.json entries never override _exact_oid_index."""
+    oid = (1, 3, 6, 1, 4, 1, 8888, 1)
+    mod_a = MibModuleRecord(
+        module="A-MIB",
+        language="SMIv2",
+        generated_by="trishul-smi",
+        generated_at=None,
+        schema_version="1.1",
+        producer_version=None,
+        imports={},
+        objects={
+            "aliasNode": MibNode(
+                module="A-MIB",
+                name="aliasNode",
+                oid=oid,
+                class_name="objectidentity",
+                object_type="OBJECT IDENTIFIER",
+                nodetype=None,
+                syntax=None,
+                max_access=None,
+                status=None,
+                index=None,
+                augments=None,
+                description=None,
+                members=None,
+                constraints=None,
+            ),
+        },
+        notifications={},
+        types={},
+        module_metadata={},
+    )
+    mod_b = MibModuleRecord(
+        module="B-MIB",
+        language="SMIv2",
+        generated_by="trishul-smi",
+        generated_at=None,
+        schema_version="1.1",
+        producer_version=None,
+        imports={},
+        objects={
+            "realObject": MibNode(
+                module="B-MIB",
+                name="realObject",
+                oid=oid,
+                class_name="objecttype",
+                object_type="OBJECT-TYPE",
+                nodetype="scalar",
+                syntax="Integer32",
+                max_access="read-only",
+                status="current",
+                index=None,
+                augments=None,
+                description=None,
+                members=None,
+                constraints=None,
+            ),
+        },
+        notifications={},
+        types={},
+        module_metadata={},
+    )
+    reg = MibRegistry(
+        {"A-MIB": mod_a, "B-MIB": mod_b},
+        oid_index={oid: _OidIndexEntry(module="A-MIB", symbol="aliasNode")},
+    )
+    assert reg.lookup_oid(oid).symbol == "realObject"
+
+
+def test_notify_events_version_pdu_mismatch_and_member_binding_fallback(tmp_path: Path) -> None:
+    """Minors #6 & #9: version/PDU enforcement and restricted positional fallback."""
+    from trishul_snmp.notify.events import decode_notification
+
+    # Minor #9: v1 + SNMPV2_TRAP and v2c + TRAP rejected by decode_notification
+    v1_with_v2_trap = SnmpMessage(
+        version=SNMP_V1_VERSION,
+        community="public",
+        pdu=Pdu(
+            pdu_type=PduType.SNMPV2_TRAP,
+            request_id=1,
+            error_status=0,
+            error_index=0,
+            varbinds=(),
+        ),
+    )
+    with pytest.raises(ValueError, match="Unsupported notification PDU type"):
+        notification_event_from_message(v1_with_v2_trap, source_address=None, bundle=None)
+    v2_get = SnmpMessage(
+        version=SNMP_V2C_VERSION,
+        community="public",
+        pdu=Pdu(
+            pdu_type=PduType.GET,
+            request_id=1,
+            error_status=0,
+            error_index=0,
+            varbinds=(),
+        ),
+    )
+    with pytest.raises(ValueError, match="Unsupported notification PDU type"):
+        decode_notification(encode_message(v2_get))
+
+    v2_with_v1_trap = SnmpMessage(
+        version=SNMP_V2C_VERSION,
+        community="public",
+        pdu=build_trap_pdu(
+            enterprise=(1, 3, 6, 1, 4, 1, 999),
+            agent_addr="192.0.2.1",
+            generic_trap=6,
+            specific_trap=1,
+            timestamp=10,
+            varbinds=(),
+        ),
+    )
+    with pytest.raises(ValueError, match="Unsupported notification PDU type"):
+        notification_event_from_message(v2_with_v1_trap, source_address=None, bundle=None)
+
+    # Minor #6: resolved member absent from trap stays None (does NOT steal unrelated varbind);
+    # unresolved member falls back positionally.
+    payload = _base_module("FALLBACK-MIB")
+    payload["objects"] = {
+        "knownObj": {
+            "oid": "1.3.6.1.4.1.999.1",
+            "oid_path": [1, 3, 6, 1, 4, 1, 999, 1],
+            "object_type": "OBJECT-TYPE",
+            "class": "objecttype",
+        },
+    }
+    payload["notifications"] = {
+        "mixedTrap": {
+            "oid": "1.3.6.1.4.1.999.0.5",
+            "oid_path": [1, 3, 6, 1, 4, 1, 999, 0, 5],
+            "object_type": "NOTIFICATION-TYPE",
+            "class": "notificationtype",
+            "members": [
+                {"module": "FALLBACK-MIB", "object": "knownObj"},
+                {"module": "MISSING-MIB", "object": "unresolvedObj"},
+            ],
+        },
+        "emptyTrap": {
+            "oid": "1.3.6.1.4.1.999.0.6",
+            "oid_path": [1, 3, 6, 1, 4, 1, 999, 0, 6],
+            "object_type": "NOTIFICATION-TYPE",
+            "class": "notificationtype",
+        },
+    }
+    mod_file = tmp_path / "FALLBACK-MIB.json"
+    _write_json(mod_file, payload)
+    bundle = load_bundle(mod_file)
+
+    msg = SnmpMessage(
+        version=SNMP_V1_VERSION,
+        community="public",
+        pdu=build_trap_pdu(
+            enterprise=(1, 3, 6, 1, 4, 1, 999),
+            agent_addr="192.0.2.1",
+            generic_trap=6,
+            specific_trap=5,
+            timestamp=100,
+            varbinds=(
+                RawVarBind(oid=(1, 3, 6, 1, 4, 1, 999, 99, 0), value=IntegerValue(111)),
+                RawVarBind(oid=(1, 3, 6, 1, 4, 1, 999, 88, 0), value=IntegerValue(222)),
+            ),
+        ),
+    )
+    event = notification_event_from_message(msg, source_address=None, bundle=bundle)
+    # Slot 0 (knownObj) was resolved in bundle -> absent from trap -> MUST stay None!
+    assert event.member_bindings[0].varbind is None
+    # Slot 1 (unresolvedObj) could not be resolved -> positional fallback binds index 1!
+    assert event.member_bindings[1].varbind is not None
+    assert event.member_bindings[1].varbind.value == IntegerValue(222)
+
+    # Notification with no declared members
+    msg_empty = SnmpMessage(
+        version=SNMP_V1_VERSION,
+        community="public",
+        pdu=build_trap_pdu(
+            enterprise=(1, 3, 6, 1, 4, 1, 999),
+            agent_addr="192.0.2.1",
+            generic_trap=6,
+            specific_trap=6,
+            timestamp=100,
+            varbinds=(),
+        ),
+    )
+    ev_empty = notification_event_from_message(msg_empty, source_address=None, bundle=bundle)
+    assert ev_empty.member_bindings == ()
+
+
+def test_cli_common_key_file_stdin_validation_and_coverage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Minor #7 + CLI common coverage: stdin ordering, duplicate '-', single newline, bounds."""
+    from trishul_snmp.cli.common import validate_inform_version
+
+    class _FailOnReadStdin:
+        def read(self) -> str:
+            raise AssertionError("stdin must not be read before protocol/flag validation")
+
+    monkeypatch.setattr("sys.stdin", _FailOnReadStdin())
+
+    # Protocol=none with --*-key-file - fails fast WITHOUT reading stdin
+    with pytest.raises(ValueError, match="require --auth-protocol"):
+        parse_cli_security(
+            argparse.Namespace(
+                snmp_version="3",
+                username="alice",
+                auth_protocol="none",
+                auth_key=None,
+                auth_key_env=None,
+                auth_key_file="-",
+                priv_protocol="none",
+                priv_key=None,
+                priv_key_env=None,
+                priv_key_file=None,
+                context_name=None,
+            )
+        )
+    with pytest.raises(ValueError, match="require --priv-protocol"):
+        parse_cli_security(
+            argparse.Namespace(
+                snmp_version="3",
+                username="alice",
+                auth_protocol="sha256",
+                auth_key="authsecret",
+                auth_key_env=None,
+                auth_key_file=None,
+                priv_protocol="none",
+                priv_key=None,
+                priv_key_env=None,
+                priv_key_file="-",
+                context_name=None,
+            )
+        )
+
+    # Duplicate '-' for both auth and priv fails fast WITHOUT reading stdin
+    with pytest.raises(ValueError, match="cannot both read from stdin"):
+        parse_cli_security(
+            argparse.Namespace(
+                snmp_version="3",
+                username="alice",
+                auth_protocol="sha256",
+                auth_key=None,
+                auth_key_env=None,
+                auth_key_file="-",
+                priv_protocol="aes128",
+                priv_key=None,
+                priv_key_env=None,
+                priv_key_file="-",
+                context_name=None,
+            )
+        )
+
+    # Single trailing line ending stripping preserves extra trailing newlines
+    auth_file = tmp_path / "auth_nl.key"
+    auth_file.write_bytes(b"pass\r\n\n")
+    priv_file = tmp_path / "priv_nl.key"
+    priv_file.write_bytes(b"priv\n\n")
+    sec = parse_cli_security(
+        argparse.Namespace(
+            snmp_version="3",
+            username="alice",
+            auth_protocol="sha256",
+            auth_key=None,
+            auth_key_env=None,
+            auth_key_file=str(auth_file),
+            priv_protocol="aes128",
+            priv_key=None,
+            priv_key_env=None,
+            priv_key_file=str(priv_file),
+            context_name=None,
+        )
+    )
+    assert isinstance(sec, V3CliSecurity)
+    assert sec.user.auth_key == b"pass\r\n"
+    assert sec.user.priv_key == b"priv\n"
+
+    # Conflicting secret flags
+    with pytest.raises(ValueError, match="Use only one of"):
+        parse_cli_security(
+            argparse.Namespace(
+                snmp_version="3",
+                username="alice",
+                auth_protocol="sha256",
+                auth_key="inline",
+                auth_key_env=None,
+                auth_key_file=str(auth_file),
+                priv_protocol="none",
+                priv_key=None,
+                priv_key_env=None,
+                priv_key_file=None,
+                context_name=None,
+            )
+        )
+
+    # Missing username & missing priv key
+    with pytest.raises(ValueError, match="--username is required"):
+        parse_cli_security(argparse.Namespace(snmp_version="3", username=None))
+    with pytest.raises(ValueError, match="SNMPv3 privacy requires"):
+        parse_cli_security(
+            argparse.Namespace(
+                snmp_version="3",
+                username="alice",
+                auth_protocol="sha256",
+                auth_key="authsecret",
+                auth_key_env=None,
+                auth_key_file=None,
+                priv_protocol="aes128",
+                priv_key=None,
+                priv_key_env=None,
+                priv_key_file=None,
+                context_name=None,
+            )
+        )
+
+    # --community-env on listener and client (set, unset, and v3 rejection)
+    monkeypatch.setenv("TSNMP_LISTENER_COMM", "trapcomm")
+    monkeypatch.delenv("TSNMP_UNSET_COMM", raising=False)
+    lsec = parse_listener_cli_security(
+        argparse.Namespace(
+            snmp_version="2c", communities=None, community_envs=["TSNMP_LISTENER_COMM"]
+        )
+    )
+    assert lsec == V2cListenerCliSecurity(communities=("trapcomm",))
+    with pytest.raises(ValueError, match="is not set"):
+        parse_listener_cli_security(
+            argparse.Namespace(
+                snmp_version="2c", communities=None, community_envs=["TSNMP_UNSET_COMM"]
+            )
+        )
+    with pytest.raises(ValueError, match="--community-env is invalid"):
+        parse_listener_cli_security(
+            argparse.Namespace(
+                snmp_version="3", communities=None, community_envs=["TSNMP_LISTENER_COMM"]
+            )
+        )
+    with pytest.raises(ValueError, match="is not set"):
+        parse_cli_security(
+            argparse.Namespace(snmp_version="2c", community=None, community_env="TSNMP_UNSET_COMM")
+        )
+    with pytest.raises(ValueError, match="--community-env is invalid"):
+        parse_cli_security(
+            argparse.Namespace(
+                snmp_version="3", community=None, community_env="TSNMP_LISTENER_COMM"
+            )
+        )
+
+    # v1 trap bounds & inform uptime bounds
+    with pytest.raises(ValueError, match="--specific-trap"):
+        validate_trap_version_flags(
+            argparse.Namespace(
+                snmp_version="1",
+                notification=None,
+                uptime=None,
+                enterprise="1.3.6.1.4.1.999",
+                generic_trap=6,
+                specific_trap=-1,
+                timestamp=0,
+                agent_addr=None,
+            )
+        )
+    with pytest.raises(ValueError, match="--timestamp"):
+        validate_trap_version_flags(
+            argparse.Namespace(
+                snmp_version="1",
+                notification=None,
+                uptime=None,
+                enterprise="1.3.6.1.4.1.999",
+                generic_trap=6,
+                specific_trap=0,
+                timestamp=-1,
+                agent_addr=None,
+            )
+        )
+    with pytest.raises(ValueError, match="Invalid --agent-addr"):
+        validate_trap_version_flags(
+            argparse.Namespace(
+                snmp_version="1",
+                notification=None,
+                uptime=None,
+                enterprise="1.3.6.1.4.1.999",
+                generic_trap=6,
+                specific_trap=0,
+                timestamp=0,
+                agent_addr="999.0.0.1",
+            )
+        )
+    with pytest.raises(ValueError, match="--uptime"):
+        validate_trap_version_flags(
+            argparse.Namespace(
+                snmp_version="2c",
+                enterprise=None,
+                agent_addr=None,
+                generic_trap=None,
+                specific_trap=None,
+                timestamp=None,
+                uptime=-1,
+            )
+        )
+    with pytest.raises(ValueError, match="--uptime"):
+        validate_inform_version(argparse.Namespace(snmp_version="2c", uptime=-1))
+
+
+def test_cli_keyboard_interrupt_bounded_listen_returns_130() -> None:
+    """Nit #11: bounded listen (--count > 0) returns 130 on KeyboardInterrupt."""
+    with patch("trishul_snmp.cli.main._handle_listen", side_effect=KeyboardInterrupt):
+        assert cli_main(["listen", "--port", "0"]) == 0
+        assert cli_main(["listen", "--port", "0", "--count", "3"]) == 130
+
+
+def test_responder_gen_err_fallback_and_bulk_caps() -> None:
+    """Coverage boost: responder GEN_ERR oversized/fallback paths and bulk varbind caps."""
+    responder = V2cResponder(
+        host="127.0.0.1",
+        port=0,
+        objects=[
+            ("1.3.6.1.2.1.1.1.0", OctetStringValue(b"a" * 200)),
+            ("1.3.6.1.2.1.1.2.0", OctetStringValue(b"b" * 200)),
+        ],
+        max_response_bytes=484,
+    )
+    # Oversized request varbind list forces GEN_ERR to fall back to empty varbinds
+    big_vbs = tuple(
+        RawVarBind(oid=(1, 3, 6, 1, 2, 1, 1, i, 0), value=OctetStringValue(b"x" * 100))
+        for i in range(10)
+    )
+    req = SnmpMessage(
+        version=SNMP_V2C_VERSION,
+        community="public",
+        pdu=Pdu(
+            pdu_type=PduType.GET,
+            request_id=77,
+            error_status=0,
+            error_index=0,
+            varbinds=big_vbs,
+        ),
+    )
+    fallback_bytes = responder._build_gen_err_bytes(req)
+    assert fallback_bytes is not None
+    decoded = decode_message(fallback_bytes)
+    assert decoded.pdu.error_status == int(ErrorStatus.GEN_ERR)
+    assert decoded.pdu.varbinds == ()
+
+    # Even empty-varbind fallback exceeding max_response_bytes returns None
+    huge_comm_req = SnmpMessage(
+        version=SNMP_V2C_VERSION,
+        community="c" * 600,
+        pdu=Pdu(
+            pdu_type=PduType.GET,
+            request_id=78,
+            error_status=0,
+            error_index=0,
+            varbinds=(),
+        ),
+    )
+    assert responder._build_gen_err_bytes(huge_comm_req) is None
+
+    # max_bulk_varbinds=0 and tight cap on non-repeaters/repeaters
+    zero_cap = V2cResponder(max_bulk_varbinds=0)
+    assert (
+        zero_cap._build_bulk_varbinds(
+            (RawVarBind(oid=(1, 3, 6), value=NullValue()),),
+            non_repeaters=0,
+            max_repetitions=5,
+        )
+        == ()
+    )
+    tight_cap = V2cResponder(
+        objects=[
+            ("1.3.6.1.2.1.1.1.0", IntegerValue(1)),
+            ("1.3.6.1.2.1.1.2.0", IntegerValue(2)),
+        ],
+        max_bulk_varbinds=1,
+    )
+    assert (
+        len(
+            tight_cap._build_bulk_varbinds(
+                (
+                    RawVarBind(oid=(1, 3, 6), value=NullValue()),
+                    RawVarBind(oid=(1, 3, 6), value=NullValue()),
+                ),
+                non_repeaters=2,
+                max_repetitions=1,
+            )
+        )
+        == 1
+    )
+    assert (
+        len(
+            tight_cap._build_bulk_varbinds(
+                (
+                    RawVarBind(oid=(1, 3, 6), value=NullValue()),
+                    RawVarBind(oid=(1, 3, 6), value=NullValue()),
+                ),
+                non_repeaters=0,
+                max_repetitions=2,
+            )
+        )
+        == 1
+    )

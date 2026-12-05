@@ -403,6 +403,7 @@ def test_render_notification_event_v3_text_and_json() -> None:
     )
     assert json.loads(rendered_json) == {
         "request_id": 7,
+        "community": None,
         "pdu_type": "inform-request",
         "source_address": {"host": "127.0.0.1", "port": 40162},
         "member_bindings": [],
@@ -411,7 +412,8 @@ def test_render_notification_event_v3_text_and_json() -> None:
         "username": "alice",
         "security_level": "authPriv",
         "context_engine_id": "8000010203",
-        "context_name": "alerts",
+        "context_name": "616c65727473",
+        "context_name_text": "alerts",
         "authoritative_engine_id": "8000aabbcc",
         "authoritative_engine_boots": 9,
         "authoritative_engine_time": 123,
