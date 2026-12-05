@@ -110,6 +110,7 @@ jobs:
           pip install --quiet twine
           twine check dist/*
           python -m venv /tmp/tsnmp-sdist-smoke
+          /tmp/tsnmp-sdist-smoke/bin/pip install --quiet --upgrade pip
           /tmp/tsnmp-sdist-smoke/bin/pip install --quiet dist/trishul_snmp-*.tar.gz
           /tmp/tsnmp-sdist-smoke/bin/python -c "import trishul_snmp; assert trishul_snmp.__version__ == '${TAG_VERSION}'"
 
