@@ -101,6 +101,7 @@ class DropReason(Enum):
     WRONG_USER = "wrong-user"
     NOT_NOTIFICATION = "not-notification"
     AUTHENTICATION_FAILED = "authentication-failed"
+    UNKNOWN_ENGINE_ID = "unknown-engine-id"
     ENGINE_BOOTS_REPLAY = "engine-boots-replay"
     OUTSIDE_TIME_WINDOW = "outside-time-window"
     DUPLICATE_SALT = "duplicate-salt"
@@ -237,6 +238,10 @@ class V3ReplayGuard:
         if flags is not None:
             auth_flag = bool(flags & MSG_FLAG_AUTH)
             priv_flag = bool(flags & MSG_FLAG_PRIV)
+            if priv_flag and not auth_flag:
+                raise ProtocolError(
+                    "SNMPv3 privacy requires authentication (noAuthPriv is forbidden)"
+                )
             if not priv_flag and salt:
                 raise ProtocolError("Non-empty priv_params with MSG_FLAG_PRIV clear")
             if not auth_flag and auth_params:
@@ -360,6 +365,8 @@ class V3ReplayGuard:
 
 def _build_dedup_token(*, salt: bytes, msg_id: int | None, auth_params: bytes) -> bytes:
     """Build a replay deduplication token for authPriv (salt) or authNoPriv."""
+    if msg_id is not None and not 0 <= msg_id <= _MAX_ENGINE_BOOTS:
+        raise ProtocolError(f"msgID {msg_id} must be between 0 and {_MAX_ENGINE_BOOTS}")
     if salt:
         return salt
     if auth_params and msg_id is not None:

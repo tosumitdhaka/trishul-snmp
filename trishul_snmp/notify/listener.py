@@ -347,6 +347,26 @@ class V3NotificationListener(_BaseNotificationListener):
                 await self._server.sendto(report, datagram.source_address)
                 continue
 
+            # RFC 3414 §3.2.3: check authoritative engineID on reportable messages
+            # before user lookup or authentication to prevent username enumeration.
+            if (
+                decoded.view.msg_flags[0] & MSG_FLAG_REPORTABLE
+            ) and decoded.view.usm_params.engine_id != self._local_engine.engine_id:
+                report = encode_unknown_engine_id_report(
+                    decoded.view,
+                    request_id=0,
+                    local_engine=self._local_engine,
+                    engine_time=self._current_engine_time(),
+                    count=self._next_unknown_engine_ids_count(),
+                )
+                await self._server.sendto(report, datagram.source_address)
+                self._handle_drop(
+                    reason=DropReason.UNKNOWN_ENGINE_ID,
+                    source_address=datagram.source_address,
+                    data=datagram.data,
+                )
+                continue
+
             try:
                 envelope = decode_v3_notification_message(
                     decoded,
@@ -354,26 +374,6 @@ class V3NotificationListener(_BaseNotificationListener):
                     codec=self._codec,
                 )
             except AuthenticationError:
-                view = decoded.view
-                if (
-                    (view.msg_flags[0] & MSG_FLAG_REPORTABLE)
-                    and view.usm_params.username == self._user.username.encode()
-                    and view.usm_params.engine_id != self._local_engine.engine_id
-                ):
-                    report = encode_unknown_engine_id_report(
-                        view,
-                        request_id=0,
-                        local_engine=self._local_engine,
-                        engine_time=self._current_engine_time(),
-                        count=self._next_unknown_engine_ids_count(),
-                    )
-                    await self._server.sendto(report, datagram.source_address)
-                    self._handle_drop(
-                        reason=DropReason.AUTHENTICATION_FAILED,
-                        source_address=datagram.source_address,
-                        data=datagram.data,
-                    )
-                    continue
                 self._handle_drop(
                     reason=DropReason.AUTHENTICATION_FAILED,
                     source_address=datagram.source_address,
@@ -399,25 +399,8 @@ class V3NotificationListener(_BaseNotificationListener):
             flags = envelope.view.msg_flags[0]
 
             if envelope.pdu.pdu_type is PduType.INFORM_REQUEST:
-                # Receiver-authoritative rules (RFC 3414 §3.2.3 & §3.2.7):
-                # INFORM_REQUEST must address our local engine_id and fall within
-                # our local (engine_boots, engine_time) ± 150s window.
-                if params.engine_id != self._local_engine.engine_id:
-                    report = encode_unknown_engine_id_report(
-                        envelope.view,
-                        request_id=envelope.pdu.request_id,
-                        context_name=envelope.context_name,
-                        local_engine=self._local_engine,
-                        engine_time=self._current_engine_time(),
-                        count=self._next_unknown_engine_ids_count(),
-                    )
-                    await self._server.sendto(report, datagram.source_address)
-                    self._handle_drop(
-                        reason=DropReason.ENGINE_BOOTS_REPLAY,
-                        source_address=datagram.source_address,
-                        data=datagram.data,
-                    )
-                    continue
+                # Receiver-authoritative timeliness (RFC 3414 §3.2.7):
+                # engine_id was already verified above for all reportable messages.
                 if flags & MSG_FLAG_AUTH:
                     local_boots = self._local_engine.engine_boots
                     local_time = self._current_engine_time()

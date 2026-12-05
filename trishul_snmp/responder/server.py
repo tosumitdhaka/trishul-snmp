@@ -194,7 +194,7 @@ class V2cResponder:
         if message.pdu.pdu_type is PduType.GET_BULK:
             return self._truncate_bulk_response(response)
         if len(encode_message(response)) > self._max_response_bytes:
-            return SnmpMessage(
+            fallback = SnmpMessage(
                 version=response.version,
                 community=response.community,
                 pdu=Pdu(
@@ -205,20 +205,24 @@ class V2cResponder:
                     varbinds=(),
                 ),
             )
+            if len(encode_message(fallback)) > self._max_response_bytes:
+                return None
+            return fallback
         return response
 
-    def _truncate_bulk_response(self, response: SnmpMessage) -> SnmpMessage:
+    def _truncate_bulk_response(self, response: SnmpMessage) -> SnmpMessage | None:
         """Truncate a GETBULK response to *max_response_bytes*.
 
         RFC 3416 section 4.2.3: a GETBULK response that does not fit is
         truncated (dropping trailing varbinds), never answered with a
         tooBig error. Non-repeaters come first, so they survive truncation.
+        Returns ``None`` if even an empty PDU exceeds *max_response_bytes*.
         """
         while len(encode_message(response)) > self._max_response_bytes:
             varbinds = response.pdu.varbinds
             if not varbinds:
-                # An empty PDU is the smallest valid truncation.
-                return response
+                # Even an empty PDU exceeds max_response_bytes (e.g. oversized community).
+                return None
             keep = len(varbinds) // 2
             response = SnmpMessage(
                 version=response.version,
