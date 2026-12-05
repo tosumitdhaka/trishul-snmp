@@ -8,6 +8,8 @@
 [![GitHub Issues](https://img.shields.io/github/issues/tosumitdhaka/trishul-snmp)](https://github.com/tosumitdhaka/trishul-snmp/issues)
 
 > A modern SNMP runtime, manager, and simulator toolkit written in Python.
+>
+> **Performance Highlights (vs. `pysnmp 7.1.32`):** **5.1×–8.5× faster** hot SNMPv2c API (`GET`, `GETBULK`, `bulkwalk`, 16-way concurrent) · **20.6× faster** cold / **2.2× faster** warm SNMPv3 `authPriv` · **6.3× faster** lazy import (`18.4 ms`) · **zero** core runtime dependencies · [See full benchmarks →](#performance--benchmarks)
 
 `trishul-snmp` (`tsnmp`) is a package-first SNMP runtime for manager-side use,
 notification handling, and narrow simulator-style responder flows. It keeps the
