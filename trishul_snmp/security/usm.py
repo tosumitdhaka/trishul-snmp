@@ -387,6 +387,11 @@ class UsmModel:
         priv_flag = bool(flags & MSG_FLAG_PRIV)
         priv_enabled = self.user.priv_protocol is not PrivProtocol.NONE
 
+        if not auth_flag and view.usm_params.auth_params:
+            raise ProtocolError("Non-empty auth_params with MSG_FLAG_AUTH clear")
+        if not priv_flag and view.usm_params.priv_params:
+            raise ProtocolError("Non-empty priv_params with MSG_FLAG_PRIV clear")
+
         if auth_flag != self._auth_enabled():
             raise ProtocolError(
                 "USM authentication flag mismatch: "
@@ -1133,7 +1138,7 @@ class UsmModel:
         self._monotonic_ref = time.monotonic()
 
     def _check_response_timeliness(self, params: UsmParams) -> None:
-        """Enforce RFC 3414 §3.2.7 timeliness, boot-latch, and monotonic advance."""
+        """Enforce RFC 3414 §3.2.7(b) non-authoritative timeliness and monotonic advance."""
         if params.engine_boots >= _MAX_ENGINE_TIME or self._peer_engine_boots >= _MAX_ENGINE_TIME:
             raise ProtocolError("USM authoritative engineBoots is latched at 2147483647")
         if not self._peer_engine_id:
@@ -1145,14 +1150,15 @@ class UsmModel:
                 f"USM response engineBoots {params.engine_boots} is behind {local_boots}"
             )
         if params.engine_boots == local_boots:
-            if abs(params.engine_time - local_time) > _TIME_WINDOW_SECONDS:
-                raise ProtocolError(
-                    f"USM response engineTime {params.engine_time} is outside "
-                    f"±{_TIME_WINDOW_SECONDS}s window around {local_time}"
-                )
             if params.engine_time > local_time:
                 self._peer_engine_time = params.engine_time
                 self._monotonic_ref = time.monotonic()
+                return
+            if local_time - params.engine_time > _TIME_WINDOW_SECONDS:
+                raise ProtocolError(
+                    f"USM response engineTime {params.engine_time} is outside "
+                    f"{_TIME_WINDOW_SECONDS}s window behind {local_time}"
+                )
             return
         # Authenticated response with higher engineBoots: peer rebooted, advance monotonically.
         self._adopt_engine_state(params.engine_id, params.engine_boots, params.engine_time)

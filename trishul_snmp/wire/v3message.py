@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from trishul_snmp.errors import ProtocolError
 from trishul_snmp.wire.asn1 import _decode_signed_integer
 from trishul_snmp.wire.ber import decode_tlv, encode_tlv, expect_end
-from trishul_snmp.wire.pdu import Pdu, decode_pdu, encode_pdu
+from trishul_snmp.wire.pdu import Pdu, PduType, decode_pdu, encode_pdu
 
 _SEQUENCE_TAG = 0x30
 _INTEGER_TAG = 0x02
@@ -154,6 +154,8 @@ def decode_v3_message(data: bytes) -> V3MessageView:
 
 def encode_scoped_pdu(engine_id: bytes, context_name: bytes, pdu: Pdu) -> bytes:
     """Encode a ScopedPDU to BER bytes."""
+    if pdu.pdu_type is PduType.TRAP:
+        raise ProtocolError("SNMPv3 ScopedPDU cannot carry SNMPv1 Trap-PDU (0xA4)")
     content = b"".join(
         [
             encode_tlv(_OCTET_STRING_TAG, engine_id),
@@ -181,6 +183,8 @@ def decode_scoped_pdu(data: bytes) -> tuple[bytes, bytes, Pdu]:
     pdu_tag, pdu_content, offset = decode_tlv(content, offset)
     pdu = decode_pdu(bytes([pdu_tag]) + _reencode_length_prefixed(pdu_content))
     expect_end(content, offset)
+    if pdu.pdu_type is PduType.TRAP:
+        raise ProtocolError("SNMPv3 ScopedPDU cannot carry SNMPv1 Trap-PDU (0xA4)")
 
     return engine_id, context_name, pdu
 
