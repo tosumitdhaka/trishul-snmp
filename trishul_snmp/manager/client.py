@@ -184,10 +184,32 @@ class SnmpManager:
         return await self.walk(root, bulk=True, max_repetitions=max_repetitions)
 
     async def _walk_next_request(self, current: OID) -> Response:
-        return await self.get_next(current)
+        return await self._request_oids(PduType.GET_NEXT, (current,))
 
     async def _walk_bulk_request(self, current: OID, *, max_repetitions: int) -> Response:
-        return await self.get_bulk(current, non_repeaters=0, max_repetitions=max_repetitions)
+        return await self._request_oids(
+            PduType.GET_BULK,
+            (current,),
+            error_status=0,
+            error_index=max_repetitions,
+        )
+
+    async def _request_oids(
+        self,
+        pdu_type: PduType,
+        oids: tuple[OID, ...],
+        *,
+        error_status: int = 0,
+        error_index: int = 0,
+    ) -> Response:
+        raw_varbinds = build_request_varbinds(oids)
+        pdu = await self._session.send_with_engine_recovery(
+            pdu_type,
+            raw_varbinds,
+            error_status=error_status,
+            error_index=error_index,
+        )
+        return response_from_pdu(pdu, bundle=self._session.bundle)
 
     async def _request(
         self,
@@ -198,14 +220,12 @@ class SnmpManager:
         error_index: int = 0,
     ) -> Response:
         oids = normalize_targets(targets, bundle=self._session.bundle)
-        raw_varbinds = build_request_varbinds(oids)
-        pdu = await self._session.send_with_engine_recovery(
+        return await self._request_oids(
             pdu_type,
-            raw_varbinds,
+            oids,
             error_status=error_status,
             error_index=error_index,
         )
-        return response_from_pdu(pdu, bundle=self._session.bundle)
 
 
 class V2cManager(SnmpManager):

@@ -215,17 +215,58 @@ class OidMatch:
         return f"{base}.{suffix}"
 
 
-@dataclass(frozen=True, slots=True)
 class VarBind:
-    """Public response varbind model."""
+    """Public response varbind model with lazy ``display_value`` formatting."""
+
+    __slots__ = (
+        "_display_value",
+        "display_name",
+        "enum_label",
+        "match",
+        "oid",
+        "units",
+        "value",
+    )
 
     oid: OID
     value: SnmpValueType
-    match: OidMatch | None = None
-    display_name: str | None = None
-    display_value: str | None = None
-    enum_label: str | None = None
-    units: str | None = None
+    match: OidMatch | None
+    display_name: str | None
+    _display_value: str | None
+    enum_label: str | None
+    units: str | None
+
+    def __init__(
+        self,
+        oid: OID,
+        value: SnmpValueType,
+        match: OidMatch | None = None,
+        display_name: str | None = None,
+        display_value: str | None = None,
+        enum_label: str | None = None,
+        units: str | None = None,
+    ) -> None:
+        object.__setattr__(self, "oid", oid)
+        object.__setattr__(self, "value", value)
+        object.__setattr__(self, "match", match)
+        object.__setattr__(self, "display_name", display_name)
+        object.__setattr__(self, "_display_value", display_value)
+        object.__setattr__(self, "enum_label", enum_label)
+        object.__setattr__(self, "units", units)
+
+    def __setattr__(self, name: str, value: object) -> None:
+        raise AttributeError(f"cannot assign to field {name!r}")
+
+    def __delattr__(self, name: str) -> None:
+        raise AttributeError(f"cannot delete field {name!r}")
+
+    @property
+    def display_value(self) -> str:
+        cached = self._display_value
+        if cached is None:
+            cached = self.value.to_display_string()
+            object.__setattr__(self, "_display_value", cached)
+        return cached
 
     @property
     def oid_str(self) -> str:
@@ -234,6 +275,42 @@ class VarBind:
     @property
     def value_type(self) -> str:
         return self.value.type_name
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, VarBind):
+            return NotImplemented
+        if (
+            self.oid != other.oid
+            or self.value != other.value
+            or self.match != other.match
+            or self.display_name != other.display_name
+            or self.enum_label != other.enum_label
+            or self.units != other.units
+        ):
+            return False
+        if self._display_value is None and other._display_value is None:
+            return True
+        return self.display_value == other.display_value
+
+    def __hash__(self) -> int:
+        return hash(
+            (
+                self.oid,
+                self.value,
+                self.match,
+                self.display_name,
+                self.display_value,
+                self.enum_label,
+                self.units,
+            )
+        )
+
+    def __repr__(self) -> str:
+        return (
+            f"VarBind(oid={self.oid!r}, value={self.value!r}, match={self.match!r}, "
+            f"display_name={self.display_name!r}, display_value={self._display_value!r}, "
+            f"enum_label={self.enum_label!r}, units={self.units!r})"
+        )
 
 
 @dataclass(frozen=True, slots=True)

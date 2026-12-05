@@ -25,7 +25,14 @@ from trishul_snmp.wire.asn1 import (
     decode_value_from,
     encode_value,
 )
-from trishul_snmp.wire.ber import decode_tlv, encode_tlv, expect_end
+from trishul_snmp.wire.ber import (
+    append_tlv,
+    append_tlv_header,
+    decode_tlv,
+    encode_length,
+    encode_tlv,
+    expect_end,
+)
 
 _SEQUENCE_TAG = 0x30
 _INTEGER_TAG = 0x02
@@ -127,20 +134,37 @@ def build_trap_pdu(
     )
 
 
+def _append_varbind_list(buf: bytearray, varbinds: tuple[RawVarBind, ...]) -> None:
+    vb_buf = bytearray()
+    for varbind in varbinds:
+        oid_bytes = _encode_oid(varbind.oid)
+        val_bytes = encode_value(varbind.value)
+        oid_len = len(oid_bytes)
+        if oid_len < 0x80:
+            oid_hdr_len = 2
+        elif oid_len < 0x100:
+            oid_hdr_len = 3
+        elif oid_len < 0x10000:
+            oid_hdr_len = 4
+        else:
+            oid_hdr_len = 1 + len(encode_length(oid_len))
+        append_tlv_header(vb_buf, _SEQUENCE_TAG, oid_hdr_len + oid_len + len(val_bytes))
+        append_tlv(vb_buf, _OID_TAG, oid_bytes)
+        vb_buf.extend(val_bytes)
+    append_tlv(buf, _SEQUENCE_TAG, vb_buf)
+
+
 def encode_pdu(pdu: Pdu) -> bytes:
     """Encode a PDU to BER bytes."""
     if pdu.pdu_type is PduType.TRAP:
         return _encode_trap_pdu(pdu)
     _validate_pdu_fields(pdu)
-    content = b"".join(
-        [
-            _encode_integer(pdu.request_id),
-            _encode_integer(pdu.error_status),
-            _encode_integer(pdu.error_index),
-            _encode_varbind_list(pdu.varbinds),
-        ]
-    )
-    return encode_tlv(int(pdu.pdu_type), content)
+    buf = bytearray()
+    append_tlv(buf, _INTEGER_TAG, _encode_signed_integer(pdu.request_id))
+    append_tlv(buf, _INTEGER_TAG, _encode_signed_integer(pdu.error_status))
+    append_tlv(buf, _INTEGER_TAG, _encode_signed_integer(pdu.error_index))
+    _append_varbind_list(buf, pdu.varbinds)
+    return encode_tlv(int(pdu.pdu_type), bytes(buf))
 
 
 def decode_pdu_from(tag: int, content: bytes) -> Pdu:
@@ -221,13 +245,16 @@ def _decode_integer_from(data: bytes, offset: int) -> tuple[int, int]:
 
 
 def _encode_varbind_list(varbinds: tuple[RawVarBind, ...]) -> bytes:
-    content = b"".join(_encode_varbind(varbind) for varbind in varbinds)
-    return encode_tlv(_SEQUENCE_TAG, content)
+    buf = bytearray()
+    _append_varbind_list(buf, varbinds)
+    return bytes(buf)
 
 
 def _encode_varbind(varbind: RawVarBind) -> bytes:
-    content = encode_tlv(_OID_TAG, _encode_oid(varbind.oid)) + encode_value(varbind.value)
-    return encode_tlv(_SEQUENCE_TAG, content)
+    buf = bytearray()
+    append_tlv(buf, _OID_TAG, _encode_oid(varbind.oid))
+    buf.extend(encode_value(varbind.value))
+    return encode_tlv(_SEQUENCE_TAG, bytes(buf))
 
 
 def _decode_varbind_list(data: bytes, offset: int) -> tuple[tuple[RawVarBind, ...], int]:
@@ -235,11 +262,24 @@ def _decode_varbind_list(data: bytes, offset: int) -> tuple[tuple[RawVarBind, ..
     if tag != _SEQUENCE_TAG:
         raise ProtocolError(f"Expected VarBindList SEQUENCE, found 0x{tag:02x}")
     inner_offset = 0
+    content_len = len(content)
     varbinds: list[RawVarBind] = []
-    while inner_offset < len(content):
-        varbind, inner_offset = _decode_varbind(content, inner_offset)
-        varbinds.append(varbind)
-    expect_end(content, inner_offset)
+    append = varbinds.append
+    while inner_offset < content_len:
+        vb_tag, vb_content, inner_offset = decode_tlv(content, inner_offset)
+        if vb_tag != _SEQUENCE_TAG:
+            raise ProtocolError(f"Expected VarBind SEQUENCE, found 0x{vb_tag:02x}")
+        oid_tag, oid_content, vb_offset = decode_tlv(vb_content, 0)
+        if oid_tag != _OID_TAG:
+            raise ProtocolError(f"Expected OBJECT IDENTIFIER, found 0x{oid_tag:02x}")
+        oid = _decode_oid(oid_content)
+        value_tag, value_content, value_offset = decode_tlv(vb_content, vb_offset)
+        value = decode_value_from(value_tag, value_content)
+        if value_offset != len(vb_content):
+            raise ProtocolError("Unexpected trailing BER content")
+        append(RawVarBind(oid=oid, value=value))
+    if inner_offset != content_len:
+        raise ProtocolError("Unexpected trailing BER content")
     return tuple(varbinds), new_offset
 
 
@@ -266,20 +306,18 @@ def _decode_oid_from(data: bytes, offset: int) -> tuple[OID, int]:
 def _encode_trap_pdu(pdu: Pdu) -> bytes:
     """Encode a v1 Trap-PDU (RFC 1157) to BER bytes."""
     _validate_trap_fields(pdu)
-    content = b"".join(
-        [
-            encode_tlv(_OID_TAG, _encode_oid(pdu.enterprise)),
-            encode_tlv(_IP_ADDRESS_TAG, _encode_ip_address(pdu.agent_addr)),
-            _encode_integer(pdu.generic_trap),
-            _encode_integer(pdu.specific_trap),
-            encode_tlv(
-                _TIMETICKS_TAG,
-                _encode_unsigned_integer(pdu.timestamp, max_value=_UINT32_MAX, field="TimeTicks"),
-            ),
-            _encode_varbind_list(pdu.varbinds),
-        ]
+    buf = bytearray()
+    append_tlv(buf, _OID_TAG, _encode_oid(pdu.enterprise))
+    append_tlv(buf, _IP_ADDRESS_TAG, _encode_ip_address(pdu.agent_addr))
+    append_tlv(buf, _INTEGER_TAG, _encode_signed_integer(pdu.generic_trap))
+    append_tlv(buf, _INTEGER_TAG, _encode_signed_integer(pdu.specific_trap))
+    append_tlv(
+        buf,
+        _TIMETICKS_TAG,
+        _encode_unsigned_integer(pdu.timestamp, max_value=_UINT32_MAX, field="TimeTicks"),
     )
-    return encode_tlv(_TRAP_TAG, content)
+    _append_varbind_list(buf, pdu.varbinds)
+    return encode_tlv(_TRAP_TAG, bytes(buf))
 
 
 def _decode_trap_pdu(content: bytes) -> Pdu:

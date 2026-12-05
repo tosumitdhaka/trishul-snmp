@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
@@ -26,10 +27,17 @@ _SIDECAR_FILENAMES = {"manifest.json", "oid_index.json"}
 class _LoadedDirectory:
     module_paths: tuple[Path, ...]
     oid_index: dict[OID, _OidIndexEntry]
+    manifest_module_map: dict[str, Path] | None = None
 
 
-def load_bundle(path: str | Path) -> MibBundle:
-    """Load a bundle from a module JSON file or a directory of module JSON files."""
+def load_bundle(path: str | Path, *, lazy: bool = False) -> MibBundle:
+    """Load a bundle from a module JSON file or a directory of module JSON files.
+
+    When *lazy* is ``True`` on a directory bundle containing both
+    ``manifest.json`` and ``oid_index.json``, only the sidecar indexes are
+    parsed up front and individual module JSON files are demand-loaded on
+    first lookup hit.
+    """
     source = Path(path).expanduser()
     if source.is_file():
         module_record = _load_module_json(source)
@@ -38,6 +46,14 @@ def load_bundle(path: str | Path) -> MibBundle:
 
     if source.is_dir():
         loaded = _discover_directory(source)
+        if lazy and loaded.manifest_module_map and loaded.oid_index:
+            registry = MibRegistry(
+                {},
+                oid_index=loaded.oid_index,
+                lazy_modules=loaded.manifest_module_map,
+                module_loader=_load_module_json,
+            )
+            return MibBundle(registry, source=source)
         registry = _build_registry(loaded.module_paths, oid_index=loaded.oid_index)
         return MibBundle(registry, source=source)
 
@@ -80,8 +96,9 @@ def _load_module_json(path: Path) -> MibModuleRecord:
 def _discover_directory(path: Path) -> _LoadedDirectory:
     manifest_path = path / "manifest.json"
     module_paths: tuple[Path, ...]
+    manifest_module_map: dict[str, Path] | None = None
     if manifest_path.exists():
-        module_paths = _module_paths_from_manifest(path, manifest_path)
+        module_paths, manifest_module_map = _module_entries_from_manifest(path, manifest_path)
     else:
         module_paths = tuple(
             sorted(
@@ -99,10 +116,16 @@ def _discover_directory(path: Path) -> _LoadedDirectory:
 
     oid_index_path = path / "oid_index.json"
     oid_index = _load_oid_index(oid_index_path) if oid_index_path.exists() else {}
-    return _LoadedDirectory(module_paths=module_paths, oid_index=oid_index)
+    return _LoadedDirectory(
+        module_paths=module_paths,
+        oid_index=oid_index,
+        manifest_module_map=manifest_module_map,
+    )
 
 
-def _module_paths_from_manifest(bundle_dir: Path, manifest_path: Path) -> tuple[Path, ...]:
+def _module_entries_from_manifest(
+    bundle_dir: Path, manifest_path: Path
+) -> tuple[tuple[Path, ...], dict[str, Path]]:
     manifest = _read_json(manifest_path)
     if not isinstance(manifest, dict):
         raise BundleValidationError("Manifest must be a JSON object", path=manifest_path)
@@ -122,11 +145,13 @@ def _module_paths_from_manifest(bundle_dir: Path, manifest_path: Path) -> tuple[
         )
 
     module_paths: list[Path] = []
+    module_map: dict[str, Path] = {}
     seen_files: set[Path] = set()
+    resolved_dir = bundle_dir.resolve()
     for entry in raw_modules:
         file_name = _manifest_module_filename(entry, manifest_path=manifest_path)
         module_path = (bundle_dir / file_name).resolve()
-        if bundle_dir.resolve() not in module_path.parents:
+        if resolved_dir not in module_path.parents:
             raise BundleValidationError(
                 "Manifest module file must stay within the bundle directory",
                 path=manifest_path,
@@ -140,7 +165,19 @@ def _module_paths_from_manifest(bundle_dir: Path, manifest_path: Path) -> tuple[
             )
         seen_files.add(module_path)
         module_paths.append(module_path)
-    return tuple(module_paths)
+        declared_name = (
+            entry.get("module")
+            if isinstance(entry, dict) and isinstance(entry.get("module"), str)
+            else None
+        )
+        mod_key = sys.intern(declared_name if declared_name else module_path.stem)
+        module_map[mod_key] = module_path
+    return tuple(module_paths), module_map
+
+
+def _module_paths_from_manifest(bundle_dir: Path, manifest_path: Path) -> tuple[Path, ...]:
+    module_paths, _ = _module_entries_from_manifest(bundle_dir, manifest_path)
+    return module_paths
 
 
 def _manifest_module_filename(entry: object, *, manifest_path: Path) -> str:
@@ -185,13 +222,13 @@ def _load_oid_index(path: Path) -> dict[OID, _OidIndexEntry]:
             raise BundleValidationError(
                 f"Invalid OID index key {raw_oid!r}: {exc}", path=path
             ) from exc
-        normalized[oid] = _OidIndexEntry(module=module, symbol=symbol)
+        normalized[oid] = _OidIndexEntry(module=sys.intern(module), symbol=symbol)
     return normalized
 
 
 def _read_json(path: Path) -> object:
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        return json.loads(path.read_bytes())
     except FileNotFoundError as exc:
         raise BundleValidationError("Missing bundle artifact", path=path) from exc
     except UnicodeDecodeError as exc:

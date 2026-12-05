@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
@@ -15,6 +16,10 @@ from trishul_snmp.types import OID
 
 _SUPPORTED_PRODUCER = "trishul-smi"
 _SUPPORTED_SCHEMA_VERSION = "1.1"
+
+
+def _intern_opt(value: str | None) -> str | None:
+    return sys.intern(value) if value is not None else None
 
 
 def _schema_version_key(value: str) -> tuple[int, ...]:
@@ -165,6 +170,7 @@ def normalize_node_map(
     if not isinstance(raw_nodes, dict):
         raise BundleValidationError("Node collections must be objects", path=path)
 
+    interned_module = sys.intern(module_name)
     normalized: dict[str, MibNode] = {}
     for name, raw_node in raw_nodes.items():
         if not isinstance(name, str):
@@ -178,10 +184,10 @@ def normalize_node_map(
             name=name,
             path=path,
         )
-        object_type = _require_string(raw_node, "object_type", name=name, path=path)
-        class_name = _require_string(raw_node, "class", name=name, path=path)
+        object_type = sys.intern(_require_string(raw_node, "object_type", name=name, path=path))
+        class_name = sys.intern(_require_string(raw_node, "class", name=name, path=path))
         nodetype_raw = raw_node.get("nodetype")
-        nodetype = nodetype_raw if isinstance(nodetype_raw, str) else default_nodetype
+        nodetype = _intern_opt(nodetype_raw if isinstance(nodetype_raw, str) else default_nodetype)
         index_raw = raw_node.get("index")
         if index_raw is not None:
             if not isinstance(index_raw, list) or not all(
@@ -204,17 +210,23 @@ def normalize_node_map(
             )
 
         normalized[name] = MibNode(
-            module=module_name,
+            module=interned_module,
             name=name,
             oid=oid,
             class_name=class_name,
             object_type=object_type,
             nodetype=nodetype,
-            syntax=_optional_string(raw_node.get("syntax"), field="syntax", name=name, path=path),
-            max_access=_optional_string(
-                raw_node.get("max_access"), field="max_access", name=name, path=path
+            syntax=_intern_opt(
+                _optional_string(raw_node.get("syntax"), field="syntax", name=name, path=path)
             ),
-            status=_optional_string(raw_node.get("status"), field="status", name=name, path=path),
+            max_access=_intern_opt(
+                _optional_string(
+                    raw_node.get("max_access"), field="max_access", name=name, path=path
+                )
+            ),
+            status=_intern_opt(
+                _optional_string(raw_node.get("status"), field="status", name=name, path=path)
+            ),
             index=index,
             augments=_optional_string(
                 raw_node.get("augments"),
@@ -246,6 +258,7 @@ def normalize_type_map(
     if not isinstance(raw_types, dict):
         raise BundleValidationError("Type collections must be objects", path=path)
 
+    interned_module = sys.intern(module_name)
     normalized: dict[str, MibTypeRecord] = {}
     for name, raw_type in raw_types.items():
         if not isinstance(name, str):
@@ -258,16 +271,18 @@ def normalize_type_map(
             raise BundleValidationError(f"Type {name!r} constraints must be an object", path=path)
 
         normalized[name] = MibTypeRecord(
-            module=module_name,
+            module=interned_module,
             name=name,
-            class_name=_require_string(raw_type, "class", name=name, path=path),
-            base_type=_optional_string(
-                raw_type.get("base_type"), field="base_type", name=name, path=path
+            class_name=sys.intern(_require_string(raw_type, "class", name=name, path=path)),
+            base_type=_intern_opt(
+                _optional_string(raw_type.get("base_type"), field="base_type", name=name, path=path)
             ),
             display_hint=_optional_string(
                 raw_type.get("display_hint"), field="display_hint", name=name, path=path
             ),
-            status=_optional_string(raw_type.get("status"), field="status", name=name, path=path),
+            status=_intern_opt(
+                _optional_string(raw_type.get("status"), field="status", name=name, path=path)
+            ),
             constraints=constraints,
         )
     return normalized
@@ -373,7 +388,7 @@ def _normalize_member_refs(
                 f"Node {name!r} members must contain string 'module' and 'object' fields",
                 path=path,
             )
-        normalized.append(MibMemberRef(module=module, object=object_name))
+        normalized.append(MibMemberRef(module=sys.intern(module), object=object_name))
     return tuple(normalized)
 
 
@@ -413,6 +428,8 @@ def normalize_module_payload(payload: object, *, path: Path) -> MibModuleRecord:
         producer_version=producer_version,
     )
 
+    module_name = sys.intern(module_name)
+    generated_by = sys.intern(generated_by)
     module_record = MibModuleRecord(
         module=module_name,
         language=payload.get("language") if isinstance(payload.get("language"), str) else None,

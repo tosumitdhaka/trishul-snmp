@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 from trishul_snmp.errors import ProtocolError
 from trishul_snmp.wire.asn1 import _decode_signed_integer, _encode_signed_integer
-from trishul_snmp.wire.ber import decode_tlv, encode_tlv, expect_end
+from trishul_snmp.wire.ber import append_tlv, decode_tlv, encode_tlv, expect_end
 from trishul_snmp.wire.pdu import Pdu, PduType, decode_pdu_from, encode_pdu
 
 _SEQUENCE_TAG = 0x30
@@ -15,6 +15,9 @@ _OCTET_STRING_TAG = 0x04
 
 SNMP_V1_VERSION = 0
 SNMP_V2C_VERSION = 1
+
+_V1_VERSION_TLV = b"\x02\x01\x00"
+_V2C_VERSION_TLV = b"\x02\x01\x01"
 
 _V1_FORBIDDEN_PDUS = frozenset(
     {
@@ -60,14 +63,10 @@ def _validate_version_pdu(version: int, pdu_type: PduType) -> None:
 
 def _encode_message_python(message: SnmpMessage) -> bytes:
     _validate_version_pdu(message.version, message.pdu.pdu_type)
-    content = b"".join(
-        [
-            _encode_integer(message.version),
-            _encode_octet_string(_encode_community(message.community)),
-            encode_pdu(message.pdu),
-        ]
-    )
-    return encode_tlv(_SEQUENCE_TAG, content)
+    buf = bytearray(_V2C_VERSION_TLV if message.version == SNMP_V2C_VERSION else _V1_VERSION_TLV)
+    append_tlv(buf, _OCTET_STRING_TAG, _encode_community(message.community))
+    buf.extend(encode_pdu(message.pdu))
+    return encode_tlv(_SEQUENCE_TAG, bytes(buf))
 
 
 def _decode_message_python(data: bytes) -> SnmpMessage:
