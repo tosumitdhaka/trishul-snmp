@@ -797,6 +797,7 @@ def test_bits_helpers_cover_inline_bits_and_tc_edges() -> None:
         "red": 0,
         "green": 1,
     }
+
     assert mib_render._resolve_bits_labels(
         tc_bundle,
         _match("portFlags"),
