@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 
 from trishul_snmp.errors import (
+    BundleValidationError,
     TranslationError,
     UnknownOidError,
     UnknownSymbolError,
@@ -72,11 +74,12 @@ class _OidIndexEntry:
 class _TrieNode:
     """Arc-trie node mapping integer OID arcs to child nodes and optional MIB node."""
 
-    __slots__ = ("children", "node")
+    __slots__ = ("children", "lazy_entry", "node")
 
     def __init__(self) -> None:
         self.children: dict[int, _TrieNode] = {}
         self.node: MibNode | None = None
+        self.lazy_entry: _OidIndexEntry | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -129,45 +132,85 @@ def _extract_constraint_reverse_map(
 
 
 class MibRegistry:
-    """In-memory indexes over loaded MIB modules."""
+    """In-memory indexes over loaded MIB modules with optional lazy demand-loading."""
 
     def __init__(
         self,
         modules: Mapping[str, MibModuleRecord],
         *,
         oid_index: Mapping[OID, _OidIndexEntry] | None = None,
+        lazy_modules: Mapping[str, Path] | None = None,
+        module_loader: Callable[[Path], MibModuleRecord] | None = None,
     ) -> None:
-        self._modules = dict(modules)
+        self._modules: dict[str, MibModuleRecord] = {}
+        self._module_sources: dict[str, Path] = {}
+        self._unloaded_modules: dict[str, Path] = dict(lazy_modules) if lazy_modules else {}
+        self._module_loader = module_loader
         self._symbol_index: dict[tuple[str, str], MibNode] = {}
         self._exact_oid_index: dict[OID, MibNode] = {}
         self._type_index: dict[tuple[str, str], MibTypeRecord] = {}
         self._oid_index: dict[OID, _OidIndexEntry] = {}
+        self._lazy_oid_index: dict[OID, _OidIndexEntry] = {}
         self._trie_root = _TrieNode()
         self._reverse_enum_cache: dict[tuple[str, str], dict[int, str]] = {}
 
-        for module in self._modules.values():
-            for node in module.iter_nodes():
-                self._symbol_index[(module.module, node.name)] = node
-                existing = self._exact_oid_index.get(node.oid)
-                if existing is None or _node_precedence_key(node) < _node_precedence_key(existing):
-                    self._exact_oid_index[node.oid] = node
-            for type_record in module.types.values():
-                self._type_index[(module.module, type_record.name)] = type_record
+        for module in modules.values():
+            self._register_module(module)
 
-        for oid, entry in (oid_index or {}).items():
-            accel_node = self._symbol_index.get((entry.module, entry.symbol))
-            if accel_node is None or accel_node.oid != oid:
-                continue
-            canonical = self._exact_oid_index.get(oid)
-            if canonical is not None and _node_precedence_key(canonical) < _node_precedence_key(
-                accel_node
-            ):
-                continue
-            self._oid_index[oid] = entry
-            self._exact_oid_index[oid] = accel_node
+        if self._unloaded_modules and oid_index:
+            for oid, entry in oid_index.items():
+                self._lazy_oid_index[oid] = entry
+                if oid not in self._exact_oid_index:
+                    self._insert_trie_lazy(oid, entry)
+        elif oid_index:
+            for oid, entry in oid_index.items():
+                accel_node = self._symbol_index.get((entry.module, entry.symbol))
+                if accel_node is None or accel_node.oid != oid:
+                    continue
+                canonical = self._exact_oid_index.get(oid)
+                if canonical is not None and _node_precedence_key(
+                    canonical
+                ) < _node_precedence_key(accel_node):
+                    continue
+                self._oid_index[oid] = entry
+                self._exact_oid_index[oid] = accel_node
+                self._insert_trie(oid, accel_node)
 
-        for oid, node in self._exact_oid_index.items():
-            self._insert_trie(oid, node)
+    def _register_module(self, module: MibModuleRecord, *, path: Path | None = None) -> None:
+        if path is not None:
+            earlier = self._module_sources.get(module.module)
+            if earlier is not None and earlier != path:
+                raise BundleValidationError(
+                    f"Duplicate module {module.module!r} declared by {earlier} and {path}",
+                    path=path,
+                )
+            self._module_sources[module.module] = path
+        self._modules[module.module] = module
+        for node in module.iter_nodes():
+            self._symbol_index[(module.module, node.name)] = node
+            existing = self._exact_oid_index.get(node.oid)
+            if existing is None or _node_precedence_key(node) < _node_precedence_key(existing):
+                self._exact_oid_index[node.oid] = node
+                self._insert_trie(node.oid, node)
+        for type_record in module.types.values():
+            self._type_index[(module.module, type_record.name)] = type_record
+
+    def _ensure_module_loaded(self, module_name: str) -> bool:
+        path = self._unloaded_modules.pop(module_name, None)
+        if path is None or self._module_loader is None:
+            return False
+        record = self._module_loader(path)
+        self._register_module(record, path=path)
+        return True
+
+    def _materialize_all(self) -> None:
+        if not self._unloaded_modules or self._module_loader is None:
+            return
+        pending = list(self._unloaded_modules.items())
+        self._unloaded_modules.clear()
+        for _mod_name, path in pending:
+            record = self._module_loader(path)
+            self._register_module(record, path=path)
 
     def _insert_trie(self, oid: OID, node: MibNode) -> None:
         cur = self._trie_root
@@ -178,21 +221,42 @@ class MibRegistry:
                 cur.children[arc] = nxt
             cur = nxt
         cur.node = node
+        cur.lazy_entry = None
+
+    def _insert_trie_lazy(self, oid: OID, entry: _OidIndexEntry) -> None:
+        cur = self._trie_root
+        for arc in oid:
+            nxt = cur.children.get(arc)
+            if nxt is None:
+                nxt = _TrieNode()
+                cur.children[arc] = nxt
+            cur = nxt
+        if cur.node is None:
+            cur.lazy_entry = entry
 
     @property
     def modules(self) -> Mapping[str, MibModuleRecord]:
+        self._materialize_all()
         return self._modules
 
     def resolve_symbolic(self, target: str) -> OID:
         """Resolve MODULE::symbol[.suffix] to a numeric OID."""
         module, symbol, suffix = parse_symbolic_target(target)
         node = self._symbol_index.get((module, symbol))
+        if node is None and module in self._unloaded_modules:
+            self._ensure_module_loaded(module)
+            node = self._symbol_index.get((module, symbol))
         if node is None:
             raise UnknownSymbolError(f"Unknown symbolic target: {target}")
         return node.oid + suffix
 
     def _lookup_validated_oid(self, oid: OID) -> OidMatch:
         """Fast path for already-parsed OID tuples using exact dict + arc trie."""
+        if self._unloaded_modules:
+            lazy_exact = self._lazy_oid_index.get(oid)
+            if lazy_exact is not None and lazy_exact.module in self._unloaded_modules:
+                self._ensure_module_loaded(lazy_exact.module)
+
         node = self._exact_oid_index.get(oid)
         if node is not None:
             return OidMatch(
@@ -207,6 +271,7 @@ class MibRegistry:
 
         cur = self._trie_root
         best_node: MibNode | None = None
+        best_lazy: _OidIndexEntry | None = None
         best_len = 0
         for idx, arc in enumerate(oid, 1):
             nxt = cur.children.get(arc)
@@ -215,7 +280,18 @@ class MibRegistry:
             cur = nxt
             if cur.node is not None:
                 best_node = cur.node
+                best_lazy = None
                 best_len = idx
+            elif cur.lazy_entry is not None:
+                best_node = None
+                best_lazy = cur.lazy_entry
+                best_len = idx
+
+        if best_lazy is not None:
+            self._ensure_module_loaded(best_lazy.module)
+            best_node = self._exact_oid_index.get(oid[:best_len]) or self._symbol_index.get(
+                (best_lazy.module, best_lazy.symbol)
+            )
 
         if best_node is not None:
             return OidMatch(
@@ -228,6 +304,10 @@ class MibRegistry:
                 object_type=best_node.object_type,
                 nodetype=best_node.nodetype,
             )
+
+        if self._unloaded_modules:
+            self._materialize_all()
+            return self._lookup_validated_oid(oid)
 
         raise UnknownOidError(f"Unknown numeric OID: {oid_to_string(oid)}")
 
@@ -260,6 +340,9 @@ class MibRegistry:
 
     def resolve_type(self, module: str, type_name: str) -> MibTypeRecord | None:
         """Return a type record from the local module or imported modules."""
+        if module in self._unloaded_modules:
+            self._ensure_module_loaded(module)
+
         direct = self._type_index.get((module, type_name))
         if direct is not None:
             return direct
@@ -270,12 +353,18 @@ class MibRegistry:
 
         for imported_module, names in module_record.imports.items():
             if type_name in names:
+                if imported_module in self._unloaded_modules:
+                    self._ensure_module_loaded(imported_module)
                 return self._type_index.get((imported_module, type_name))
         return None
 
     def resolve_node(self, module: str, symbol: str) -> MibNode | None:
         """Return an object or notification node by exact module/symbol."""
-        return self._symbol_index.get((module, symbol))
+        node = self._symbol_index.get((module, symbol))
+        if node is None and module in self._unloaded_modules:
+            self._ensure_module_loaded(module)
+            node = self._symbol_index.get((module, symbol))
+        return node
 
     def reverse_enum_map(self, module: str, symbol: str) -> Mapping[int, str]:
         """Return a cached reverse integer→label enum map for *(module, symbol)*."""
@@ -283,6 +372,9 @@ class MibRegistry:
         cached = self._reverse_enum_cache.get(key)
         if cached is not None:
             return cached
+
+        if module in self._unloaded_modules:
+            self._ensure_module_loaded(module)
 
         reverse: dict[int, str] = {}
         node = self._symbol_index.get(key)
@@ -317,7 +409,7 @@ class MibRegistry:
             match = self._display_match(self.lookup_oid(value))
         except UnknownOidError:
             return None
-        node = self._symbol_index.get((match.module, match.symbol))
+        node = self.resolve_node(match.module, match.symbol)
         if node is None:
             return None
         return NodeValueMetadata(enums=node.enums, units=node.units, syntax=node.syntax)
@@ -340,7 +432,13 @@ class MibRegistry:
         ):
             return match
 
-        parent = self._exact_oid_index.get(match.oid[:-1])
+        parent_oid = match.oid[:-1]
+        if self._unloaded_modules:
+            lazy_parent = self._lazy_oid_index.get(parent_oid)
+            if lazy_parent is not None and lazy_parent.module in self._unloaded_modules:
+                self._ensure_module_loaded(lazy_parent.module)
+
+        parent = self._exact_oid_index.get(parent_oid)
         if parent is None or parent.object_type != "OBJECT-TYPE" or parent.nodetype != "scalar":
             return match
 

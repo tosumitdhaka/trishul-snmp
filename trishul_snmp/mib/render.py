@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 from trishul_snmp.errors import InvalidOidError, UnknownOidError
@@ -19,6 +19,7 @@ from trishul_snmp.types import (
     TimeTicksValue,
     VarBind,
 )
+from trishul_snmp.wire.pdu import RawVarBind
 
 _INTEGER_SNMP_VALUES = (
     IntegerValue,
@@ -40,7 +41,10 @@ class _OctetHintSpec:
     term: str | None = None
 
 
-def enrich_varbinds(bundle: MibBundle | None, varbinds: tuple[VarBind, ...]) -> tuple[VarBind, ...]:
+def enrich_varbinds(
+    bundle: MibBundle | None,
+    varbinds: Sequence[VarBind | RawVarBind],
+) -> tuple[VarBind, ...]:
     """Attach symbolic names and value metadata when a bundle is available."""
     if bundle is None:
         return tuple(
@@ -48,7 +52,6 @@ def enrich_varbinds(bundle: MibBundle | None, varbinds: tuple[VarBind, ...]) -> 
                 oid=varbind.oid,
                 value=varbind.value,
                 display_name=None,
-                display_value=varbind.value.to_display_string(),
             )
             for varbind in varbinds
         )
@@ -93,7 +96,7 @@ def _render_name(bundle: MibBundle, *, match: OidMatch | None) -> str | None:
 
 def _render_value(
     bundle: MibBundle,
-    varbind: VarBind,
+    varbind: VarBind | RawVarBind,
     *,
     match: OidMatch | None,
     node: MibNode | None = None,
@@ -124,7 +127,7 @@ def _render_value(
 def _render_with_display_hint(
     bundle: MibBundle,
     match: OidMatch,
-    varbind: VarBind,
+    varbind: VarBind | RawVarBind,
     *,
     node: MibNode | None = None,
 ) -> str | None:
