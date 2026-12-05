@@ -5,10 +5,12 @@ from __future__ import annotations
 import asyncio
 from types import TracebackType
 
+from trishul_snmp.errors import EngineRecoveryReportError, RequestTimeoutError
 from trishul_snmp.mib.bundle import MibBundle
 from trishul_snmp.security.model import SecurityModel
 from trishul_snmp.transport.dispatcher import RequestDispatcher
 from trishul_snmp.transport.udp import UdpClient
+from trishul_snmp.wire.pdu import Pdu, PduType, RawVarBind
 
 
 class SnmpSession:
@@ -51,20 +53,22 @@ class SnmpSession:
         await self.close()
 
     async def open(self, *, skip_prepare: bool = False) -> None:
-        if self._opened:
-            return
-        await self._client.open()
-        try:
-            if not skip_prepare and hasattr(self._security, "prepare"):
-                await self._security.prepare(self._dispatcher)
-        except BaseException:
-            await self._client.close()
-            raise
-        self._opened = True
+        async with self._lock:
+            if self._opened:
+                return
+            await self._client.open()
+            try:
+                if not skip_prepare and hasattr(self._security, "prepare"):
+                    await self._security.prepare(self._dispatcher)
+            except BaseException:
+                await self._client.close()
+                raise
+            self._opened = True
 
     async def close(self) -> None:
-        self._opened = False
-        await self._client.close()
+        async with self._lock:
+            self._opened = False
+            await self._client.close()
 
     @property
     def dispatcher(self) -> RequestDispatcher:
@@ -73,6 +77,16 @@ class SnmpSession:
     @property
     def lock(self) -> asyncio.Lock:
         return self._lock
+
+    @property
+    def engine_recovery_epoch(self) -> int:
+        """Monotonic USM engine-recovery epoch (0 for non-USM security models)."""
+        from trishul_snmp.security.usm import UsmModel
+
+        security = self._security
+        if isinstance(security, UsmModel):
+            return security.engine_recovery_epoch
+        return 0
 
     def consume_engine_recovery(self) -> bool:
         """Return True once when the USM model requests a post-REPORT retry.
@@ -90,3 +104,44 @@ class SnmpSession:
             security.clear_engine_recovery()
             return True
         return False
+
+    async def send_with_engine_recovery(
+        self,
+        pdu_type: PduType,
+        raw_varbinds: tuple[RawVarBind, ...],
+        *,
+        error_status: int = 0,
+        error_index: int = 0,
+    ) -> Pdu:
+        """Send a PDU and retry once if USM engine time recovery occurred.
+
+        Shared by :class:`SnmpManager` and :class:`V3Notifier` so concurrent
+        in-flight requests and informs use one consistent post-REPORT recovery
+        path.
+        """
+        epoch = self.engine_recovery_epoch
+        try:
+            return await self._dispatcher.send_pdu(
+                pdu_type,
+                raw_varbinds,
+                error_status=error_status,
+                error_index=error_index,
+            )
+        except (RequestTimeoutError, EngineRecoveryReportError):
+            async with self._lock:
+                recovered_epoch = self.engine_recovery_epoch
+                consumed_flag = self.consume_engine_recovery()
+                if not (recovered_epoch > epoch or consumed_flag):
+                    raise
+                try:
+                    return await self._dispatcher.send_pdu(
+                        pdu_type,
+                        raw_varbinds,
+                        error_status=error_status,
+                        error_index=error_index,
+                    )
+                except EngineRecoveryReportError:
+                    # The retry also drew a REPORT; clear the flag so a later
+                    # stray datagram cannot trigger a spurious recovery.
+                    self.consume_engine_recovery()
+                    raise

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Iterable, Sequence
 from dataclasses import replace
 from types import TracebackType
@@ -15,10 +16,12 @@ from trishul_snmp.responder.sources import (
 )
 from trishul_snmp.transport.udp import UdpServer
 from trishul_snmp.types import (
+    END_OF_MIB_VIEW_VALUE,
+    NO_SUCH_INSTANCE_VALUE,
+    NO_SUCH_OBJECT_VALUE,
     OID,
     EndOfMibViewValue,
     ErrorStatus,
-    NoSuchObjectValue,
     SnmpValueType,
     SocketAddress,
 )
@@ -31,7 +34,12 @@ from trishul_snmp.wire.message import (
 from trishul_snmp.wire.pdu import Pdu, PduType, RawVarBind
 
 _DEFAULT_MAX_BULK_REPETITIONS = 1000
-_DEFAULT_MAX_RESPONSE_BYTES = 65535
+_DEFAULT_MAX_BULK_VARBINDS = 256
+_DEFAULT_MAX_RESPONSE_BYTES = 4096
+_MIN_RESPONSE_BYTES = 484
+_MAX_RESPONSE_BYTES = 65507
+
+_logger = logging.getLogger(__name__)
 
 
 class V2cResponder:
@@ -39,33 +47,41 @@ class V2cResponder:
 
     The responder speaks SNMPv2c only: SNMPv1 requests are dropped at the
     receive boundary rather than answered with v2-only exception values.
-    GETBULK work is bounded by *max_bulk_repetitions* and response
-    varbinds are truncated (RFC 3416 section 4.2.3) so the encoded
-    response stays within *max_response_bytes*.
+    GETBULK work is bounded by *max_bulk_repetitions* and *max_bulk_varbinds*,
+    and response varbinds are truncated (RFC 3416 section 4.2.3) so the encoded
+    response stays within *max_response_bytes*. Oversized GET/GETNEXT/SET
+    responses return ``ErrorStatus.TOO_BIG``.
     """
 
     def __init__(
         self,
         *,
-        host: str = "0.0.0.0",
+        host: str = "0.0.0.0",  # noqa: S104 - intentional wildcard bind default
         port: int = 161,
         communities: Sequence[str] | None = None,
         source: ResponderSource | None = None,
         objects: Iterable[ObjectInput] = (),
         bundle: MibBundle | None = None,
         max_bulk_repetitions: int = _DEFAULT_MAX_BULK_REPETITIONS,
+        max_bulk_varbinds: int = _DEFAULT_MAX_BULK_VARBINDS,
         max_response_bytes: int = _DEFAULT_MAX_RESPONSE_BYTES,
     ) -> None:
         if source is not None and tuple(objects):
             raise ValueError("objects cannot be used when source is provided")
         if max_bulk_repetitions < 0:
             raise ValueError("max_bulk_repetitions cannot be negative")
-        if max_response_bytes < 1:
-            raise ValueError("max_response_bytes must be at least 1")
+        if max_bulk_varbinds < 0:
+            raise ValueError("max_bulk_varbinds cannot be negative")
+        if max_response_bytes < _MIN_RESPONSE_BYTES or max_response_bytes > _MAX_RESPONSE_BYTES:
+            raise ValueError(
+                f"max_response_bytes must be between {_MIN_RESPONSE_BYTES} "
+                f"and {_MAX_RESPONSE_BYTES}"
+            )
 
         self._server = UdpServer(host, port)
         self._communities = _normalize_communities(communities)
         self._max_bulk_repetitions = max_bulk_repetitions
+        self._max_bulk_varbinds = max_bulk_varbinds
         self._max_response_bytes = max_response_bytes
         self._closed = False
         self._source: ResponderSource
@@ -142,17 +158,68 @@ class V2cResponder:
                 continue
 
             try:
-                response = self._build_response_message(message)
-                if response is None:
+                encoded = self._build_response_bytes(message)
+                if encoded is None:
                     continue
-                encoded = encode_message(response)
             except ProtocolError:
                 # A simulated value that cannot be encoded must not
                 # terminate the service loop: drop the response.
                 continue
+            except Exception:
+                _logger.exception("Responder source/rule failed while handling request")
+                encoded = self._build_gen_err_bytes(message)
+                if encoded is None:
+                    continue
 
-            await self._server.sendto(encoded, datagram.source_address)
+            try:
+                await self._server.sendto(encoded, datagram.source_address)
+            except TransportError:
+                if self._closed:
+                    raise
+                _logger.warning(
+                    "Transient transport error sending response to %s",
+                    datagram.source_address,
+                    exc_info=True,
+                )
+                continue
             return None
+
+    def _build_gen_err_bytes(self, message: SnmpMessage) -> bytes | None:
+        """Build an encoded GEN_ERR response when a source or rule raises."""
+        gen_err = SnmpMessage(
+            version=message.version,
+            community=message.community,
+            pdu=self._response_pdu(
+                message.pdu,
+                varbinds=message.pdu.varbinds,
+                error_status=int(ErrorStatus.GEN_ERR),
+                error_index=0,
+            ),
+        )
+        try:
+            encoded = encode_message(gen_err)
+        except ProtocolError:
+            encoded = b""
+        if encoded and len(encoded) <= self._max_response_bytes:
+            return encoded
+
+        fallback = SnmpMessage(
+            version=message.version,
+            community=message.community,
+            pdu=self._response_pdu(
+                message.pdu,
+                varbinds=(),
+                error_status=int(ErrorStatus.GEN_ERR),
+                error_index=0,
+            ),
+        )
+        try:
+            fallback_encoded = encode_message(fallback)
+        except ProtocolError:
+            return None
+        if len(fallback_encoded) > self._max_response_bytes:
+            return None
+        return fallback_encoded
 
     def set_object(self, target: str | Sequence[int], value: SnmpValueType) -> OID:
         """Set an object value when using the default in-memory source."""
@@ -171,7 +238,7 @@ class V2cResponder:
             return self._source
         raise TypeError("Responder is not using an InMemoryObjectSource")
 
-    def _build_response_message(self, message: SnmpMessage) -> SnmpMessage | None:
+    def _build_response_with_bytes(self, message: SnmpMessage) -> tuple[SnmpMessage, bytes] | None:
         response_pdu = self._build_response_pdu(message.pdu)
         if response_pdu is None:
             return None
@@ -181,28 +248,68 @@ class V2cResponder:
             pdu=response_pdu,
         )
         if message.pdu.pdu_type is PduType.GET_BULK:
-            return self._truncate_bulk_response(response)
-        return response
+            return self._truncate_bulk_response_with_bytes(response)
+        encoded = encode_message(response)
+        if len(encoded) > self._max_response_bytes:
+            fallback = SnmpMessage(
+                version=response.version,
+                community=response.community,
+                pdu=Pdu(
+                    pdu_type=PduType.RESPONSE,
+                    request_id=response.pdu.request_id,
+                    error_status=int(ErrorStatus.TOO_BIG),
+                    error_index=0,
+                    varbinds=(),
+                ),
+            )
+            fallback_encoded = encode_message(fallback)
+            if len(fallback_encoded) > self._max_response_bytes:
+                return None
+            return fallback, fallback_encoded
+        return response, encoded
 
-    def _truncate_bulk_response(self, response: SnmpMessage) -> SnmpMessage:
-        """Truncate a GETBULK response to *max_response_bytes*.
+    def _build_response_bytes(self, message: SnmpMessage) -> bytes | None:
+        built = self._build_response_with_bytes(message)
+        if built is None:
+            return None
+        return built[1]
+
+    def _build_response_message(self, message: SnmpMessage) -> SnmpMessage | None:
+        built = self._build_response_with_bytes(message)
+        if built is None:
+            return None
+        return built[0]
+
+    def _truncate_bulk_response_with_bytes(
+        self, response: SnmpMessage
+    ) -> tuple[SnmpMessage, bytes] | None:
+        """Truncate a GETBULK response to *max_response_bytes* and return ``(message, bytes)``.
 
         RFC 3416 section 4.2.3: a GETBULK response that does not fit is
         truncated (dropping trailing varbinds), never answered with a
         tooBig error. Non-repeaters come first, so they survive truncation.
+        Returns ``None`` if even an empty PDU exceeds *max_response_bytes*.
         """
-        while len(encode_message(response)) > self._max_response_bytes:
+        while True:
+            encoded = encode_message(response)
+            if len(encoded) <= self._max_response_bytes:
+                return response, encoded
             varbinds = response.pdu.varbinds
             if not varbinds:
-                # An empty PDU is the smallest valid truncation.
-                return response
+                # Even an empty PDU exceeds max_response_bytes (e.g. oversized community).
+                return None
             keep = len(varbinds) // 2
             response = SnmpMessage(
                 version=response.version,
                 community=response.community,
                 pdu=replace(response.pdu, varbinds=varbinds[:keep]),
             )
-        return response
+
+    def _truncate_bulk_response(self, response: SnmpMessage) -> SnmpMessage | None:
+        truncated = self._truncate_bulk_response_with_bytes(response)
+        if truncated is None:
+            return None
+        return truncated[0]
 
     def _build_response_pdu(self, request_pdu: Pdu) -> Pdu | None:
         if request_pdu.pdu_type is PduType.GET:
@@ -254,13 +361,16 @@ class V2cResponder:
     def _lookup_exact_varbind(self, oid: OID) -> RawVarBind:
         value = self._source.lookup_exact(oid)
         if value is None:
-            return RawVarBind(oid=oid, value=NoSuchObjectValue())
+            has_prefix = getattr(self._source, "has_object_prefix", None)
+            if callable(has_prefix) and has_prefix(oid):
+                return RawVarBind(oid=oid, value=NO_SUCH_INSTANCE_VALUE)
+            return RawVarBind(oid=oid, value=NO_SUCH_OBJECT_VALUE)
         return RawVarBind(oid=oid, value=value)
 
     def _lookup_next_varbind(self, oid: OID) -> RawVarBind:
         match = self._source.lookup_next(oid)
         if match is None:
-            return RawVarBind(oid=oid, value=EndOfMibViewValue())
+            return RawVarBind(oid=oid, value=END_OF_MIB_VIEW_VALUE)
         next_oid, value = match
         return RawVarBind(oid=next_oid, value=value)
 
@@ -275,26 +385,37 @@ class V2cResponder:
             max_repetitions = 0
         if non_repeaters < 0:
             non_repeaters = 0
+        if self._max_bulk_varbinds == 0:
+            return ()
         # Bound the response work: the wire value never drives more than
-        # the configured repetition cap regardless of what was requested.
+        # the configured repetition or varbind caps regardless of what was requested.
         max_repetitions = min(max_repetitions, self._max_bulk_repetitions)
 
         request_oids = [varbind.oid for varbind in request_varbinds]
         split = min(non_repeaters, len(request_oids))
-        response_varbinds = [self._lookup_next_varbind(oid) for oid in request_oids[:split]]
+        response_varbinds: list[RawVarBind] = []
+        for oid in request_oids[:split]:
+            if len(response_varbinds) >= self._max_bulk_varbinds:
+                return tuple(response_varbinds)
+            response_varbinds.append(self._lookup_next_varbind(oid))
 
         repeaters = request_oids[split:]
         exhausted = [False] * len(repeaters)
         current_oids = repeaters.copy()
         for _ in range(max_repetitions):
-            if all(exhausted):
-                # Every repeater column reached endOfMibView: no further
-                # repetition can add information, so stop early.
+            if all(exhausted) or len(response_varbinds) >= self._max_bulk_varbinds:
+                # Every repeater column reached endOfMibView or varbind cap reached.
                 break
             for index, current_oid in enumerate(current_oids):
+                if len(response_varbinds) >= self._max_bulk_varbinds:
+                    break
                 if exhausted[index]:
-                    # Frozen column: endOfMibView was already emitted once
-                    # for this repeater, so it must not be repeated.
+                    # RFC 3416 §4.2.3 fixed-stride interleaving: keep emitting
+                    # endOfMibView for exhausted columns while any sibling
+                    # repeater column is still active.
+                    response_varbinds.append(
+                        RawVarBind(oid=current_oid, value=END_OF_MIB_VIEW_VALUE)
+                    )
                     continue
                 next_varbind = self._lookup_next_varbind(current_oid)
                 response_varbinds.append(next_varbind)
@@ -309,7 +430,7 @@ class V2cResponder:
 def _normalize_communities(communities: Sequence[str] | None) -> frozenset[str] | None:
     if communities is None:
         return None
-    return frozenset(value for value in communities if value)
+    return frozenset(communities)
 
 
 def _community_allowed(*, communities: frozenset[str] | None, community: str) -> bool:

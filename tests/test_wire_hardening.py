@@ -37,18 +37,15 @@ def test_decode_tlv_rejects_truncated_content() -> None:
 
 
 def test_decode_message_rejects_unsupported_version() -> None:
-    encoded = encode_message(
-        SnmpMessage(
-            version=2,
-            community="public",
-            pdu=Pdu(
-                pdu_type=PduType.GET,
-                request_id=1,
-                error_status=0,
-                error_index=0,
-                varbinds=(RawVarBind(oid=(1, 3, 6, 1, 2, 1, 1, 3, 0), value=NullValue()),),
-            ),
-        )
+    encoded = encode_tlv(
+        0x30,
+        b"".join(
+            [
+                encode_tlv(0x02, b"\x02"),
+                encode_tlv(0x04, b"public"),
+                _valid_pdu_bytes(),
+            ]
+        ),
     )
 
     with pytest.raises(ProtocolError, match="Unsupported SNMP version 2"):

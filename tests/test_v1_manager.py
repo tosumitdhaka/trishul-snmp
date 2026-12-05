@@ -595,7 +595,7 @@ def test_v1_manager_get_bulk_interleaves_repeaters_repetition_major() -> None:
 
     asyncio.run(scenario())
 
-    assert len(fake_client.sent) == 4
+    assert len(fake_client.sent) == 2
     assert all(decode_message(sent).pdu.pdu_type is PduType.GET_NEXT for sent in fake_client.sent)
 
 
@@ -623,7 +623,7 @@ def test_v1_manager_get_bulk_other_columns_continue_after_exhaustion() -> None:
 
     asyncio.run(scenario())
 
-    assert len(fake_client.sent) == 4
+    assert len(fake_client.sent) == 3
 
 
 def test_v1_manager_ignores_v2c_response_and_times_out() -> None:

@@ -7,7 +7,7 @@ from types import TracebackType
 from typing import TypeVar
 
 from trishul_snmp._runtime import normalize_targets, response_from_pdu
-from trishul_snmp.errors import EngineRecoveryReportError, ProtocolError
+from trishul_snmp.errors import ProtocolError
 from trishul_snmp.mib.bundle import MibBundle
 from trishul_snmp.security.community import CommunityModel
 from trishul_snmp.security.model import SecurityModel
@@ -118,9 +118,10 @@ class SnmpNotifier:
             uptime=uptime,
             bundle=self._session.bundle,
         )
-        async with self._session.lock:
-            request = self._session.dispatcher.prepare_request(PduType.INFORM_REQUEST, raw_varbinds)
-            response_pdu = await self._session.dispatcher.send_prepared_request(request)
+        response_pdu = await self._session.send_with_engine_recovery(
+            PduType.INFORM_REQUEST,
+            raw_varbinds,
+        )
         return response_from_pdu(response_pdu, bundle=self._session.bundle)
 
 
@@ -183,7 +184,7 @@ class V1Notifier(SnmpNotifier):
         self,
         enterprise: str | Sequence[int],
         *,
-        agent_addr: str = "0.0.0.0",
+        agent_addr: str = "0.0.0.0",  # noqa: S104 - RFC 1157 unspecified agent_addr
         generic_trap: int = 6,
         specific_trap: int = 0,
         timestamp: int = 0,
@@ -192,11 +193,9 @@ class V1Notifier(SnmpNotifier):
         """Send an SNMPv1 trap and return its timestamp field.
 
         v1 Trap-PDUs carry no request-id; the returned value is the trap
-        timestamp (the sysUpTime value at the time the trap was generated).
+        timestamp carried in the Trap-PDU header (RFC 1157 §4.1.6).
         ``generic_trap`` defaults to 6 (enterpriseSpecific) so callers can
-        pass just ``specific_trap`` for enterprise-specific traps. An explicit
-        ``sysUpTime.0`` varbind overrides both the auto-added varbind and the
-        Trap-PDU timestamp field.
+        pass just ``specific_trap`` for enterprise-specific traps.
         """
         enterprise_oid = _normalize_notification_target(enterprise, bundle=self._session.bundle)
         normalized_varbinds, effective_timestamp = _build_v1_notification_varbinds(
@@ -270,7 +269,8 @@ class V3Notifier(SnmpNotifier):
 
     def _usm_model(self) -> UsmModel:
         model = self._session._security
-        assert isinstance(model, UsmModel)
+        if not isinstance(model, UsmModel):
+            raise RuntimeError("V3Notifier requires a UsmModel security model")
         return model
 
     async def open(self) -> None:
@@ -297,29 +297,15 @@ class V3Notifier(SnmpNotifier):
             uptime=uptime,
             bundle=self._session.bundle,
         )
-        async with self._session.lock:
-            model = self._usm_model()
-            if not model.peer_engine_discovered:
-                await model.prepare(self._session.dispatcher)
-            request = self._session.dispatcher.prepare_request(PduType.INFORM_REQUEST, raw_varbinds)
-            try:
-                response_pdu = await self._session.dispatcher.send_prepared_request(request)
-            except EngineRecoveryReportError:
-                # A usmStatsNotInTimeWindows REPORT means the peer's engine clock
-                # moved past our cached state; the model adopted the authoritative
-                # state from the report, so re-issue the inform once immediately.
-                if not self._session.consume_engine_recovery():
-                    raise
-                try:
-                    request = self._session.dispatcher.prepare_request(
-                        PduType.INFORM_REQUEST, raw_varbinds
-                    )
-                    response_pdu = await self._session.dispatcher.send_prepared_request(request)
-                except EngineRecoveryReportError:
-                    # The retry also drew a REPORT; clear the flag so a later
-                    # stray datagram cannot trigger a spurious recovery.
-                    self._session.consume_engine_recovery()
-                    raise
+        model = self._usm_model()
+        if not model.peer_engine_discovered:
+            async with self._session.lock:
+                if not model.peer_engine_discovered:
+                    await model.prepare(self._session.dispatcher)
+        response_pdu = await self._session.send_with_engine_recovery(
+            PduType.INFORM_REQUEST,
+            raw_varbinds,
+        )
         return response_from_pdu(response_pdu, bundle=self._session.bundle)
 
     async def send_trap(
@@ -395,27 +381,16 @@ def _build_v1_notification_varbinds(
     varbinds: Sequence[NotificationVarBindInput],
     bundle: MibBundle | None,
 ) -> tuple[tuple[tuple[OID, SnmpValueType], ...], int]:
-    """Build v1 trap varbinds plus the effective Trap-PDU timestamp.
+    """Build v1 trap varbinds plus the Trap-PDU header timestamp.
 
-    SNMPv1 traps carry no snmpTrapOID varbind (the enterprise and
-    generic/specific-trap fields take that role), so the varbind list is the
-    sysUpTime instance followed by the caller's explicit varbinds. An
-    explicit ``sysUpTime.0`` varbind overrides the auto-added one and becomes
-    the effective timestamp used in the Trap-PDU header.
+    Per RFC 1157 §4.1.6, SNMPv1 Trap-PDUs carry the timestamp in the Trap-PDU
+    header rather than prepending ``sysUpTime.0`` to the varbind list.
     """
     if timestamp < 0:
         raise ValueError("timestamp cannot be negative")
 
     normalized_explicit = _normalize_explicit_varbinds(varbinds, bundle=bundle)
-    sys_uptime = TimeTicksValue(timestamp)
-    extras: list[tuple[OID, SnmpValueType]] = []
-    for oid, value in normalized_explicit:
-        if oid == _SYS_UPTIME_INSTANCE_OID and isinstance(value, TimeTicksValue):
-            sys_uptime = value
-            continue
-        extras.append((oid, value))
-
-    return ((_SYS_UPTIME_INSTANCE_OID, sys_uptime), *extras), sys_uptime.value
+    return normalized_explicit, timestamp
 
 
 def build_notification_raw_varbinds(

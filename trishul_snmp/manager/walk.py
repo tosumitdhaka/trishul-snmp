@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 
 from trishul_snmp.errors import TsnmpError
 from trishul_snmp.types import OID, EndOfMibViewValue, ErrorStatus, Response, VarBind
@@ -15,9 +15,10 @@ class WalkError(TsnmpError):
     example tooBig or genErr) terminates the walk as a failure instead of
     silently yielding an empty or partial result. The exception carries the
     agent's error-status and error-index so callers can diagnose the failure.
-    Python callers receive it from :meth:`SnmpManager.walk` and
-    :meth:`SnmpManager.bulkwalk`, and the CLI surfaces it as a nonzero exit
-    code instead of printing a successful partial walk.
+    Python callers receive it from :meth:`SnmpManager.walk`,
+    :meth:`SnmpManager.bulkwalk`, :meth:`SnmpManager.iter_walk`, and
+    :meth:`SnmpManager.iter_bulkwalk`, and the CLI surfaces it as a nonzero
+    exit code instead of printing a successful partial walk.
 
     SNMPv1 is a deliberate exception: a GETNEXT past the end of the MIB view
     answers ``noSuchName`` (RFC 1157), which is that protocol's normal walk
@@ -36,15 +37,15 @@ def is_within_subtree(root: OID, oid: OID) -> bool:
     return len(oid) >= len(root) and oid[: len(root)] == root
 
 
-async def walk_subtree(
+async def iter_walk_subtree(
     request_fn: Callable[..., Awaitable[Response]],
     root: OID,
     *,
     bulk: bool,
     max_repetitions: int,
     v1: bool = False,
-) -> tuple[VarBind, ...]:
-    """Walk a subtree using request_fn returning Response objects.
+) -> AsyncIterator[VarBind]:
+    """Stream varbinds in a subtree using *request_fn* returning Response objects.
 
     *v1* marks an SNMPv1 GETNEXT walk: the agent answers a GETNEXT past the
     end of the MIB view with a noSuchName error, which is the protocol's
@@ -52,7 +53,6 @@ async def walk_subtree(
     a failure. Any other nonzero error-status raises :class:`WalkError`.
     """
     current = root
-    results: list[VarBind] = []
 
     while True:
         if bulk:
@@ -62,9 +62,6 @@ async def walk_subtree(
 
         if response.error_status is not ErrorStatus.NO_ERROR:
             if v1 and response.error_status is ErrorStatus.NO_SUCH_NAME:
-                # SNMPv1 GETNEXT past the end of the MIB view answers
-                # noSuchName (RFC 1157); that is the normal walk termination,
-                # not an error.
                 break
             raise WalkError(
                 f"walk aborted: agent reported {response.error_status.label} "
@@ -91,17 +88,33 @@ async def walk_subtree(
                 stop = True
                 break
             if varbind.oid == current:
-                # Echo of the requested OID or a re-sent last row. It carries
-                # no new information, so drop it and keep scanning rather than
-                # letting a stray duplicate truncate the walk.
+                # Echo of the requested OID or a re-sent last row.
                 continue
-            results.append(varbind)
+            yield varbind
             current = varbind.oid
             progressed = True
         if stop or not progressed:
-            # ``stop`` is a terminal condition. ``not progressed`` means the
-            # response only echoed the requested OID back — zero progress, so
-            # terminate instead of looping against an agent that never advances.
             break
 
-    return tuple(results)
+
+async def walk_subtree(
+    request_fn: Callable[..., Awaitable[Response]],
+    root: OID,
+    *,
+    bulk: bool,
+    max_repetitions: int,
+    v1: bool = False,
+) -> tuple[VarBind, ...]:
+    """Walk a subtree using *request_fn* and collect all matching varbinds."""
+    return tuple(
+        [
+            varbind
+            async for varbind in iter_walk_subtree(
+                request_fn,
+                root,
+                bulk=bulk,
+                max_repetitions=max_repetitions,
+                v1=v1,
+            )
+        ]
+    )

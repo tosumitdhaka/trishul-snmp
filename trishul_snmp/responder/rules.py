@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import random
 import time
+from collections.abc import Callable
 from typing import Protocol, runtime_checkable
 
 from trishul_snmp.types import (
@@ -14,6 +15,11 @@ from trishul_snmp.types import (
     SnmpValueType,
     TimeTicksValue,
 )
+
+_INT32_MIN = -(2**31)
+_INT32_MAX = 2**31 - 1
+_UINT32_MAX = 2**32 - 1
+_UINT64_MAX = 2**64 - 1
 
 
 class _IntConstructible(Protocol):
@@ -31,6 +37,17 @@ def _wire_modulus(value_type: _IntConstructible) -> int | None:
         return 2**32
     if value_type is Counter64Value:
         return 2**64
+    return None
+
+
+def _wire_bounds(value_type: _IntConstructible) -> tuple[int, int] | None:
+    """Return inclusive ``(low, high)`` wire bounds for *value_type*, if known."""
+    if value_type in (Counter32Value, Gauge32Value, TimeTicksValue):
+        return (0, _UINT32_MAX)
+    if value_type is Counter64Value:
+        return (0, _UINT64_MAX)
+    if value_type is IntegerValue:
+        return (_INT32_MIN, _INT32_MAX)
     return None
 
 
@@ -91,13 +108,28 @@ class RandomNumericRule:
         min: int,
         max: int,
         value_type: _IntConstructible = Gauge32Value,
+        rng: random.Random | None = None,
     ) -> None:
+        if min > max:
+            raise ValueError("RandomNumericRule min cannot exceed max")
+        bounds = _wire_bounds(value_type)
+        if bounds is not None:
+            low, high = bounds
+            if min < low or max > high:
+                type_name = getattr(value_type, "__name__", str(value_type))
+                raise ValueError(
+                    f"RandomNumericRule bounds [{min}, {max}] exceed wire range "
+                    f"[{low}, {high}] for {type_name}"
+                )
         self._min = min
         self._max = max
         self._value_type = value_type
+        self._rng = rng
 
     def get_value(self) -> SnmpValueType:
-        return self._value_type(random.randint(self._min, self._max))
+        if self._rng is not None:
+            return self._value_type(self._rng.randint(self._min, self._max))
+        return self._value_type(random.randint(self._min, self._max))  # noqa: S311
 
 
 class UptimeRule:
@@ -107,11 +139,12 @@ class UptimeRule:
     long-running simulation never produces an unencodable value.
     """
 
-    def __init__(self) -> None:
-        self._start = time.monotonic()
+    def __init__(self, *, clock: Callable[[], float] = time.monotonic) -> None:
+        self._clock = clock
+        self._start = self._clock()
 
     def get_value(self) -> SnmpValueType:
-        elapsed_cs = int((time.monotonic() - self._start) * 100) % 2**32
+        elapsed_cs = int((self._clock() - self._start) * 100) % 2**32
         return TimeTicksValue(elapsed_cs)
 
 
@@ -122,11 +155,13 @@ class TimestampRule:
         self,
         *,
         value_type: _IntConstructible = IntegerValue,
+        clock: Callable[[], float] = time.time,
     ) -> None:
         self._value_type = value_type
+        self._clock = clock
 
     def get_value(self) -> SnmpValueType:
-        return self._value_type(int(time.time()))
+        return self._value_type(int(self._clock()))
 
 
 __all__ = [

@@ -7,7 +7,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
-from trishul_snmp.errors import BundleValidationError
+from trishul_snmp.errors import BundleValidationError, InvalidOidError
 from trishul_snmp.mib.bundle import MibBundle
 from trishul_snmp.mib.models import MibModuleRecord
 from trishul_snmp.mib.registry import (
@@ -161,10 +161,7 @@ def _load_oid_index(path: Path) -> dict[OID, _OidIndexEntry]:
     if not isinstance(payload, dict):
         raise BundleValidationError("OID index must be a JSON object", path=path)
 
-    if "oids" in payload:
-        raw_index = payload["oids"]
-    else:
-        raw_index = payload
+    raw_index = payload.get("oids", payload)
 
     if not isinstance(raw_index, dict):
         raise BundleValidationError("OID index entries must be a JSON object", path=path)
@@ -182,7 +179,13 @@ def _load_oid_index(path: Path) -> dict[OID, _OidIndexEntry]:
                 "OID index entries must contain string 'module' and 'object' fields",
                 path=path,
             )
-        normalized[parse_oid(raw_oid)] = _OidIndexEntry(module=module, symbol=symbol)
+        try:
+            oid = parse_oid(raw_oid)
+        except InvalidOidError as exc:
+            raise BundleValidationError(
+                f"Invalid OID index key {raw_oid!r}: {exc}", path=path
+            ) from exc
+        normalized[oid] = _OidIndexEntry(module=module, symbol=symbol)
     return normalized
 
 
@@ -191,6 +194,10 @@ def _read_json(path: Path) -> object:
         return json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError as exc:
         raise BundleValidationError("Missing bundle artifact", path=path) from exc
+    except UnicodeDecodeError as exc:
+        raise BundleValidationError(f"Invalid UTF-8 encoding: {exc}", path=path) from exc
+    except OSError as exc:
+        raise BundleValidationError(f"Failed to read bundle artifact: {exc}", path=path) from exc
     except json.JSONDecodeError as exc:
         raise BundleValidationError(f"Invalid JSON: {exc.msg}", path=path) from exc
 

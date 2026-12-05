@@ -173,12 +173,15 @@ def test_random_numeric_rule_custom_type() -> None:
 
 
 def test_uptime_rule_increases_over_time() -> None:
-    rule = UptimeRule()
+    now = [100.0]
+    rule = UptimeRule(clock=lambda: now[0])
     v1 = rule.get_value()
     assert isinstance(v1, TimeTicksValue)
-    time.sleep(0.02)
+    now[0] += 0.25
     v2 = rule.get_value()
-    assert v2.value >= v1.value
+    assert isinstance(v2, TimeTicksValue)
+    assert v2.value > v1.value
+    assert v2.value - v1.value == 25
 
 
 def test_uptime_rule_starts_near_zero() -> None:
@@ -279,13 +282,15 @@ def test_from_bundle_generates_scalar_and_column_instances(tmp_path: Path) -> No
     assert source.lookup_exact((1, 3, 6, 1, 2, 1, 2, 2, 1, 1, 1)) == IntegerValue(1)
     assert source.lookup_exact((1, 3, 6, 1, 2, 1, 2, 2, 1, 1, 2)) == IntegerValue(2)
 
-    # TimeTicks scalar → UptimeRule: value is a TimeTicksValue and changes over time
+    # TimeTicks scalar → UptimeRule: value is a TimeTicksValue and increases with clock
+    now = [10.0]
+    source.set_object("1.3.6.1.2.1.1.3.0", UptimeRule(clock=lambda: now[0]))
     v1 = source.lookup_exact((1, 3, 6, 1, 2, 1, 1, 3, 0))
     assert isinstance(v1, TimeTicksValue)
-    time.sleep(0.02)
+    now[0] += 0.50
     v2 = source.lookup_exact((1, 3, 6, 1, 2, 1, 1, 3, 0))
     assert isinstance(v2, TimeTicksValue)
-    assert v2.value >= v1.value
+    assert v2.value > v1.value
 
     # Counter32 column → CounterRule: value increments on each poll
     c1 = source.lookup_exact((1, 3, 6, 1, 2, 1, 2, 2, 1, 10, 1))

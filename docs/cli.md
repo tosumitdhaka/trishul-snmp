@@ -19,12 +19,12 @@ options:
 | `--host` | required | Target agent hostname or IP address |
 | `--port` | `161` | Target UDP port |
 | `--snmp-version {1,2c,3}` | `2c` | Explicit live protocol version selection |
-| `--community` | `public` when omitted | SNMPv1/v2c community string; valid with `--snmp-version 1` and `2c` |
+| `--community` / `--community-env` | `public` when omitted | SNMPv1/v2c community string (inline or from env var); valid with `--snmp-version 1` and `2c` |
 | `--username` | — | SNMPv3 username; required with `--snmp-version 3` |
 | `--auth-protocol {none,md5,sha1,sha224,sha256,sha384,sha512}` | `none` | SNMPv3 auth protocol (RFC 7860 SHA-2 family included) |
-| `--auth-key` / `--auth-key-env` | — | Exactly one required when auth is enabled |
+| `--auth-key` / `--auth-key-env` / `--auth-key-file` | — | Exactly one required when auth is enabled (`--auth-key-file -` reads from stdin) |
 | `--priv-protocol {none,aes128,aes192,aes256,3des-ede,des}` | `none` | SNMPv3 privacy protocol; AES-192/256 use net-snmp's default key derivation (draft-blumenthal-aes-usm-04 §3.1.2: RFC 3414 localization, truncated or extended to the cipher key length), `des` fails fast with an accurate error (no single-DES primitive in the `cryptography` backend) |
-| `--priv-key` / `--priv-key-env` | — | Exactly one required when privacy is enabled |
+| `--priv-key` / `--priv-key-env` / `--priv-key-file` | — | Exactly one required when privacy is enabled (`--priv-key-file -` reads from stdin) |
 | `--context-name` | empty | SNMPv3 context name (UTF-8 text) |
 | `--timeout` | `2.0` | Request timeout in seconds |
 | `--retries` | `1` | Retry count per request |
@@ -46,12 +46,12 @@ The outbound notification commands (`trap`, `inform`) share these options:
 | `--host` | required | Target notification receiver hostname or IP address |
 | `--port` | `162` | Target UDP port |
 | `--snmp-version {1,2c,3}` | `2c` | Explicit live protocol version selection |
-| `--community` | `public` when omitted | SNMPv1/v2c community string; valid with `--snmp-version 1` and `2c` |
+| `--community` / `--community-env` | `public` when omitted | SNMPv1/v2c community string (inline or from env var); valid with `--snmp-version 1` and `2c` |
 | `--username` | — | SNMPv3 username; required with `--snmp-version 3` |
 | `--auth-protocol {none,md5,sha1,sha224,sha256,sha384,sha512}` | `none` | SNMPv3 auth protocol (RFC 7860 SHA-2 family included) |
-| `--auth-key` / `--auth-key-env` | — | Exactly one required when auth is enabled |
+| `--auth-key` / `--auth-key-env` / `--auth-key-file` | — | Exactly one required when auth is enabled (`--auth-key-file -` reads from stdin) |
 | `--priv-protocol {none,aes128,aes192,aes256,3des-ede,des}` | `none` | SNMPv3 privacy protocol; AES-192/256 use net-snmp's default key derivation (draft-blumenthal-aes-usm-04 §3.1.2: RFC 3414 localization, truncated or extended to the cipher key length), `des` fails fast with an accurate error (no single-DES primitive in the `cryptography` backend) |
-| `--priv-key` / `--priv-key-env` | — | Exactly one required when privacy is enabled |
+| `--priv-key` / `--priv-key-env` / `--priv-key-file` | — | Exactly one required when privacy is enabled (`--priv-key-file -` reads from stdin) |
 | `--context-name` | empty | SNMPv3 context name (UTF-8 text) |
 | `--timeout` | `2.0` | Request timeout in seconds |
 | `--retries` | `1` | Retry count per request |
@@ -96,8 +96,9 @@ Validation rules:
 - `--snmp-version 1` accepts `--community` only; mixing v1 with v3 flags fails early
 - `trap --snmp-version 1` requires `--enterprise` and rejects a non-zero `--uptime`
 - `inform --snmp-version 1` fails fast: SNMPv1 has no inform operations — use `trap`
-- auth requires exactly one of `--auth-key` or `--auth-key-env`
-- privacy requires auth plus exactly one of `--priv-key` or `--priv-key-env`
+- auth requires exactly one of `--auth-key`, `--auth-key-env`, or `--auth-key-file`
+- privacy requires auth plus exactly one of `--priv-key`, `--priv-key-env`, or `--priv-key-file` (`--auth-key-file` and `--priv-key-file` cannot both be `'-'`)
+- JSON output includes typed `"value"` fields on varbinds (scalars as JSON integers/strings, raw octet strings as hex) and `"context_name_text"` alongside hex `"context_name"` when the SNMPv3 context name is printable UTF-8
 - `trap --snmp-version 3` requires all three `--local-engine-*` options
 - `inform --snmp-version 3` rejects `--local-engine-*` as unused
 - privacy/authPriv CLI flows require `pip install "trishul-snmp[v3]"`; `noAuthNoPriv`

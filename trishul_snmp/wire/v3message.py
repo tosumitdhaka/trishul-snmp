@@ -5,8 +5,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from trishul_snmp.errors import ProtocolError
-from trishul_snmp.wire.ber import decode_tlv, encode_tlv, expect_end
-from trishul_snmp.wire.pdu import Pdu, decode_pdu, encode_pdu
+from trishul_snmp.wire.asn1 import _decode_signed_integer, _encode_signed_integer
+from trishul_snmp.wire.ber import decode_tlv, encode_length, encode_tlv, expect_end
+from trishul_snmp.wire.pdu import Pdu, PduType, decode_pdu_from, encode_pdu
 
 _SEQUENCE_TAG = 0x30
 _INTEGER_TAG = 0x02
@@ -20,6 +21,10 @@ MSG_FLAG_REPORTABLE = 0x04
 
 # securityModel: USM = 3
 _SECURITY_MODEL_USM = 3
+
+# RFC 3412 / RFC 3414 integer bounds
+_RFC_INT_MAX = (1 << 31) - 1
+_MIN_MSG_MAX_SIZE = 484
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,6 +55,42 @@ class V3MessageView:
     auth_params_offset: int
 
 
+def encode_v3_message_with_auth_offset(
+    msg_id: int,
+    msg_max_size: int,
+    flags: int,
+    usm_params: UsmParams,
+    msg_data_bytes: bytes,
+) -> tuple[bytearray, int]:
+    """Encode an SNMPv3 message into a mutable bytearray and return ``(buf, auth_params_offset)``.
+
+    Returning the byte offset of ``msgAuthenticationParameters`` content lets
+    ``UsmModel.wrap_pdu`` stamp the HMAC tag in-place without re-decoding the
+    entire outbound message.
+    """
+    _validate_header_fields(msg_id, msg_max_size, flags)
+    _validate_usm_params(usm_params)
+    version_bytes = _encode_integer(3)
+    header_data = _encode_header_data(msg_id, msg_max_size, flags)
+    usm_bytes, auth_offset_in_usm = _encode_usm_params_with_offset(usm_params)
+    sp_header = bytes([_OCTET_STRING_TAG]) + encode_length(len(usm_bytes))
+    security_params = sp_header + usm_bytes
+
+    content = b"".join([version_bytes, header_data, security_params, msg_data_bytes])
+    outer_header = bytes([_SEQUENCE_TAG]) + encode_length(len(content))
+    auth_params_offset = (
+        len(outer_header)
+        + len(version_bytes)
+        + len(header_data)
+        + len(sp_header)
+        + auth_offset_in_usm
+    )
+    buf = bytearray(len(outer_header) + len(content))
+    buf[: len(outer_header)] = outer_header
+    buf[len(outer_header) :] = content
+    return buf, auth_params_offset
+
+
 def encode_v3_message(
     msg_id: int,
     msg_max_size: int,
@@ -65,19 +106,14 @@ def encode_v3_message(
     HMAC before sending (or with protocol-correct-length zero bytes as a
     placeholder during MAC computation).
     """
-    header_data = _encode_header_data(msg_id, msg_max_size, flags)
-    usm_bytes = _encode_usm_params(usm_params)
-    security_params = encode_tlv(_OCTET_STRING_TAG, usm_bytes)
-
-    content = b"".join(
-        [
-            _encode_integer(3),  # SNMPv3 version
-            header_data,
-            security_params,
-            msg_data_bytes,
-        ]
+    buf, _ = encode_v3_message_with_auth_offset(
+        msg_id=msg_id,
+        msg_max_size=msg_max_size,
+        flags=flags,
+        usm_params=usm_params,
+        msg_data_bytes=msg_data_bytes,
     )
-    return encode_tlv(_SEQUENCE_TAG, content)
+    return bytes(buf)
 
 
 def decode_v3_message(data: bytes) -> V3MessageView:
@@ -147,6 +183,8 @@ def decode_v3_message(data: bytes) -> V3MessageView:
 
 def encode_scoped_pdu(engine_id: bytes, context_name: bytes, pdu: Pdu) -> bytes:
     """Encode a ScopedPDU to BER bytes."""
+    if pdu.pdu_type is PduType.TRAP:
+        raise ProtocolError("SNMPv3 ScopedPDU cannot carry SNMPv1 Trap-PDU (0xA4)")
     content = b"".join(
         [
             encode_tlv(_OCTET_STRING_TAG, engine_id),
@@ -172,13 +210,40 @@ def decode_scoped_pdu(data: bytes) -> tuple[bytes, bytes, Pdu]:
     context_name, offset = _decode_octet_bytes(content, offset)
 
     pdu_tag, pdu_content, offset = decode_tlv(content, offset)
-    pdu = decode_pdu(bytes([pdu_tag]) + _reencode_length_prefixed(pdu_content))
+    pdu = decode_pdu_from(pdu_tag, pdu_content)
     expect_end(content, offset)
+    if pdu.pdu_type is PduType.TRAP:
+        raise ProtocolError("SNMPv3 ScopedPDU cannot carry SNMPv1 Trap-PDU (0xA4)")
 
     return engine_id, context_name, pdu
 
 
 # ── internal helpers ─────────────────────────────────────────────────────────
+
+
+def _validate_header_fields(msg_id: int, msg_max_size: int, flags: int) -> None:
+    if not 0 <= msg_id <= _RFC_INT_MAX:
+        raise ProtocolError(f"msgID {msg_id} must be between 0 and {_RFC_INT_MAX}")
+    if not _MIN_MSG_MAX_SIZE <= msg_max_size <= _RFC_INT_MAX:
+        raise ProtocolError(
+            f"msgMaxSize {msg_max_size} must be between {_MIN_MSG_MAX_SIZE} and {_RFC_INT_MAX}"
+        )
+    if not 0 <= flags <= 0xFF:
+        raise ProtocolError(f"msgFlags {flags} must be between 0 and 255")
+    if (flags & MSG_FLAG_PRIV) and not (flags & MSG_FLAG_AUTH):
+        raise ProtocolError("SNMPv3 privacy requires authentication (noAuthPriv is forbidden)")
+
+
+def _validate_usm_params(params: UsmParams) -> None:
+    if not 0 <= params.engine_boots <= _RFC_INT_MAX:
+        raise ProtocolError(
+            f"msgAuthoritativeEngineBoots {params.engine_boots} "
+            f"must be between 0 and {_RFC_INT_MAX}"
+        )
+    if not 0 <= params.engine_time <= _RFC_INT_MAX:
+        raise ProtocolError(
+            f"msgAuthoritativeEngineTime {params.engine_time} must be between 0 and {_RFC_INT_MAX}"
+        )
 
 
 def _encode_header_data(msg_id: int, msg_max_size: int, flags: int) -> bytes:
@@ -208,23 +273,29 @@ def _decode_header_data(data: bytes, offset: int) -> tuple[int, int, bytes, int,
     if len(flags_content) != 1:
         raise ProtocolError("msgFlags must be exactly one octet")
 
+    _validate_header_fields(msg_id, msg_max_size, flags_content[0])
+
     security_model, inner = _decode_integer(content, inner)
     expect_end(content, inner)
     return msg_id, msg_max_size, flags_content, security_model, offset
 
 
 def _encode_usm_params(p: UsmParams) -> bytes:
-    content = b"".join(
-        [
-            encode_tlv(_OCTET_STRING_TAG, p.engine_id),
-            _encode_integer(p.engine_boots),
-            _encode_integer(p.engine_time),
-            encode_tlv(_OCTET_STRING_TAG, p.username),
-            encode_tlv(_OCTET_STRING_TAG, p.auth_params),
-            encode_tlv(_OCTET_STRING_TAG, p.priv_params),
-        ]
-    )
-    return encode_tlv(_SEQUENCE_TAG, content)
+    return _encode_usm_params_with_offset(p)[0]
+
+
+def _encode_usm_params_with_offset(p: UsmParams) -> tuple[bytes, int]:
+    f0 = encode_tlv(_OCTET_STRING_TAG, p.engine_id)
+    f1 = _encode_integer(p.engine_boots)
+    f2 = _encode_integer(p.engine_time)
+    f3 = encode_tlv(_OCTET_STRING_TAG, p.username)
+    auth_header = bytes([_OCTET_STRING_TAG]) + encode_length(len(p.auth_params))
+    f4 = auth_header + p.auth_params
+    f5 = encode_tlv(_OCTET_STRING_TAG, p.priv_params)
+    content = b"".join([f0, f1, f2, f3, f4, f5])
+    seq_header = bytes([_SEQUENCE_TAG]) + encode_length(len(content))
+    auth_offset_in_usm = len(seq_header) + len(f0) + len(f1) + len(f2) + len(f3) + len(auth_header)
+    return seq_header + content, auth_offset_in_usm
 
 
 def _decode_usm_params_with_offset(data: bytes) -> tuple[UsmParams, int]:
@@ -264,33 +335,27 @@ def _decode_usm_params_with_offset(data: bytes) -> tuple[UsmParams, int]:
     priv_params, offset = _decode_octet_bytes(content, offset)
     expect_end(content, offset)
 
-    return (
-        UsmParams(
-            engine_id=engine_id,
-            engine_boots=engine_boots,
-            engine_time=engine_time,
-            username=username,
-            auth_params=auth_content,
-            priv_params=priv_params,
-        ),
-        auth_params_content_offset_in_data,
+    params = UsmParams(
+        engine_id=engine_id,
+        engine_boots=engine_boots,
+        engine_time=engine_time,
+        username=username,
+        auth_params=auth_content,
+        priv_params=priv_params,
     )
+    _validate_usm_params(params)
+    return params, auth_params_content_offset_in_data
 
 
 def _encode_integer(value: int) -> bytes:
-    from trishul_snmp.types import IntegerValue
-    from trishul_snmp.wire.asn1 import encode_value
-
-    return encode_value(IntegerValue(value))
+    return encode_tlv(_INTEGER_TAG, _encode_signed_integer(value))
 
 
 def _decode_integer(data: bytes, offset: int) -> tuple[int, int]:
     tag, content, new_offset = decode_tlv(data, offset)
     if tag != _INTEGER_TAG:
         raise ProtocolError(f"Expected INTEGER, found 0x{tag:02x}")
-    if not content:
-        raise ProtocolError("INTEGER content cannot be empty")
-    return int.from_bytes(content, "big", signed=True), new_offset
+    return _decode_signed_integer(content), new_offset
 
 
 def _decode_octet_bytes(data: bytes, offset: int) -> tuple[bytes, int]:
@@ -298,9 +363,3 @@ def _decode_octet_bytes(data: bytes, offset: int) -> tuple[bytes, int]:
     if tag != _OCTET_STRING_TAG:
         raise ProtocolError(f"Expected OCTET STRING, found 0x{tag:02x}")
     return content, new_offset
-
-
-def _reencode_length_prefixed(content: bytes) -> bytes:
-    from trishul_snmp.wire.ber import encode_length
-
-    return encode_length(len(content)) + content

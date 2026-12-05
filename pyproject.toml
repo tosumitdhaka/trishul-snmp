@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "trishul-snmp"
-version = "0.6.2"
+dynamic = ["version"]
 description = "A modern SNMP runtime toolkit with optional compiled-JSON MIB enrichment"
 readme = "README.md"
 license = { text = "MIT" }
@@ -20,6 +20,7 @@ classifiers = [
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Typing :: Typed",
 ]
 keywords = ["snmp", "mib", "network", "manager"]
 
@@ -47,8 +48,12 @@ Homepage = "https://github.com/tosumitdhaka/trishul-snmp"
 Repository = "https://github.com/tosumitdhaka/trishul-snmp"
 Issues = "https://github.com/tosumitdhaka/trishul-snmp/issues"
 
+[tool.hatch.version]
+path = "trishul_snmp/__init__.py"
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+asyncio_default_fixture_loop_scope = "function"
 markers = [
     "snmpd: integration tests that require a live snmpd agent on 127.0.0.1:1161",
 ]
@@ -71,11 +76,18 @@ exclude_lines = [
 python_version = "3.10"
 strict = true
 warn_return_any = true
-files = ["trishul_snmp"]
+files = ["trishul_snmp", "scripts"]
 
 [tool.ruff]
 line-length = 100
 target-version = "py310"
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "B", "UP", "N"]
+select = ["E", "F", "I", "B", "UP", "N", "S", "SIM", "PERF", "RUF", "C90", "PT", "ASYNC"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 15
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["C901", "PT011", "PT018", "RUF001", "RUF003", "RUF005", "RUF007", "RUF012", "RUF043", "RUF059", "RUF100", "S101", "S104", "S105", "S106", "S311", "S324", "S603", "SIM105", "SIM117", "SIM300"]
+"scripts/*" = ["S603", "S607"]

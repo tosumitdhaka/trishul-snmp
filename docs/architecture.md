@@ -1,6 +1,6 @@
 # trishul-snmp — Architecture
 
-> **Last updated:** 2026-09-25
+> **Last updated:** 2026-12-05
 
 ---
 
@@ -38,38 +38,42 @@ The CLI is intentionally thin. It does not define a second architecture.
 
 ```text
 trishul_snmp/
-├── __init__.py          ← public package surface + version
+├── __init__.py          ← public package surface + dynamic version
 ├── __main__.py          ← `python -m trishul_snmp`
+├── py.typed             ← PEP 561 typing marker
+├── _runtime.py          ← shared target normalization and response shaping
 ├── errors.py            ← exception hierarchy (incl. AuthenticationError, EngineRecoveryReportError)
 ├── types.py             ← public response and SNMP value models
-├── session.py           ← shared UdpClient + Dispatcher + Lock + MibBundle
+├── session.py           ← shared UdpClient + Dispatcher + Lock + MibBundle + engine recovery
 │
 ├── security/
 │   ├── model.py         ← SecurityModel protocol (structural)
-│   ├── community.py     ← CommunityModel for SNMPv2c
-│   └── usm.py           ← UsmModel, UsmUser, UsmLocalEngine, auth/priv protocols
+│   ├── community.py     ← CommunityModel for SNMPv1 and SNMPv2c
+│   ├── usm_crypto.py    ← unified _AuthSpec table, HMAC auth, AES-CFB / 3DES-EDE ciphers
+│   ├── usm_keys.py      ← RFC 3414 / Blumenthal / Reeder KDFs + bounded LRU key cache
+│   └── usm.py           ← UsmModel, UsmUser, UsmLocalEngine, discovery & timeliness
 │
 ├── wire/
 │   ├── ber.py           ← BER primitives
-│   ├── asn1.py          ← ASN.1 value encoding helpers
-│   ├── message.py       ← SNMPv2c message encode/decode
+│   ├── asn1.py          ← ASN.1 value encoding/decoding helpers
+│   ├── message.py       ← SNMPv1 and SNMPv2c message encode/decode
 │   ├── v3message.py     ← SNMPv3 outer message + ScopedPDU + USM params codec
-│   └── pdu.py           ← PDU models and PDU encode/decode
+│   └── pdu.py           ← PDU models (incl. SET, REPORT, v1 TRAP) and PDU encode/decode
 │
 ├── transport/
-│   ├── udp.py           ← connected UDP client
-│   └── dispatcher.py    ← request ids, timeout/retry, response matching
+│   ├── udp.py           ← DatagramProtocol UdpClient and bounded-queue UdpServer
+│   └── dispatcher.py    ← request ids, multiplexed pending futures, timeout/retry
 │
 ├── manager/
-│   ├── client.py        ← SnmpManager base · V1Manager · V2cManager · V3Manager
+│   ├── client.py        ← SnmpManager base · V1Manager · V2cManager · V3Manager (GET/NEXT/BULK/SET/walk)
 │   ├── operations.py    ← target normalization and response shaping
-│   └── walk.py          ← subtree walk stop rules and iteration
+│   └── walk.py          ← subtree walk stop rules, WalkError, and streaming iter_walk_subtree
 │
 ├── notify/
 │   ├── client.py        ← SnmpNotifier base · V1Notifier · V2cNotifier · V3Notifier
 │   ├── listener.py      ← V2c/V3 notification listener public receive APIs
-│   ├── v3.py            ← listener-side v3 decode/report/response helpers
-│   ├── events.py        ← notification event model + live/offline decode
+│   ├── v3.py            ← listener-side v3 decode/report/response helpers and replay guard
+│   ├── events.py        ← notification event model + live/offline decode (v1/v2c/v3)
 │   └── __init__.py      ← notification package export
 │
 ├── responder/
@@ -81,13 +85,17 @@ trishul_snmp/
 ├── mib/
 │   ├── loader.py        ← bundle file/directory loading
 │   ├── bundle.py        ← public MibBundle abstraction
-│   ├── registry.py      ← symbol and OID lookup registry
+│   ├── schema.py        ← JSON schema normalization and OID parsing helpers
+│   ├── registry.py      ← arc-trie OID lookup, symbol registry, cached reverse enum maps
 │   ├── models.py        ← normalized compiled-JSON records
-│   └── render.py        ← varbind enrichment and display rendering
+│   └── render.py        ← single-pass varbind enrichment, DISPLAY-HINT, BITS & enum rendering
 │
 └── cli/
     ├── main.py          ← argument parser and command handlers
-    ├── common.py        ← shared options, bundle loading, value parsing
+    ├── args.py          ← argparse option builders and network/version validators
+    ├── security.py      ← CLI security dataclasses, flag validation, secret resolution
+    ├── values.py        ← OID=TYPE:VALUE and hex payload parsing
+    ├── common.py        ← backward-compatible re-export facade
     └── output.py        ← manager and notification text/JSON rendering
 ```
 
@@ -140,8 +148,8 @@ Owns the public runtime behavior:
 
 - normalize numeric or symbolic targets to numeric OIDs
 - construct request varbinds
-- issue GET / GETNEXT / GETBULK requests
-- implement subtree walk logic and stop rules
+- issue GET / GETNEXT / GETBULK / SET requests
+- implement batch (`walk` / `bulkwalk`) and streaming (`iter_walk` / `iter_bulkwalk`) subtree walk logic and stop rules
 - shape public `Response` and `VarBind` models
 
 ### 3.4 `notify/`
@@ -295,5 +303,5 @@ stack:
 - live CLI coverage for SNMPv1, SNMPv2c, plus SNMPv3 manager, notifier, listener, and offline decode paths
 - not attempting a full `pysnmp` replacement
 
-Raw MIB ingestion, compiler workflows, writable `set`, and full
+Raw MIB ingestion, compiler workflows, writable responder support, and full
 agent framework support remain outside the current implemented architecture.

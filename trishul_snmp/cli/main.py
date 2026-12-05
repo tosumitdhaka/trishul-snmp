@@ -23,9 +23,7 @@ from trishul_snmp import (
     __version__,
     decode_notification,
 )
-from trishul_snmp.cli.common import (
-    V2cCliSecurity,
-    V2cListenerCliSecurity,
+from trishul_snmp.cli.args import (
     add_bundle_option,
     add_decode_security_options,
     add_listener_options,
@@ -34,12 +32,8 @@ from trishul_snmp.cli.common import (
     add_notifier_options,
     add_v1_trap_options,
     load_bundle_from_args,
-    parse_cli_security,
-    parse_decode_notification_user,
-    parse_hex_bytes,
-    parse_listener_cli_security,
-    parse_notification_varbinds,
     validate_inform_version,
+    validate_network_options,
     validate_trap_version_flags,
 )
 from trishul_snmp.cli.output import (
@@ -50,6 +44,14 @@ from trishul_snmp.cli.output import (
     render_v1_trap_timestamp,
     render_walk,
 )
+from trishul_snmp.cli.security import (
+    V2cCliSecurity,
+    V2cListenerCliSecurity,
+    parse_cli_security,
+    parse_decode_notification_user,
+    parse_listener_cli_security,
+)
+from trishul_snmp.cli.values import parse_hex_bytes, parse_notification_varbinds
 from trishul_snmp.errors import TsnmpError
 from trishul_snmp.mib.bundle import MibBundle
 from trishul_snmp.types import ErrorStatus, Response
@@ -208,6 +210,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         if isinstance(result, int):
             return result
         return asyncio.run(result)
+    except KeyboardInterrupt:
+        return 0 if args.command == "listen" and args.count == 0 else 130
     except (ImportError, OSError, TsnmpError, ValueError) as exc:
         print(f"tsnmp: {exc}", file=sys.stderr)
         return 1
@@ -240,10 +244,15 @@ async def _handle_get_next(args: argparse.Namespace) -> int:
 
 
 async def _handle_get_bulk(args: argparse.Namespace) -> int:
+    if args.non_repeaters < 0:
+        raise ValueError("--non-repeaters cannot be negative")
+    if args.max_repetitions < 0:
+        raise ValueError("--max-repetitions cannot be negative")
     return await _run_response_command(args, _perform_get_bulk)
 
 
 async def _handle_walk(args: argparse.Namespace) -> int:
+    validate_network_options(args)
     bundle = load_bundle_from_args(args)
     async with _manager_from_args(args, bundle=bundle) as manager:
         varbinds = await manager.walk(
@@ -256,6 +265,7 @@ async def _handle_walk(args: argparse.Namespace) -> int:
 
 
 async def _handle_bulk_walk(args: argparse.Namespace) -> int:
+    validate_network_options(args)
     bundle = load_bundle_from_args(args)
     async with _manager_from_args(args, bundle=bundle) as manager:
         varbinds = await manager.bulkwalk(
@@ -267,6 +277,7 @@ async def _handle_bulk_walk(args: argparse.Namespace) -> int:
 
 
 async def _run_response_command(args: argparse.Namespace, operation: ResponseOperation) -> int:
+    validate_network_options(args)
     bundle = load_bundle_from_args(args)
     async with _manager_from_args(args, bundle=bundle) as manager:
         response = await operation(manager, args)
@@ -275,6 +286,7 @@ async def _run_response_command(args: argparse.Namespace, operation: ResponseOpe
 
 
 async def _handle_trap(args: argparse.Namespace) -> int:
+    validate_network_options(args)
     validate_trap_version_flags(args)
     bundle = load_bundle_from_args(args)
     varbinds = parse_notification_varbinds(args.varbinds, bundle=bundle)
@@ -283,7 +295,7 @@ async def _handle_trap(args: argparse.Namespace) -> int:
         async with v1_notifier:
             timestamp = await v1_notifier.send_trap(
                 args.enterprise,
-                agent_addr=args.agent_addr or "0.0.0.0",
+                agent_addr=args.agent_addr or "0.0.0.0",  # noqa: S104 - RFC 1157 unspecified addr
                 generic_trap=args.generic_trap if args.generic_trap is not None else 6,
                 specific_trap=args.specific_trap if args.specific_trap is not None else 0,
                 timestamp=args.timestamp if args.timestamp is not None else 0,
@@ -294,33 +306,61 @@ async def _handle_trap(args: argparse.Namespace) -> int:
 
     if args.notification is None:
         raise ValueError("trap requires a notification OID target")
+    uptime = args.uptime if args.uptime is not None else 0
     async with _notifier_from_args(args, bundle=bundle, require_local_engine=True) as notifier:
         request_id = await notifier.send_trap(
             args.notification,
             varbinds=varbinds,
-            uptime=args.uptime,
+            uptime=uptime,
         )
     print(render_request_id(request_id, json_output=args.json_output))
     return 0
 
 
 async def _handle_inform(args: argparse.Namespace) -> int:
+    validate_network_options(args)
     validate_inform_version(args)
     if args.notification is None:
         raise ValueError("inform requires a notification OID target")
     bundle = load_bundle_from_args(args)
     varbinds = parse_notification_varbinds(args.varbinds, bundle=bundle)
+    uptime = args.uptime if args.uptime is not None else 0
     async with _notifier_from_args(args, bundle=bundle) as notifier:
         response = await notifier.send_inform(
             args.notification,
             varbinds=varbinds,
-            uptime=args.uptime,
+            uptime=uptime,
         )
     print(render_response(response, json_output=args.json_output, numeric=args.numeric))
     return 0 if response.error_status is ErrorStatus.NO_ERROR else 1
 
 
+def _listener_from_args(
+    args: argparse.Namespace,
+    *,
+    bundle: MibBundle | None,
+) -> V2cNotificationListener | V3NotificationListener:
+    security = parse_listener_cli_security(args)
+    if isinstance(security, V2cListenerCliSecurity):
+        return V2cNotificationListener(
+            host=args.host,
+            port=args.port,
+            communities=list(security.communities) if security.communities is not None else None,
+            bundle=bundle,
+        )
+    if security.local_engine is None:
+        raise RuntimeError("SNMPv3 listener security missing required local_engine")
+    return V3NotificationListener(
+        host=args.host,
+        port=args.port,
+        user=security.user,
+        local_engine=security.local_engine,
+        bundle=bundle,
+    )
+
+
 async def _handle_listen(args: argparse.Namespace) -> int:
+    validate_network_options(args, allow_ephemeral_port=True)
     if args.count < 0:
         raise ValueError("--count cannot be negative")
 
@@ -328,50 +368,21 @@ async def _handle_listen(args: argparse.Namespace) -> int:
     remaining = args.count
     received = 0
 
-    security = parse_listener_cli_security(args)
-    if isinstance(security, V2cListenerCliSecurity):
-        async with V2cNotificationListener(
-            host=args.host,
-            port=args.port,
-            communities=list(security.communities) if security.communities is not None else None,
-            bundle=bundle,
-        ) as listener:
-            while remaining == 0 or received < remaining:
-                event = await listener.receive()
-                if received > 0 and not args.json_output:
-                    print()
-                print(
-                    render_notification_event(
-                        event,
-                        json_output=args.json_output,
-                        numeric=args.numeric,
-                        compact=args.json_output,
-                    )
-                )
-                received += 1
-    else:
-        local_engine = security.local_engine
-        assert local_engine is not None
-        async with V3NotificationListener(
-            host=args.host,
-            port=args.port,
-            user=security.user,
-            local_engine=local_engine,
-            bundle=bundle,
-        ) as listener:
-            while remaining == 0 or received < remaining:
-                event = await listener.receive()
-                if received > 0 and not args.json_output:
-                    print()
-                print(
-                    render_notification_event(
-                        event,
-                        json_output=args.json_output,
-                        numeric=args.numeric,
-                        compact=args.json_output,
-                    )
-                )
-                received += 1
+    async with _listener_from_args(args, bundle=bundle) as listener:
+        while remaining == 0 or received < remaining:
+            event = await listener.receive()
+            if received > 0 and not args.json_output:
+                print(flush=True)
+            print(
+                render_notification_event(
+                    event,
+                    json_output=args.json_output,
+                    numeric=args.numeric,
+                    compact=args.json_output,
+                ),
+                flush=True,
+            )
+            received += 1
 
     return 0
 
@@ -397,16 +408,8 @@ def _handle_decode_notification(args: argparse.Namespace) -> int:
 def _manager_from_args(args: argparse.Namespace, *, bundle: MibBundle | None) -> SnmpManager:
     security = parse_cli_security(args)
     if isinstance(security, V2cCliSecurity):
-        if security.version == "1":
-            return V1Manager(
-                host=args.host,
-                port=args.port,
-                community=security.community,
-                timeout=args.timeout,
-                retries=args.retries,
-                bundle=bundle,
-            )
-        return V2cManager(
+        cls = V1Manager if security.version == "1" else V2cManager
+        return cls(
             host=args.host,
             port=args.port,
             community=security.community,
@@ -437,16 +440,8 @@ def _notifier_from_args(
         allow_local_engine=require_local_engine,
     )
     if isinstance(security, V2cCliSecurity):
-        if security.version == "1":
-            return V1Notifier(
-                host=args.host,
-                port=args.port,
-                community=security.community,
-                timeout=args.timeout,
-                retries=args.retries,
-                bundle=bundle,
-            )
-        return V2cNotifier(
+        cls = V1Notifier if security.version == "1" else V2cNotifier
+        return cls(
             host=args.host,
             port=args.port,
             community=security.community,
@@ -492,7 +487,7 @@ def _add_notification_send_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--uptime",
         type=int,
-        default=0,
+        default=None,
         help="sysUpTime.0 value in centiseconds (default: 0)",
     )
     parser.add_argument(

@@ -56,10 +56,11 @@ def _build_report_bytes(
     engine_time: int = 1234,
     username: bytes = b"",
     oid_bytes: bytes = _NOT_IN_TIME_WINDOWS_OID_BYTES,
+    auth_model: UsmModel | None = None,
 ) -> bytes:
-    """Build a minimal syntactically valid SNMPv3 REPORT message (noAuthNoPriv)."""
+    """Build a minimal syntactically valid SNMPv3 REPORT message."""
     from trishul_snmp.wire.ber import encode_tlv
-    from trishul_snmp.wire.v3message import UsmParams, encode_v3_message
+    from trishul_snmp.wire.v3message import MSG_FLAG_AUTH, UsmParams, encode_v3_message
 
     report_pdu_tag = 0xA8
     sequence_tag = 0x30
@@ -76,17 +77,22 @@ def _build_report_bytes(
     scoped_raw = encode_tlv(
         sequence_tag, encode_tlv(0x04, engine_id) + encode_tlv(0x04, b"") + report_pdu_bytes
     )
+    flags = MSG_FLAG_AUTH if auth_model is not None else 0
+    auth_params = b"\x00" * auth_model._auth_tag_len() if auth_model is not None else b""
     usm = UsmParams(
         engine_id=engine_id,
         engine_boots=engine_boots,
         engine_time=engine_time,
         username=username,
-        auth_params=b"",
+        auth_params=auth_params,
         priv_params=b"",
     )
-    return encode_v3_message(
-        msg_id=1, msg_max_size=65507, flags=0, usm_params=usm, msg_data_bytes=scoped_raw
+    raw = encode_v3_message(
+        msg_id=1, msg_max_size=65507, flags=flags, usm_params=usm, msg_data_bytes=scoped_raw
     )
+    if auth_model is not None:
+        raw = auth_model._stamp_auth(raw, engine_id)
+    return raw
 
 
 # ── RFC 3414 key-derivation caching ───────────────────────────────────────────
@@ -205,8 +211,13 @@ def test_engine_time_not_advanced_without_discovery_reference() -> None:
 
 
 def test_unwrap_sets_recovery_flag_on_not_in_time_windows_report() -> None:
-    """A time-window REPORT must be swallowed but adopt authoritative engine state."""
-    user = UsmUser(username="simulator", auth_protocol=AuthProtocol.NONE)
+    """An authenticated time-window REPORT must be swallowed and adopt engine state."""
+    user = UsmUser(
+        username="simulator",
+        auth_protocol=AuthProtocol.MD5,
+        auth_key=b"\xab" * 16,
+        auth_key_localized=True,
+    )
     model = UsmModel(user=user)
     model._engine_id = _ENGINE_ID
     model._engine_boots = 2
@@ -214,7 +225,7 @@ def test_unwrap_sets_recovery_flag_on_not_in_time_windows_report() -> None:
     assert model._monotonic_ref is None
 
     report_bytes = _build_report_bytes(
-        _ENGINE_ID, engine_boots=9, engine_time=1234, username=b"simulator"
+        _ENGINE_ID, engine_boots=9, engine_time=1234, username=b"simulator", auth_model=model
     )
 
     result = model.unwrap_message(report_bytes)
@@ -329,7 +340,12 @@ async def test_v3manager_recovers_via_report_then_retries() -> None:
     """End-to-end: stale request -> time-window REPORT -> adopt -> retry succeeds."""
     from trishul_snmp.wire.v3message import decode_scoped_pdu, decode_v3_message
 
-    user = UsmUser(username="simulator", auth_protocol=AuthProtocol.NONE)
+    user = UsmUser(
+        username="simulator",
+        auth_protocol=AuthProtocol.MD5,
+        auth_key=b"\xab" * 16,
+        auth_key_localized=True,
+    )
     mgr = V3Manager(host="127.0.0.1", user=user, retries=0)
     model = mgr._session._security
     assert isinstance(model, UsmModel)
@@ -338,7 +354,7 @@ async def test_v3manager_recovers_via_report_then_retries() -> None:
     model._engine_time = 100
 
     report_bytes = _build_report_bytes(
-        _ENGINE_ID, engine_boots=9, engine_time=1234, username=b"simulator"
+        _ENGINE_ID, engine_boots=9, engine_time=1234, username=b"simulator", auth_model=model
     )
 
     state = {"sent": 0, "report_delivered": False}

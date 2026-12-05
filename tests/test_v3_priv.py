@@ -162,22 +162,14 @@ def test_aes128_sha1_authpriv_roundtrip() -> None:
 
 
 def test_des_encrypt_raises_protocol_error() -> None:
-    """_encrypt_des must raise ProtocolError (not NotImplementedError)."""
-    model = _make_authpriv_model(priv=PrivProtocol.DES)
-    pdu = Pdu(
-        pdu_type=PduType.GET,
-        request_id=1,
-        error_status=0,
-        error_index=0,
-        varbinds=(RawVarBind(oid=(1, 3, 6, 1, 2, 1, 1, 1, 0), value=NullValue()),),
-    )
+    """PrivProtocol.DES must raise ProtocolError at UsmUser construction."""
     with pytest.raises(ProtocolError, match="DES"):
-        model.wrap_pdu(pdu)
+        _make_authpriv_model(priv=PrivProtocol.DES)
 
 
 def test_des_decrypt_raises_protocol_error() -> None:
     """_decrypt_des must raise ProtocolError when called directly."""
-    model = _make_authpriv_model(priv=PrivProtocol.DES)
+    model = _make_authpriv_model(priv=PrivProtocol.AES128)
     with pytest.raises(ProtocolError, match="DES"):
         model._decrypt_des(b"\x04\x04data", b"\x00" * 8)
 

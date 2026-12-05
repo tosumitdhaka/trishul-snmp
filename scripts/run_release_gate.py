@@ -187,7 +187,7 @@ def _run_release_gate(settings: Settings) -> ReleaseGateReport:
     _record_step(
         report,
         "mypy",
-        lambda: _run_checked([str(settings.tool_python), "-m", "mypy", "trishul_snmp"]),
+        lambda: _run_checked([str(settings.tool_python), "-m", "mypy", "trishul_snmp", "scripts"]),
     )
     _record_step(
         report,
@@ -231,7 +231,7 @@ def _record_step(report: ReleaseGateReport, name: str, action: Any) -> None:
     started = time.perf_counter_ns()
     try:
         detail = str(action())
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         status = "failed"
         detail = _format_exception(exc)
     else:
@@ -254,9 +254,14 @@ def _resolve_tool_python(requested: Path | None) -> Path:
 def _read_project_version(pyproject_path: Path) -> str:
     text = pyproject_path.read_text(encoding="utf-8")
     match = re.search(r'^version = "([^"]+)"$', text, flags=re.MULTILINE)
-    if match is None:
-        raise ReleaseGateError(f"Could not find version in {pyproject_path}")
-    return match.group(1)
+    if match is not None:
+        return match.group(1)
+    init_path = pyproject_path.parent / "trishul_snmp" / "__init__.py"
+    init_text = init_path.read_text(encoding="utf-8")
+    init_match = re.search(r'^__version__ = "([^"]+)"$', init_text, flags=re.MULTILINE)
+    if init_match is None:
+        raise ReleaseGateError(f"Could not find version in {pyproject_path} or {init_path}")
+    return init_match.group(1)
 
 
 def _build_distributions(settings: Settings, report: ReleaseGateReport) -> str:

@@ -157,13 +157,19 @@ def test_dispatcher_raises_after_retry_budget_exhausted() -> None:
 
 
 def test_dispatcher_surfaces_engine_recovery_report() -> None:
-    """A usmStatsNotInTimeWindows REPORT must raise immediately, not after timeout."""
-    model = UsmModel(user=UsmUser(username="simulator", auth_protocol=AuthProtocol.NONE))
+    """An authenticated usmStatsNotInTimeWindows REPORT must raise immediately."""
+    user = UsmUser(
+        username="simulator",
+        auth_protocol=AuthProtocol.MD5,
+        auth_key=b"\xab" * 16,
+        auth_key_localized=True,
+    )
+    model = UsmModel(user=user)
     model._engine_id = _ENGINE_ID
     model._engine_boots = 2
     model._engine_time = 100
 
-    report = _build_report_bytes(_ENGINE_ID, username=b"simulator")
+    report = _build_report_bytes(_ENGINE_ID, username=b"simulator", auth_model=model)
     client = FakeUdpClient([report])
     dispatcher = RequestDispatcher(client, security=model, timeout=0.5, retries=0)
     request = _get_request(dispatcher)

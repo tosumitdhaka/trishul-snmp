@@ -4,6 +4,10 @@ from __future__ import annotations
 
 from trishul_snmp.errors import ProtocolError
 from trishul_snmp.types import (
+    END_OF_MIB_VIEW_VALUE,
+    NO_SUCH_INSTANCE_VALUE,
+    NO_SUCH_OBJECT_VALUE,
+    NULL_VALUE,
     Counter32Value,
     Counter64Value,
     EndOfMibViewValue,
@@ -35,9 +39,16 @@ _NO_SUCH_OBJECT_TAG = 0x80
 _NO_SUCH_INSTANCE_TAG = 0x81
 _END_OF_MIB_VIEW_TAG = 0x82
 
+_INT32_MIN = -(1 << 31)
+_INT32_MAX = (1 << 31) - 1
+_MAX_INT32_BYTES = 4
 _UINT32_MAX = (1 << 32) - 1
 _UINT64_MAX = (1 << 64) - 1
+_MAX_UINT64_BYTES = 9
 _OID_ARC_MAX = (1 << 32) - 1
+_MAX_OID_ARCS = 128
+# Maximum base-128 octets for a 32-bit OID arc (or 80 + 2**32 - 1 <= 33 bits -> ceil(33/7) = 5).
+_MAX_BASE128_OCTETS = 5
 
 
 def encode_value(value: SnmpValueType) -> bytes:
@@ -83,18 +94,16 @@ def encode_value(value: SnmpValueType) -> bytes:
     raise ProtocolError(f"Unsupported SNMP value type: {type(value)!r}")
 
 
-def decode_value(data: bytes) -> SnmpValueType:
-    """Decode a BER-encoded SNMP value object."""
-    tag, content, offset = decode_tlv(data, 0)
-    expect_end(data, offset)
-
+def decode_value_from(tag: int, content: bytes | memoryview) -> SnmpValueType:
+    """Decode an SNMP value object from an already-parsed BER tag and content."""
     if tag == _INTEGER_TAG:
         return IntegerValue(_decode_signed_integer(content))
     if tag == _OCTET_STRING_TAG:
-        return OctetStringValue(content)
+        raw = content.tobytes() if isinstance(content, memoryview) else content
+        return OctetStringValue(raw)
     if tag == _NULL_TAG:
         _require_empty(content, tag=tag)
-        return NullValue()
+        return NULL_VALUE
     if tag == _OBJECT_IDENTIFIER_TAG:
         return ObjectIdentifierValue(_decode_oid(content))
     if tag == _IP_ADDRESS_TAG:
@@ -112,24 +121,36 @@ def decode_value(data: bytes) -> SnmpValueType:
             _decode_unsigned_integer(content, max_value=_UINT32_MAX, field="TimeTicks")
         )
     if tag == _OPAQUE_TAG:
-        return OpaqueValue(content)
+        raw = content.tobytes() if isinstance(content, memoryview) else content
+        return OpaqueValue(raw)
     if tag == _COUNTER64_TAG:
         return Counter64Value(
             _decode_unsigned_integer(content, max_value=_UINT64_MAX, field="Counter64")
         )
     if tag == _NO_SUCH_OBJECT_TAG:
         _require_empty(content, tag=tag)
-        return NoSuchObjectValue()
+        return NO_SUCH_OBJECT_VALUE
     if tag == _NO_SUCH_INSTANCE_TAG:
         _require_empty(content, tag=tag)
-        return NoSuchInstanceValue()
+        return NO_SUCH_INSTANCE_VALUE
     if tag == _END_OF_MIB_VIEW_TAG:
         _require_empty(content, tag=tag)
-        return EndOfMibViewValue()
+        return END_OF_MIB_VIEW_VALUE
     raise ProtocolError(f"Unsupported SNMP value tag 0x{tag:02x}")
 
 
+def decode_value(data: bytes) -> SnmpValueType:
+    """Decode a BER-encoded SNMP value object."""
+    tag, content, offset = decode_tlv(data, 0)
+    expect_end(data, offset)
+    return decode_value_from(tag, content)
+
+
 def _encode_signed_integer(value: int) -> bytes:
+    if value < _INT32_MIN or value > _INT32_MAX:
+        raise ProtocolError(
+            f"INTEGER value {value} out of Integer32 range ({_INT32_MIN}..{_INT32_MAX})"
+        )
     if value == 0:
         return b"\x00"
     length = max(1, (value.bit_length() + 8) // 8)
@@ -142,9 +163,18 @@ def _encode_signed_integer(value: int) -> bytes:
     return encoded
 
 
-def _decode_signed_integer(content: bytes) -> int:
+def _decode_signed_integer(content: bytes | memoryview) -> int:
     if not content:
         raise ProtocolError("INTEGER content cannot be empty")
+    if len(content) > 1 and (
+        (content[0] == 0x00 and (content[1] & 0x80) == 0)
+        or (content[0] == 0xFF and (content[1] & 0x80) == 0x80)
+    ):
+        raise ProtocolError("INTEGER content is not minimally encoded")
+    if len(content) > _MAX_INT32_BYTES:
+        raise ProtocolError(
+            f"INTEGER content exceeds Integer32 range ({len(content)} > {_MAX_INT32_BYTES} bytes)"
+        )
     return int.from_bytes(content, "big", signed=True)
 
 
@@ -167,16 +197,25 @@ def _encode_unsigned_integer(
 
 
 def _decode_unsigned_integer(
-    content: bytes,
+    content: bytes | memoryview,
     *,
     max_value: int | None = None,
     field: str = "Unsigned integer",
 ) -> int:
     if not content:
         raise ProtocolError("Unsigned integer content cannot be empty")
-    value = int.from_bytes(content, "big", signed=False)
-    if content != _encode_unsigned_integer(value):
+    if (len(content) > 1 and content[0] == 0x00 and (content[1] & 0x80) == 0) or (
+        content[0] & 0x80
+    ) != 0:
         raise ProtocolError(f"{field} content is not minimally encoded")
+    max_bytes = (
+        ((max_value.bit_length() + 7) // 8 + 1) if max_value is not None else _MAX_UINT64_BYTES
+    )
+    if len(content) > max_bytes:
+        raise ProtocolError(
+            f"{field} content exceeds maximum length ({len(content)} > {max_bytes} bytes)"
+        )
+    value = int.from_bytes(content, "big", signed=False)
     if max_value is not None and value > max_value:
         raise ProtocolError(f"{field} value {value} exceeds maximum {max_value}")
     return value
@@ -185,6 +224,8 @@ def _decode_unsigned_integer(
 def _encode_oid(oid: tuple[int, ...]) -> bytes:
     if len(oid) < 2:
         raise ProtocolError("OBJECT IDENTIFIER requires at least two arcs")
+    if len(oid) > _MAX_OID_ARCS:
+        raise ProtocolError(f"OBJECT IDENTIFIER exceeds maximum of {_MAX_OID_ARCS} arcs")
     if oid[0] < 0 or oid[0] > 2:
         raise ProtocolError("First OID arc must be 0, 1, or 2")
     if oid[1] < 0:
@@ -208,7 +249,7 @@ def _encode_oid(oid: tuple[int, ...]) -> bytes:
     return bytes(content)
 
 
-def _decode_oid(content: bytes) -> tuple[int, ...]:
+def _decode_oid(content: bytes | memoryview) -> tuple[int, ...]:
     if not content:
         raise ProtocolError("OBJECT IDENTIFIER content cannot be empty")
     # The first subidentifier may span multiple base-128 bytes, so decode it
@@ -225,6 +266,8 @@ def _decode_oid(content: bytes) -> tuple[int, ...]:
 
     arcs = [first_arc, second_arc]
     while offset < len(content):
+        if len(arcs) >= _MAX_OID_ARCS:
+            raise ProtocolError(f"OBJECT IDENTIFIER exceeds maximum of {_MAX_OID_ARCS} arcs")
         arc, offset = _decode_base128(content, offset)
         if arc > _OID_ARC_MAX:
             raise ProtocolError(f"OID subidentifier {arc} exceeds maximum {_OID_ARC_MAX}")
@@ -248,11 +291,21 @@ def _encode_base128(value: int) -> bytes:
     return bytes(encoded)
 
 
-def _decode_base128(content: bytes, offset: int) -> tuple[int, int]:
+def _decode_base128(content: bytes | memoryview, offset: int) -> tuple[int, int]:
+    if offset >= len(content):
+        raise ProtocolError("Truncated base-128 value")
+    if content[offset] == 0x80:
+        raise ProtocolError("OID base-128 subidentifier is not minimally encoded (leading 0x80)")
     value = 0
+    octets = 0
     while True:
         if offset >= len(content):
             raise ProtocolError("Truncated base-128 value")
+        octets += 1
+        if octets > _MAX_BASE128_OCTETS:
+            raise ProtocolError(
+                f"OID base-128 subidentifier exceeds maximum length ({_MAX_BASE128_OCTETS} octets)"
+            )
         byte = content[offset]
         offset += 1
         value = (value << 7) | (byte & 0x7F)
@@ -273,12 +326,12 @@ def _encode_ip_address(value: str) -> bytes:
     return bytes(octets)
 
 
-def _decode_ip_address(content: bytes) -> str:
+def _decode_ip_address(content: bytes | memoryview) -> str:
     if len(content) != 4:
         raise ProtocolError("IpAddress values must contain exactly four octets")
     return ".".join(str(octet) for octet in content)
 
 
-def _require_empty(content: bytes, *, tag: int) -> None:
+def _require_empty(content: bytes | memoryview, *, tag: int) -> None:
     if content:
         raise ProtocolError(f"Zero-length value expected for tag 0x{tag:02x}")

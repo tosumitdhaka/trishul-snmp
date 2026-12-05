@@ -17,7 +17,8 @@ from trishul_snmp.types import (
 def test_octet_string_display_falls_back_for_empty_invalid_and_nonprintable_values() -> None:
     assert OctetStringValue(b"").to_display_string() == ""
     assert OctetStringValue(b"\xff").to_display_string() == "ff"
-    assert OctetStringValue(b"line\nbreak").to_display_string() == "6c696e650a627265616b"
+    assert OctetStringValue(b"line\nbreak").to_display_string() == "line\nbreak"
+    assert OctetStringValue(b"bell\x07char").to_display_string() == "62656c6c0763686172"
 
 
 def test_scalar_value_display_helpers() -> None:

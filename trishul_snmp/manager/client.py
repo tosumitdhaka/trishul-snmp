@@ -2,24 +2,32 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Sequence
 from types import TracebackType
 from typing import TypeVar
 
-from trishul_snmp.errors import EngineRecoveryReportError, RequestTimeoutError
 from trishul_snmp.manager.operations import (
     build_request_varbinds,
     normalize_targets,
     response_from_pdu,
 )
-from trishul_snmp.manager.walk import walk_subtree
+from trishul_snmp.manager.walk import iter_walk_subtree
 from trishul_snmp.mib.bundle import MibBundle
+from trishul_snmp.mib.render import enrich_varbinds
 from trishul_snmp.security.community import CommunityModel
 from trishul_snmp.security.model import SecurityModel
 from trishul_snmp.security.usm import UsmUser
 from trishul_snmp.session import SnmpSession
-from trishul_snmp.types import OID, EndOfMibViewValue, ErrorStatus, Response, VarBind
-from trishul_snmp.wire.pdu import PduType
+from trishul_snmp.types import (
+    END_OF_MIB_VIEW_VALUE,
+    OID,
+    EndOfMibViewValue,
+    ErrorStatus,
+    Response,
+    SnmpValueType,
+    VarBind,
+)
+from trishul_snmp.wire.pdu import PduType, RawVarBind
 
 _TManager = TypeVar("_TManager", bound="SnmpManager")
 
@@ -77,6 +85,26 @@ class SnmpManager:
         """Perform an SNMP GETNEXT request."""
         return await self._request(PduType.GET_NEXT, targets)
 
+    async def set(
+        self,
+        *varbinds: tuple[str | Sequence[int], SnmpValueType],
+    ) -> Response:
+        """Perform an SNMP SET request with one or more ``(target, value)`` pairs."""
+        if not varbinds:
+            raise ValueError("At least one (target, value) varbind is required")
+        oids = normalize_targets(
+            tuple(target for target, _ in varbinds),
+            bundle=self._session.bundle,
+        )
+        raw_varbinds = tuple(
+            RawVarBind(oid=oid, value=value) for oid, (_, value) in zip(oids, varbinds, strict=True)
+        )
+        pdu = await self._session.send_with_engine_recovery(
+            PduType.SET,
+            raw_varbinds,
+        )
+        return response_from_pdu(pdu, bundle=self._session.bundle)
+
     async def get_bulk(
         self,
         *targets: str | Sequence[int],
@@ -84,12 +112,48 @@ class SnmpManager:
         max_repetitions: int = 10,
     ) -> Response:
         """Perform an SNMP GETBULK request."""
+        if non_repeaters < 0:
+            raise ValueError("non_repeaters cannot be negative")
+        if max_repetitions < 0:
+            raise ValueError("max_repetitions cannot be negative")
         return await self._request(
             PduType.GET_BULK,
             targets,
             error_status=non_repeaters,
             error_index=max_repetitions,
         )
+
+    async def iter_walk(
+        self,
+        root: str | Sequence[int],
+        *,
+        bulk: bool = True,
+        max_repetitions: int = 10,
+    ) -> AsyncIterator[VarBind]:
+        """Stream varbinds in a subtree rooted at *root*."""
+        root_oid = normalize_targets((root,), bundle=self._session.bundle)[0]
+        request_fn = self._walk_bulk_request if bulk else self._walk_next_request
+        async for varbind in iter_walk_subtree(
+            request_fn,
+            root_oid,
+            bulk=bulk,
+            max_repetitions=max_repetitions,
+        ):
+            yield varbind
+
+    async def iter_bulkwalk(
+        self,
+        root: str | Sequence[int],
+        *,
+        max_repetitions: int = 10,
+    ) -> AsyncIterator[VarBind]:
+        """Stream varbinds in a subtree using GETBULK requests."""
+        async for varbind in self.iter_walk(
+            root,
+            bulk=True,
+            max_repetitions=max_repetitions,
+        ):
+            yield varbind
 
     async def walk(
         self,
@@ -99,19 +163,15 @@ class SnmpManager:
         max_repetitions: int = 10,
     ) -> tuple[VarBind, ...]:
         """Walk a subtree rooted at *root*."""
-        root_oid = normalize_targets((root,), bundle=self._session.bundle)[0]
-        if bulk:
-            return await walk_subtree(
-                self._walk_bulk_request,
-                root_oid,
-                bulk=True,
-                max_repetitions=max_repetitions,
-            )
-        return await walk_subtree(
-            self._walk_next_request,
-            root_oid,
-            bulk=False,
-            max_repetitions=max_repetitions,
+        return tuple(
+            [
+                varbind
+                async for varbind in self.iter_walk(
+                    root,
+                    bulk=bulk,
+                    max_repetitions=max_repetitions,
+                )
+            ]
         )
 
     async def bulkwalk(
@@ -139,34 +199,12 @@ class SnmpManager:
     ) -> Response:
         oids = normalize_targets(targets, bundle=self._session.bundle)
         raw_varbinds = build_request_varbinds(oids)
-        async with self._session.lock:
-            try:
-                pdu = await self._session.dispatcher.send_pdu(
-                    pdu_type,
-                    raw_varbinds,
-                    error_status=error_status,
-                    error_index=error_index,
-                )
-            except (RequestTimeoutError, EngineRecoveryReportError):
-                # A usmStatsNotInTimeWindows REPORT means the peer's engine
-                # clock moved past our cached state; the model adopted the
-                # authoritative state from the report, so retry once. The
-                # report now surfaces immediately (EngineRecoveryReportError)
-                # instead of only after the full timeout.
-                if not self._session.consume_engine_recovery():
-                    raise
-                try:
-                    pdu = await self._session.dispatcher.send_pdu(
-                        pdu_type,
-                        raw_varbinds,
-                        error_status=error_status,
-                        error_index=error_index,
-                    )
-                except EngineRecoveryReportError:
-                    # The retry also drew a REPORT; clear the flag so a later
-                    # stray datagram cannot trigger a spurious recovery.
-                    self._session.consume_engine_recovery()
-                    raise
+        pdu = await self._session.send_with_engine_recovery(
+            pdu_type,
+            raw_varbinds,
+            error_status=error_status,
+            error_index=error_index,
+        )
         return response_from_pdu(pdu, bundle=self._session.bundle)
 
 
@@ -200,9 +238,9 @@ class V1Manager(SnmpManager):
 
     Community-based like :class:`V2cManager`, but wraps requests as SNMPv1
     (version 0) messages. SNMPv1 has no GETBULK PDU (RFC 1157), so
-    :meth:`get_bulk` and :meth:`bulkwalk` transparently downgrade to GETNEXT
-    loops with equivalent results, and :meth:`walk` always uses the GETNEXT
-    walk machinery.
+    :meth:`get_bulk`, :meth:`bulkwalk`, and :meth:`iter_bulkwalk` transparently
+    downgrade to GETNEXT loops with equivalent results, and :meth:`walk` /
+    :meth:`iter_walk` always use the GETNEXT walk machinery.
     """
 
     def __init__(
@@ -226,86 +264,190 @@ class V1Manager(SnmpManager):
             max_datagram_size=max_datagram_size,
         )
 
+    def _synthetic_eomv(self, oid: OID) -> VarBind:
+        return enrich_varbinds(
+            self._session.bundle,
+            (VarBind(oid=oid, value=END_OF_MIB_VIEW_VALUE),),
+        )[0]
+
+    async def _v1_bulk_non_repeaters(
+        self,
+        oids: tuple[OID, ...],
+        collected: list[VarBind],
+    ) -> tuple[int, Response | None]:
+        last_request_id = 0
+        for target_idx, oid in enumerate(oids):
+            response = await self.get_next(oid)
+            last_request_id = response.request_id
+            if response.error_status is not ErrorStatus.NO_ERROR:
+                if response.error_status is ErrorStatus.NO_SUCH_NAME:
+                    collected.append(self._synthetic_eomv(oid))
+                    continue
+                return last_request_id, Response(
+                    request_id=last_request_id,
+                    error_status=response.error_status,
+                    error_index=target_idx + 1,
+                    varbinds=tuple(collected),
+                )
+            if not response.varbinds:
+                continue
+            varbind = response.varbinds[0]
+            if not isinstance(varbind.value, EndOfMibViewValue) and varbind.oid <= oid:
+                collected.append(self._synthetic_eomv(oid))
+                continue
+            collected.append(varbind)
+        return last_request_id, None
+
+    async def _v1_bulk_fallback_columns(
+        self,
+        active: list[tuple[int, OID]],
+        current: list[OID | None],
+        collected: list[VarBind],
+        *,
+        split: int,
+        last_request_id: int,
+    ) -> tuple[int, Response | None]:
+        for col_idx, col_oid in active:
+            single = await self.get_next(col_oid)
+            last_request_id = single.request_id
+            if single.error_status is not ErrorStatus.NO_ERROR:
+                if single.error_status is ErrorStatus.NO_SUCH_NAME:
+                    collected.append(self._synthetic_eomv(col_oid))
+                    current[col_idx] = None
+                    continue
+                return last_request_id, Response(
+                    request_id=last_request_id,
+                    error_status=single.error_status,
+                    error_index=split + col_idx + 1,
+                    varbinds=tuple(collected),
+                )
+            if not single.varbinds:
+                current[col_idx] = None
+                continue
+            varbind = single.varbinds[0]
+            if isinstance(varbind.value, EndOfMibViewValue):
+                collected.append(varbind)
+                current[col_idx] = None
+            elif varbind.oid <= col_oid:
+                collected.append(self._synthetic_eomv(col_oid))
+                current[col_idx] = None
+            else:
+                collected.append(varbind)
+                current[col_idx] = varbind.oid
+        return last_request_id, None
+
     async def get_bulk(
         self,
         *targets: str | Sequence[int],
         non_repeaters: int = 0,
         max_repetitions: int = 10,
     ) -> Response:
-        """Perform a GETBULK-equivalent request using GETNEXT loops.
+        """Perform a GETBULK-equivalent request using GETNEXT loops."""
+        if non_repeaters < 0:
+            raise ValueError("non_repeaters cannot be negative")
+        if max_repetitions < 0:
+            raise ValueError("max_repetitions cannot be negative")
 
-        SNMPv1 has no GETBULK PDU, so this downgrades to a chain of GETNEXT
-        requests shaped to RFC 3416 GETBULK response semantics: each of the
-        first *non_repeaters* targets yields a single successor ahead of the
-        repeater rows, and the remaining targets are interleaved
-        repetition-major (x1, y1, x2, y2, ...) up to *max_repetitions* rows.
-        A noSuchName GETNEXT response is the SNMPv1 signal that a column has
-        no successor; it is reported as an endOfMibView slot and stops that
-        column's repetitions rather than failing the request, while any other
-        error-status aborts the request and is surfaced with the agent's
-        error-index. The combined varbinds are returned in one
-        :class:`Response` whose ``request_id`` is that of the final GETNEXT
-        request.
-        """
         oids = normalize_targets(targets, bundle=self._session.bundle)
         split = min(non_repeaters, len(oids))
         collected: list[VarBind] = []
-        last_request_id = 0
 
-        def error_response(response: Response) -> Response:
-            return Response(
-                request_id=last_request_id,
-                error_status=response.error_status,
-                error_index=response.error_index,
-                varbinds=tuple(collected),
-            )
+        last_request_id, err = await self._v1_bulk_non_repeaters(oids[:split], collected)
+        if err is not None:
+            return err
 
-        # Non-repeaters: a single successor each, ahead of the repeater rows.
-        for oid in oids[:split]:
-            response = await self.get_next(oid)
-            last_request_id = response.request_id
-            if response.error_status is not ErrorStatus.NO_ERROR:
-                if response.error_status is ErrorStatus.NO_SUCH_NAME:
-                    collected.append(VarBind(oid=oid, value=EndOfMibViewValue()))
-                    continue
-                return error_response(response)
-            if not response.varbinds:
-                continue
-            varbind = response.varbinds[0]
-            collected.append(varbind)
-            if isinstance(varbind.value, EndOfMibViewValue):
-                continue
-
-        # Repeaters: repetition-major interleaving (x1, y1, x2, y2, ...). A
-        # ``None`` entry marks a column exhausted in an earlier iteration.
-        current: list[OID | None] = [target for target in oids[split:]]
+        current: list[OID | None] = list(oids[split:])
         for _ in range(max_repetitions):
-            for index, column in enumerate(current):
-                if column is None:
-                    continue
-                response = await self.get_next(column)
-                last_request_id = response.request_id
-                if response.error_status is not ErrorStatus.NO_ERROR:
-                    if response.error_status is ErrorStatus.NO_SUCH_NAME:
-                        collected.append(VarBind(oid=column, value=EndOfMibViewValue()))
-                        current[index] = None
-                        continue
-                    return error_response(response)
-                if not response.varbinds:
-                    current[index] = None
-                    continue
-                varbind = response.varbinds[0]
-                collected.append(varbind)
-                if isinstance(varbind.value, EndOfMibViewValue):
-                    current[index] = None
+            active = [
+                (col_idx, col_oid) for col_idx, col_oid in enumerate(current) if col_oid is not None
+            ]
+            if not active:
+                break
+
+            response = await self.get_next(*(col_oid for _, col_oid in active))
+            last_request_id = response.request_id
+
+            if response.error_status is ErrorStatus.NO_ERROR and len(response.varbinds) == len(
+                active
+            ):
+                for (col_idx, col_oid), varbind in zip(active, response.varbinds, strict=True):
+                    if isinstance(varbind.value, EndOfMibViewValue):
+                        collected.append(varbind)
+                        current[col_idx] = None
+                    elif varbind.oid <= col_oid:
+                        collected.append(self._synthetic_eomv(col_oid))
+                        current[col_idx] = None
+                    else:
+                        collected.append(varbind)
+                        current[col_idx] = varbind.oid
+                continue
+
+            if response.error_status not in (ErrorStatus.NO_ERROR, ErrorStatus.NO_SUCH_NAME) and (
+                not (response.error_status is ErrorStatus.TOO_BIG and len(active) > 1)
+            ):
+                if 1 <= response.error_index <= len(active):
+                    caller_index = split + active[response.error_index - 1][0] + 1
                 else:
-                    current[index] = varbind.oid
+                    caller_index = 0
+                return Response(
+                    request_id=last_request_id,
+                    error_status=response.error_status,
+                    error_index=caller_index,
+                    varbinds=tuple(collected),
+                )
+
+            if len(active) == 1:
+                col_idx, col_oid = active[0]
+                if response.error_status is ErrorStatus.NO_SUCH_NAME:
+                    collected.append(self._synthetic_eomv(col_oid))
+                current[col_idx] = None
+                continue
+
+            last_request_id, err = await self._v1_bulk_fallback_columns(
+                active,
+                current,
+                collected,
+                split=split,
+                last_request_id=last_request_id,
+            )
+            if err is not None:
+                return err
+
         return Response(
             request_id=last_request_id,
             error_status=ErrorStatus.NO_ERROR,
             error_index=0,
             varbinds=tuple(collected),
         )
+
+    async def iter_walk(
+        self,
+        root: str | Sequence[int],
+        *,
+        bulk: bool = True,
+        max_repetitions: int = 10,
+    ) -> AsyncIterator[VarBind]:
+        """Stream varbinds in a subtree rooted at *root* using GETNEXT requests."""
+        del bulk
+        root_oid = normalize_targets((root,), bundle=self._session.bundle)[0]
+        async for varbind in iter_walk_subtree(
+            self._walk_next_request,
+            root_oid,
+            bulk=False,
+            max_repetitions=max_repetitions,
+            v1=True,
+        ):
+            yield varbind
+
+    async def iter_bulkwalk(
+        self,
+        root: str | Sequence[int],
+        *,
+        max_repetitions: int = 10,
+    ) -> AsyncIterator[VarBind]:
+        """Stream varbinds in a subtree using GETNEXT requests."""
+        async for varbind in self.iter_walk(root, max_repetitions=max_repetitions):
+            yield varbind
 
     async def walk(
         self,
@@ -314,20 +456,16 @@ class V1Manager(SnmpManager):
         bulk: bool = True,
         max_repetitions: int = 10,
     ) -> tuple[VarBind, ...]:
-        """Walk a subtree rooted at *root* using GETNEXT requests.
-
-        SNMPv1 has no GETBULK PDU, so the walk always uses the GETNEXT
-        machinery; *bulk* and *max_repetitions* are accepted for interface
-        compatibility with :class:`V2cManager` but ignored.
-        """
-        del bulk
-        root_oid = normalize_targets((root,), bundle=self._session.bundle)[0]
-        return await walk_subtree(
-            self._walk_next_request,
-            root_oid,
-            bulk=False,
-            max_repetitions=max_repetitions,
-            v1=True,
+        """Walk a subtree rooted at *root* using GETNEXT requests."""
+        return tuple(
+            [
+                varbind
+                async for varbind in self.iter_walk(
+                    root,
+                    bulk=bulk,
+                    max_repetitions=max_repetitions,
+                )
+            ]
         )
 
     async def bulkwalk(
@@ -336,11 +474,7 @@ class V1Manager(SnmpManager):
         *,
         max_repetitions: int = 10,
     ) -> tuple[VarBind, ...]:
-        """Walk a subtree rooted at *root* using GETNEXT requests.
-
-        SNMPv1 has no GETBULK PDU, so this downgrades to the GETNEXT walk
-        machinery with equivalent results.
-        """
+        """Walk a subtree using GETNEXT requests."""
         return await self.walk(root, max_repetitions=max_repetitions)
 
 

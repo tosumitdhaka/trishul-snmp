@@ -14,7 +14,7 @@ from trishul_snmp.errors import ProtocolError
 from trishul_snmp.security.usm import AuthProtocol, PrivProtocol, UsmUser
 
 _AUTH_PROTOCOLS = [p for p in AuthProtocol if p is not AuthProtocol.NONE]
-_PRIV_PROTOCOLS = [p for p in PrivProtocol if p is not PrivProtocol.NONE]
+_PRIV_PROTOCOLS = [p for p in PrivProtocol if p not in {PrivProtocol.NONE, PrivProtocol.DES}]
 
 _AUTH_KEY_LENGTHS = {
     AuthProtocol.MD5: 16,
@@ -156,14 +156,13 @@ def test_noauthnopriv_with_stray_keys_is_valid() -> None:
 # ── DES (#11): enum retained, fail-fast path intact ──────────────────────────
 
 
-def test_des_with_key_constructs() -> None:
-    """DES remains constructible with key material; the fail-fast error stays at
-    wire time (no single-DES primitive in installed cryptography, see #11)."""
-    user = UsmUser(
-        username="probe",
-        auth_protocol=AuthProtocol.MD5,
-        auth_key=b"auth-passphrase",
-        priv_protocol=PrivProtocol.DES,
-        priv_key=b"priv-passphrase",
-    )
-    assert user.priv_protocol is PrivProtocol.DES
+def test_des_rejected_at_construction() -> None:
+    """Unimplemented PrivProtocol.DES must be rejected at UsmUser construction."""
+    with pytest.raises(ProtocolError, match="DES"):
+        UsmUser(
+            username="probe",
+            auth_protocol=AuthProtocol.MD5,
+            auth_key=b"auth-passphrase",
+            priv_protocol=PrivProtocol.DES,
+            priv_key=b"priv-passphrase",
+        )

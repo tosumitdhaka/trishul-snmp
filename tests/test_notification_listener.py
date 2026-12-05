@@ -125,17 +125,28 @@ def _v2c_message(
     version: int = 1,
     pdu_type: PduType = PduType.SNMPV2_TRAP,
 ) -> bytes:
+    pdu = Pdu(
+        pdu_type=pdu_type,
+        request_id=request_id,
+        error_status=0,
+        error_index=0,
+        varbinds=(RawVarBind(oid=(1, 3, 6, 1, 2, 1, 1, 1, 0), value=IntegerValue(7)),),
+    )
+    if version not in (0, 1):
+        from trishul_snmp.wire.ber import encode_tlv
+        from trishul_snmp.wire.pdu import encode_pdu
+
+        return encode_tlv(
+            0x30,
+            encode_tlv(0x02, bytes([version]))
+            + encode_tlv(0x04, community.encode("utf-8"))
+            + encode_pdu(pdu),
+        )
     return encode_message(
         SnmpMessage(
             version=version,
             community=community,
-            pdu=Pdu(
-                pdu_type=pdu_type,
-                request_id=request_id,
-                error_status=0,
-                error_index=0,
-                varbinds=(RawVarBind(oid=(1, 3, 6, 1, 2, 1, 1, 1, 0), value=IntegerValue(7)),),
-            ),
+            pdu=pdu,
         )
     )
 

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from trishul_snmp.errors import ProtocolError
 
+_MAX_LENGTH_OCTETS = 8
+
 
 def encode_length(length: int) -> bytes:
     """Encode a BER length field."""
@@ -23,10 +25,16 @@ def decode_length(data: bytes, offset: int) -> tuple[int, int]:
     offset += 1
     if first < 0x80:
         return first, offset
+    if first == 0xFF:
+        raise ProtocolError("Reserved BER length byte 0xFF is not allowed")
 
     count = first & 0x7F
     if count == 0:
         raise ProtocolError("Indefinite BER lengths are not supported")
+    if count > _MAX_LENGTH_OCTETS:
+        raise ProtocolError(
+            f"BER length uses too many octets ({count} exceeds maximum {_MAX_LENGTH_OCTETS})"
+        )
     end = offset + count
     if end > len(data):
         raise ProtocolError("BER length payload is truncated")

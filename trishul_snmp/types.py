@@ -41,6 +41,8 @@ class ErrorStatus(IntEnum):
 class SnmpValue:
     """Base SNMP value object."""
 
+    __slots__ = ()
+
     type_name = "value"
 
     def to_display_string(self) -> str:
@@ -68,7 +70,7 @@ class OctetStringValue(SnmpValue):
             decoded = self.value.decode("utf-8")
         except UnicodeDecodeError:
             return self.value.hex()
-        if all(ch.isprintable() for ch in decoded):
+        if all(ch.isprintable() or ch in "\r\n\t" for ch in decoded):
             return decoded
         return self.value.hex()
 
@@ -166,6 +168,12 @@ class EndOfMibViewValue(SnmpValue):
 
     def to_display_string(self) -> str:
         return "endOfMibView"
+
+
+NULL_VALUE = NullValue()
+NO_SUCH_OBJECT_VALUE = NoSuchObjectValue()
+NO_SUCH_INSTANCE_VALUE = NoSuchInstanceValue()
+END_OF_MIB_VIEW_VALUE = EndOfMibViewValue()
 
 
 SnmpValueType: TypeAlias = (
