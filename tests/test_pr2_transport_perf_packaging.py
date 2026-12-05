@@ -766,3 +766,376 @@ async def test_dispatcher_multiplexed_error_and_close_paths() -> None:
     dispatcher._handle_transport_closed(OSError("closed"))
     with pytest.raises(TransportError, match="UDP client is closed"):
         await fut4
+
+
+# ── PR 2 review fixes (Blockers #1-#3, Minors #4-#7) ─────────────────────────
+
+
+class _TimeWindowDriftV3Agent(_V3LoopbackAgent):
+    """SNMPv3 authPriv agent that jumps its clock forward after discovery."""
+
+    def __init__(self, user: UsmUser, engine_id: bytes) -> None:
+        super().__init__(user, engine_id)
+        self.drifted = False
+        self.reports_sent = 0
+
+    def advance_clock(self, new_time: int) -> None:
+        self.engine_time = new_time
+        self.codec._adopt_engine_state(self.engine_id, self.engine_boots, new_time)
+        self.drifted = True
+
+    def datagram_received(self, data: bytes, addr: tuple[object, ...]) -> None:
+        try:
+            view = decode_v3_message(data)
+            if not view.usm_params.engine_id:
+                super().datagram_received(data, addr)
+                return
+
+            if self.drifted and abs(self.engine_time - view.usm_params.engine_time) > 150:
+                # Send an authenticated cleartext usmStatsNotInTimeWindows REPORT
+                # (RFC 3414 §3.2.7) carrying the authoritative engine_time.
+                report_pdu = Pdu(
+                    pdu_type=PduType.REPORT,
+                    request_id=view.msg_id,
+                    error_status=0,
+                    error_index=0,
+                    varbinds=(
+                        RawVarBind(
+                            oid=(1, 3, 6, 1, 6, 3, 15, 1, 1, 2, 0),
+                            value=Counter32Value(self.reports_sent + 1),
+                        ),
+                    ),
+                )
+                scoped = encode_scoped_pdu(self.engine_id, b"", report_pdu)
+                usm = UsmParams(
+                    engine_id=self.engine_id,
+                    engine_boots=self.engine_boots,
+                    engine_time=self.engine_time,
+                    username=self.user.username.encode(),
+                    auth_params=b"\x00" * self.codec._auth_tag_len(),
+                    priv_params=b"",
+                )
+                raw = encode_v3_message(
+                    msg_id=view.msg_id,
+                    msg_max_size=65507,
+                    flags=MSG_FLAG_AUTH,
+                    usm_params=usm,
+                    msg_data_bytes=scoped,
+                )
+                reply = self.codec._stamp_auth(raw, self.engine_id)
+                self.reports_sent += 1
+                assert self.transport is not None
+                self.transport.sendto(reply, addr)
+                return
+
+            super().datagram_received(data, addr)
+        except Exception as exc:  # pragma: no cover - surfaced explicitly in test
+            self.last_error = exc
+
+
+@pytest.mark.asyncio
+async def test_v3_manager_concurrent_requests_recover_together_from_not_in_time_windows() -> None:
+    """Blocker #1: all concurrent sibling requests must recover together on epoch advance."""
+    count = 6
+    user = UsmUser(
+        username="recoveruser",
+        auth_protocol=AuthProtocol.SHA256,
+        auth_key=b"auth-recover-secret",
+        priv_protocol=PrivProtocol.AES128,
+        priv_key=b"priv-recover-secret",
+    )
+    engine_id = b"\x80\x00\x1f\x88\x80\x11\x22\x33\x44"
+    loop = asyncio.get_running_loop()
+    agent = _TimeWindowDriftV3Agent(user, engine_id)
+    transport, _ = await loop.create_datagram_endpoint(
+        lambda: agent,
+        local_addr=("127.0.0.1", 0),
+    )
+    try:
+        port = transport.get_extra_info("sockname")[1]
+        async with V3Manager(
+            host="127.0.0.1",
+            port=port,
+            user=user,
+            timeout=2.0,
+            retries=0,
+        ) as mgr:
+            model = mgr._session._security
+            assert isinstance(model, UsmModel)
+            assert model.engine_recovery_epoch == 0
+
+            # Jump the agent clock past the 150s window so all concurrent GETs
+            # trigger usmStatsNotInTimeWindows and must recover together.
+            agent.advance_clock(600)
+            responses = await asyncio.gather(
+                *(mgr.get(f"1.3.6.1.4.1.99999.3.{i}") for i in range(1, count + 1))
+            )
+
+        assert agent.last_error is None
+        assert agent.reports_sent >= 1
+        assert agent.requests_seen == count
+        assert model.engine_recovery_epoch >= 1
+        assert model.engine_recovery_needed is False
+        for i, resp in enumerate(responses, start=1):
+            assert resp.error_status is ErrorStatus.NO_ERROR
+            assert resp.varbinds[0].oid == (1, 3, 6, 1, 4, 1, 99999, 3, i)
+            assert resp.varbinds[0].value == IntegerValue(i * 10)
+        assert mgr._session.dispatcher.issued_request_ids == frozenset()
+    finally:
+        transport.close()
+
+
+@pytest.mark.asyncio
+async def test_udp_client_unexpected_connection_lost_resets_state_and_raises() -> None:
+    """Blocker #2: unexpected connection_lost clears state, resolves _closed, and fails I/O."""
+    client = UdpClient("127.0.0.1", 161)
+    await client.open()
+    assert client.is_open is True
+
+    protocol = client._protocol
+    closed_future = client._closed
+    assert protocol is not None
+    assert closed_future is not None
+
+    # Simulate unexpected transport loss with an exception.
+    protocol.connection_lost(OSError("network interface down"))
+
+    assert client.is_open is False
+    assert client._transport is None
+    assert client._protocol is None
+    assert client._queue is None
+    assert client._remote_addr is None
+    # _closed must be resolved cleanly (no unretrieved exception).
+    assert closed_future.done()
+    assert closed_future.exception() is None
+
+    with pytest.raises(TransportError, match="UDP client is not open"):
+        await client.send(b"hello")
+    with pytest.raises(TransportError, match="UDP client is closed"):
+        await client.receive(timeout=0.1)
+
+    # Also verify closing transport reports is_open == False and rejects send().
+    await client.open()
+    assert client._transport is not None
+    client._transport.close()
+    assert client.is_open is False
+    with pytest.raises(TransportError, match="UDP client is not open"):
+        await client.send(b"hello")
+    await client.close()
+
+
+@pytest.mark.asyncio
+async def test_udp_client_non_transient_send_error_raises_transport_error() -> None:
+    """Blocker #3: EMSGSIZE/non-transient errors raise TransportError; ECONNREFUSED ignored."""
+    import errno
+
+    client = UdpClient("127.0.0.1", 161)
+    await client.open()
+    try:
+        # Real oversized UDP datagram triggers EMSGSIZE via error_received synchronously.
+        with pytest.raises(TransportError, match="Failed to send UDP datagram") as exc_info:
+            await client.send(b"x" * 70000)
+        assert isinstance(exc_info.value.__cause__, OSError)
+        assert exc_info.value.__cause__.errno == errno.EMSGSIZE
+
+        assert client._protocol is not None
+        # Transient ECONNREFUSED must be ignored without poisoning receive().
+        client._protocol.error_received(OSError(errno.ECONNREFUSED, "Connection refused"))
+        with pytest.raises(RequestTimeoutError):
+            await client.receive(timeout=0.02)
+
+        # Async non-transient error wakes pending receive() waiter with TransportError.
+        waiter = asyncio.create_task(client.receive(timeout=1.0))
+        await asyncio.sleep(0)
+        client._protocol.error_received(OSError(errno.ENETUNREACH, "Network is unreachable"))
+        with pytest.raises(TransportError, match="UDP transport error") as async_exc:
+            await waiter
+        assert isinstance(async_exc.value.__cause__, OSError)
+        assert async_exc.value.__cause__.errno == errno.ENETUNREACH
+
+        # Async non-transient error also fails multiplexed dispatcher pending futures.
+        dispatcher = RequestDispatcher(
+            client, security=CommunityModel("public"), timeout=1.0, retries=0
+        )
+        loop = asyncio.get_running_loop()
+        pending_fut: asyncio.Future[Pdu] = loop.create_future()
+        dispatcher._pending[777] = pending_fut
+        client._protocol.error_received(OSError(errno.EHOSTUNREACH, "No route to host"))
+        with pytest.raises(TransportError, match="UDP transport error"):
+            await pending_fut
+    finally:
+        await client.close()
+
+
+@pytest.mark.asyncio
+async def test_udp_client_route_probe_falls_back_from_unreachable_ipv6_to_ipv4(monkeypatch) -> None:
+    """Blocker #3: unreachable IPv6 route probe fails fast and falls back to IPv4."""
+    import errno
+
+    from trishul_snmp.transport import udp as udp_mod
+
+    real_loop = asyncio.get_running_loop()
+    probed_families: list[int] = []
+
+    async def _dual_stack_getaddrinfo(host: str, port: int, *, type: int, proto: int):
+        del host, type, proto
+        return [
+            (
+                socket.AF_INET6,
+                socket.SOCK_DGRAM,
+                socket.IPPROTO_UDP,
+                "",
+                ("2001:db8::1", port, 0, 0),
+            ),
+            (socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP, "", ("127.0.0.1", port)),
+        ]
+
+    def _fake_probe(family: int, socktype: int, proto: int, sockaddr: object) -> None:
+        del socktype, proto, sockaddr
+        probed_families.append(family)
+        if family == socket.AF_INET6:
+            raise OSError(errno.ENETUNREACH, "Network is unreachable")
+
+    monkeypatch.setattr(real_loop, "getaddrinfo", _dual_stack_getaddrinfo)
+    monkeypatch.setattr(udp_mod, "_probe_udp_route", _fake_probe)
+
+    client = UdpClient("dualstack.example", 161)
+    await client.open()
+    try:
+        assert probed_families == [socket.AF_INET6, socket.AF_INET]
+        assert client.is_open is True
+        assert client._remote_addr == ("127.0.0.1", 161)
+    finally:
+        await client.close()
+
+
+@pytest.mark.asyncio
+async def test_send_raw_and_receive_drains_stale_queued_datagrams() -> None:
+    """Minor #4: stale queued datagrams are discarded before send_raw_and_receive()."""
+    loop = asyncio.get_running_loop()
+
+    class _EchoProtocol(asyncio.DatagramProtocol):
+        def __init__(self) -> None:
+            self.transport: asyncio.DatagramTransport | None = None
+
+        def connection_made(self, transport: asyncio.BaseTransport) -> None:
+            self.transport = cast(asyncio.DatagramTransport, transport)
+
+        def datagram_received(self, data: bytes, addr: tuple[object, ...]) -> None:
+            assert self.transport is not None
+            self.transport.sendto(b"fresh:" + data, addr)
+
+    echo_transport, _ = await loop.create_datagram_endpoint(
+        _EchoProtocol,
+        local_addr=("127.0.0.1", 0),
+    )
+    try:
+        port = echo_transport.get_extra_info("sockname")[1]
+        client = UdpClient("127.0.0.1", port)
+        dispatcher = RequestDispatcher(
+            client,
+            security=CommunityModel("public"),
+            timeout=1.0,
+            retries=0,
+        )
+        await client.open()
+        try:
+            assert client._protocol is not None
+            # Inject two stale datagrams from the peer port into the client queue.
+            client._protocol.datagram_received(b"stale-1", ("127.0.0.1", port))
+            client._protocol.datagram_received(b"stale-2", ("127.0.0.1", port))
+
+            reply = await dispatcher.send_raw_and_receive(b"probe")
+            assert reply == b"fresh:probe"
+        finally:
+            await client.close()
+    finally:
+        echo_transport.close()
+
+
+@pytest.mark.asyncio
+async def test_udp_server_open_closes_transport_on_socket_buffer_error(monkeypatch) -> None:
+    """Minor #5: UdpServer.open() must close transport if _apply_socket_buffers raises."""
+    from trishul_snmp.transport import udp as udp_mod
+
+    closed_transports: list[asyncio.DatagramTransport] = []
+    real_loop = asyncio.get_running_loop()
+    real_create = real_loop.create_datagram_endpoint
+
+    async def _tracking_create(*args, **kwargs):
+        transport, proto = await real_create(*args, **kwargs)
+        orig_close = transport.close
+
+        def _record_close() -> None:
+            closed_transports.append(transport)
+            orig_close()
+
+        monkeypatch.setattr(transport, "close", _record_close)
+        return transport, proto
+
+    def _boom_buffers(*args, **kwargs) -> None:
+        del args, kwargs
+        raise OSError("setsockopt failed")
+
+    monkeypatch.setattr(real_loop, "create_datagram_endpoint", _tracking_create)
+    monkeypatch.setattr(udp_mod, "_apply_socket_buffers", _boom_buffers)
+
+    server = UdpServer("127.0.0.1", 0, rcvbuf=65536)
+    with pytest.raises(TransportError, match="Unable to bind UDP server socket"):
+        await server.open()
+    assert len(closed_transports) == 1
+    assert server._transport is None
+
+
+def test_in_memory_object_source_set_objects_is_atomic_on_mid_batch_error() -> None:
+    """Minor #6: mid-batch InvalidOidError/UnknownSymbolError preserves sorted state."""
+    from trishul_snmp.errors import InvalidOidError, UnknownSymbolError
+
+    source = InMemoryObjectSource(
+        objects=[
+            ((1, 3, 6, 1, 2, 1, 1, 1, 0), OctetStringValue(b"sysDescr")),
+            ((1, 3, 6, 1, 2, 1, 1, 5, 0), OctetStringValue(b"sysName")),
+        ]
+    )
+    with pytest.raises(UnknownSymbolError):
+        source.set_objects(
+            [
+                ("1.3.6.1.2.1.1.3.0", IntegerValue(3)),
+                ("1.3.6.1.2.1.1.2.0", IntegerValue(2)),
+                ("not-an-oid!!", IntegerValue(99)),
+            ]
+        )
+    with pytest.raises(InvalidOidError):
+        source.set_objects(
+            [
+                ("1.3.6.1.2.1.1.3.0", IntegerValue(3)),
+                ((1, -1), IntegerValue(99)),
+            ]
+        )
+
+    assert source.oids == (
+        (1, 3, 6, 1, 2, 1, 1, 1, 0),
+        (1, 3, 6, 1, 2, 1, 1, 5, 0),
+    )
+    assert list(source.oids) == sorted(source.oids)
+    assert source.lookup_exact((1, 3, 6, 1, 2, 1, 1, 3, 0)) is None
+    assert source.lookup_exact((1, 3, 6, 1, 2, 1, 1, 2, 0)) is None
+
+
+@pytest.mark.asyncio
+async def test_udp_client_drops_stray_source_port_but_accepts_multihomed_ip() -> None:
+    """Minor #7: datagrams from wrong source ports are dropped; multi-homed source IPs accepted."""
+    client = UdpClient("127.0.0.1", 161)
+    await client.open()
+    try:
+        assert client._protocol is not None
+        # Stray source port and malformed addr must be dropped.
+        client._protocol.datagram_received(b"wrong-port", ("127.0.0.1", 9999))
+        client._protocol.datagram_received(b"malformed", ("127.0.0.1",))
+        # Different source IP with matching remote port (multi-homed agent) must be accepted.
+        client._protocol.datagram_received(b"multihomed-ok", ("10.0.0.2", 161))
+
+        received = await client.receive(timeout=0.2)
+        assert received == b"multihomed-ok"
+    finally:
+        await client.close()
