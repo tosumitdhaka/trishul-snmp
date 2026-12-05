@@ -6,6 +6,26 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
 
+## [0.7.1] — 2026-12-05
+
+PEP 562 lazy top-level imports, fast CLI startup, and verified benchmark documentation.
+
+### Performance
+
+- **PEP 562 lazy top-level imports (`trishul_snmp/__init__.py`)** — replaced eager runtime imports with `_LAZY_IMPORTS`, `__getattr__` (caching resolved attributes in `globals()` for O(1) subsequent lookups), and `__dir__`, while preserving full `if TYPE_CHECKING:` static types for `mypy --strict` and IDEs. Cold `import trishul_snmp` dropped from `83.2 ms` to `18.4 ms` (~4.5× faster) without loading `asyncio`, `manager`, `notify`, `responder`, `mib`, or `security`.
+- **Fast CLI startup (`trishul_snmp/cli/`)** — deferred heavy runtime imports (`asyncio`, `pathlib`, `manager`, `notify`, `mib`, `security`, `cli.output`, `cli.security`, `cli.values`) inside command handlers while preserving monkeypatch compatibility on `trishul_snmp.cli.main` and 100% backward compatibility in `trishul_snmp.cli.common`. Added a zero-parser fast path for `tsnmp version` (keeping `tsnmp version --help` via `argparse`), cutting `tsnmp version` from `98.2 ms` to `20.8 ms` (~4.7× faster) and `tsnmp --help` from `98.0 ms` to `28.8 ms` (~3.4× faster).
+
+### Documentation
+
+- Added [Benchmarks](benchmarks.md) with verified `trishul-snmp 0.7.1` vs `pysnmp 7.1.32` vs Net-SNMP `5.9.3` measurements (cold import/RSS, Python API v2c & live v3 `authPriv`, and CLI) and honest trade-off notes.
+- Added a **Performance & Benchmarks** highlight table to `README.md` and linked `docs/benchmarks.md` from `docs/index.md`.
+
+### Tests
+
+- Added `tests/test_lazy_imports.py` covering subprocess import isolation for `trishul_snmp` and `trishul_snmp.cli.main`, `tsnmp version` fast path and `--help`, full `__all__` / `dir()` resolution + caching, and `AttributeError` on unknown attributes.
+
+---
+
 ## [0.7.0] — 2026-12-05
 
 Comprehensive security hardening, transport/hot-path performance overhaul, RFC completeness, modularization, and new manager APIs.

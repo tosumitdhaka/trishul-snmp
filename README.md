@@ -179,6 +179,21 @@ Current CLI coverage includes SNMPv1, SNMPv2c, plus SNMPv3 `get`, `getnext`,
 `--local-engine-time`. SNMPv3 `decode-notification` requires explicit
 user/auth/priv inputs.
 
+## Performance & Benchmarks
+
+Verified against `pysnmp 7.1.32` and Net-SNMP `5.9.3` on CPython 3.11 (local UDP loopback, exact OID/value equivalence verified before timing):
+
+| Workload | `trishul-snmp 0.7.1` | `pysnmp 7.1.32` | Speedup |
+|---|---:|---:|---:|
+| Cold `import trishul_snmp` (PEP 562 lazy) | **18.4 ms** (21.9 MiB) | 114.8 ms (30.3 MiB) | **6.3×** |
+| v2c `GET` 1 OID (warm / cold) | **0.13 ms** / **0.33 ms** | 0.67 ms / 61.7 ms | **5.1×** / **186×** |
+| v2c `GET` 16 concurrent (`asyncio.gather`) | **1.09 ms** | 8.79 ms | **8.0×** |
+| v2c `bulkwalk` 200 OIDs (`max_rep=25`) | **3.67 ms** | 29.05 ms | **7.9×** |
+| v3 `authPriv` `GET` (cold / warm) | **3.84 ms** / **1.05 ms** | 79.29 ms / 2.33 ms | **20.6×** / **2.2×** |
+| CLI `tsnmp bulkwalk` 200 OIDs | **114.4 ms** | 223.9 ms | **2.0×** |
+
+For full tables (including Net-SNMP C baselines, `p95` latencies, methodology, and where Net-SNMP/`pysnmp` win), see [Benchmarks](docs/benchmarks.md).
+
 ## Documentation
 
 - [Documentation Index](docs/index.md) — entry point for package docs
@@ -188,6 +203,7 @@ user/auth/priv inputs.
 - [CLI Reference](docs/cli.md) — polling, notification, and offline decode commands
 - [Configuration](docs/configuration.md) — manager, notify, responder, and bundle/runtime knobs
 - [Architecture](docs/architecture.md) — layering, package structure, and call flows
+- [Benchmarks](docs/benchmarks.md) — verified startup, memory, Python API, and CLI benchmarks
 - [Bundle Contract](docs/bundles.md) — compiled JSON inputs, sidecars, validation, scope
 - [Roadmap](docs/roadmap.md) — shipped scope and deferred work
 - [Contributing](docs/contributing.md) — dev setup and quality gates

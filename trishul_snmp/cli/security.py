@@ -6,10 +6,10 @@ import argparse
 import os
 import sys
 from dataclasses import dataclass
-from pathlib import Path
+from typing import TYPE_CHECKING
 
-from trishul_snmp.cli.values import _INT32_MAX, parse_hex_bytes
-from trishul_snmp.security.usm import AuthProtocol, PrivProtocol, UsmLocalEngine, UsmUser
+if TYPE_CHECKING:
+    from trishul_snmp.security.usm import AuthProtocol, PrivProtocol, UsmLocalEngine, UsmUser
 
 
 @dataclass(frozen=True, slots=True)
@@ -185,6 +185,8 @@ def _validate_v3_secret_combinations(
     auth_supplied: list[str],
     priv_supplied: list[str],
 ) -> None:
+    from trishul_snmp.security.usm import AuthProtocol, PrivProtocol
+
     if auth_protocol is AuthProtocol.NONE:
         if auth_supplied:
             raise ValueError(
@@ -213,6 +215,8 @@ def _validate_v3_secret_combinations(
 
 
 def _parse_v3_user(args: argparse.Namespace) -> UsmUser:
+    from trishul_snmp.security.usm import AuthProtocol, PrivProtocol, UsmUser
+
     username = getattr(args, "username", None)
     if not username:
         raise ValueError("--username is required with --snmp-version 3")
@@ -325,11 +329,12 @@ def _resolve_secret(
         return env_value.encode("utf-8")
     file_path = getattr(args, file_name, None)
     if file_path is not None:
-        raw_text = (
-            sys.stdin.read()
-            if str(file_path) == "-"
-            else Path(str(file_path)).read_bytes().decode("utf-8")
-        )
+        if str(file_path) == "-":
+            raw_text = sys.stdin.read()
+        else:
+            from pathlib import Path
+
+            raw_text = Path(str(file_path)).read_bytes().decode("utf-8")
         return _strip_single_line_ending(raw_text).encode("utf-8")
     return None
 
@@ -365,6 +370,9 @@ def _parse_local_engine(
         raise ValueError(f"SNMPv3 {usage} requires --local-engine-boots")
     if getattr(args, "local_engine_time", None) is None:
         raise ValueError(f"SNMPv3 {usage} requires --local-engine-time")
+
+    from trishul_snmp.cli.values import _INT32_MAX, parse_hex_bytes
+    from trishul_snmp.security.usm import UsmLocalEngine
 
     engine_boots = int(args.local_engine_boots)
     engine_time = int(args.local_engine_time)

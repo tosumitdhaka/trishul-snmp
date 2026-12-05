@@ -3,27 +3,13 @@
 from __future__ import annotations
 
 import argparse
-import asyncio
+import os
 import sys
-from collections.abc import Awaitable, Callable, Coroutine, Sequence
-from pathlib import Path
-from typing import TypeAlias, cast
+from typing import TYPE_CHECKING, Any, cast
 
-from trishul_snmp import (
-    SnmpManager,
-    SnmpNotifier,
-    V1Manager,
-    V1Notifier,
-    V2cManager,
-    V2cNotificationListener,
-    V2cNotifier,
-    V3Manager,
-    V3NotificationListener,
-    V3Notifier,
-    __version__,
-    decode_notification,
-)
+from trishul_snmp import __version__
 from trishul_snmp.cli.args import (
+    _parse_path,
     add_bundle_option,
     add_decode_security_options,
     add_listener_options,
@@ -36,34 +22,57 @@ from trishul_snmp.cli.args import (
     validate_network_options,
     validate_trap_version_flags,
 )
-from trishul_snmp.cli.output import (
-    render_notification_event,
-    render_request_id,
-    render_response,
-    render_translation,
-    render_v1_trap_timestamp,
-    render_walk,
-)
-from trishul_snmp.cli.security import (
-    V2cCliSecurity,
-    V2cListenerCliSecurity,
-    parse_cli_security,
-    parse_decode_notification_user,
-    parse_listener_cli_security,
-)
-from trishul_snmp.cli.values import parse_hex_bytes, parse_notification_varbinds
-from trishul_snmp.errors import TsnmpError
-from trishul_snmp.mib.bundle import MibBundle
-from trishul_snmp.types import ErrorStatus, Response
 
-HandlerResult: TypeAlias = int | Coroutine[object, object, int]
-Handler: TypeAlias = Callable[[argparse.Namespace], HandlerResult]
-ResponseOperation: TypeAlias = Callable[[SnmpManager, argparse.Namespace], Awaitable[Response]]
+if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable, Coroutine, Sequence
+    from pathlib import Path
+    from typing import TypeAlias
+
+    from trishul_snmp.manager.client import SnmpManager, V1Manager, V2cManager, V3Manager
+    from trishul_snmp.mib.bundle import MibBundle
+    from trishul_snmp.notify.client import SnmpNotifier, V1Notifier, V2cNotifier, V3Notifier
+    from trishul_snmp.notify.listener import V2cNotificationListener, V3NotificationListener
+    from trishul_snmp.types import Response
+
+    HandlerResult: TypeAlias = int | Coroutine[object, object, int]
+    Handler: TypeAlias = Callable[[argparse.Namespace], HandlerResult]
+    ResponseOperation: TypeAlias = Callable[[SnmpManager, argparse.Namespace], Awaitable[Response]]
+
+_LAZY_CLI_SYMBOLS: dict[str, tuple[str, str]] = {
+    "V1Manager": ("trishul_snmp.manager.client", "V1Manager"),
+    "V2cManager": ("trishul_snmp.manager.client", "V2cManager"),
+    "V3Manager": ("trishul_snmp.manager.client", "V3Manager"),
+    "V1Notifier": ("trishul_snmp.notify.client", "V1Notifier"),
+    "V2cNotifier": ("trishul_snmp.notify.client", "V2cNotifier"),
+    "V3Notifier": ("trishul_snmp.notify.client", "V3Notifier"),
+    "V2cNotificationListener": ("trishul_snmp.notify.listener", "V2cNotificationListener"),
+    "V3NotificationListener": ("trishul_snmp.notify.listener", "V3NotificationListener"),
+    "decode_notification": ("trishul_snmp.notify.events", "decode_notification"),
+}
+
+
+def __getattr__(name: str) -> Any:
+    target = _LAZY_CLI_SYMBOLS.get(name)
+    if target is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    from importlib import import_module
+
+    module_name, attr_name = target
+    value = getattr(import_module(module_name), attr_name)
+    globals()[name] = value
+    return value
+
+
+def _resolve_cli_symbol(name: str) -> Any:
+    """Resolve a lazily imported CLI symbol, respecting test monkeypatches."""
+    if name in globals():
+        return globals()[name]
+    return __getattr__(name)
 
 
 def _invoked_prog() -> str:
     """Report the console-script name the CLI was invoked as, when known."""
-    invoked = Path(sys.argv[0]).name if sys.argv else ""
+    invoked = os.path.basename(sys.argv[0]) if sys.argv else ""
     return invoked if invoked in {"tsnmp", "trishul-snmp"} else "tsnmp"
 
 
@@ -177,7 +186,7 @@ def build_parser() -> argparse.ArgumentParser:
     decode_input_group.add_argument(
         "--file",
         dest="file_input",
-        type=Path,
+        type=_parse_path,
         help="Path to raw BER-encoded SNMP message bytes",
     )
     decode_cmd.add_argument(
@@ -201,20 +210,34 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the CLI and return the process exit code."""
+    raw_argv = list(argv) if argv is not None else sys.argv[1:]
+    if raw_argv == ["version"]:
+        print(__version__)
+        return 0
+
     parser = build_parser()
-    args = parser.parse_args(list(argv) if argv is not None else None)
-    handler = cast(Handler, args.handler)
+    args = parser.parse_args(raw_argv)
+    handler = cast("Handler", args.handler)
 
     try:
         result = handler(args)
         if isinstance(result, int):
             return result
+        import asyncio
+
         return asyncio.run(result)
     except KeyboardInterrupt:
         return 0 if args.command == "listen" and args.count == 0 else 130
-    except (ImportError, OSError, TsnmpError, ValueError) as exc:
+    except (ImportError, OSError, ValueError) as exc:
         print(f"tsnmp: {exc}", file=sys.stderr)
         return 1
+    except Exception as exc:
+        from trishul_snmp.errors import TsnmpError
+
+        if isinstance(exc, TsnmpError):
+            print(f"tsnmp: {exc}", file=sys.stderr)
+            return 1
+        raise
 
 
 def run() -> None:
@@ -228,6 +251,8 @@ def _handle_version(_: argparse.Namespace) -> int:
 
 
 def _handle_translate(args: argparse.Namespace) -> int:
+    from trishul_snmp.cli.output import render_translation
+
     bundle = load_bundle_from_args(args)
     if bundle is None:
         raise ValueError("translate requires --bundle")
@@ -252,6 +277,8 @@ async def _handle_get_bulk(args: argparse.Namespace) -> int:
 
 
 async def _handle_walk(args: argparse.Namespace) -> int:
+    from trishul_snmp.cli.output import render_walk
+
     validate_network_options(args)
     bundle = load_bundle_from_args(args)
     async with _manager_from_args(args, bundle=bundle) as manager:
@@ -265,6 +292,8 @@ async def _handle_walk(args: argparse.Namespace) -> int:
 
 
 async def _handle_bulk_walk(args: argparse.Namespace) -> int:
+    from trishul_snmp.cli.output import render_walk
+
     validate_network_options(args)
     bundle = load_bundle_from_args(args)
     async with _manager_from_args(args, bundle=bundle) as manager:
@@ -277,6 +306,9 @@ async def _handle_bulk_walk(args: argparse.Namespace) -> int:
 
 
 async def _run_response_command(args: argparse.Namespace, operation: ResponseOperation) -> int:
+    from trishul_snmp.cli.output import render_response
+    from trishul_snmp.types import ErrorStatus
+
     validate_network_options(args)
     bundle = load_bundle_from_args(args)
     async with _manager_from_args(args, bundle=bundle) as manager:
@@ -286,12 +318,15 @@ async def _run_response_command(args: argparse.Namespace, operation: ResponseOpe
 
 
 async def _handle_trap(args: argparse.Namespace) -> int:
+    from trishul_snmp.cli.output import render_request_id, render_v1_trap_timestamp
+    from trishul_snmp.cli.values import parse_notification_varbinds
+
     validate_network_options(args)
     validate_trap_version_flags(args)
     bundle = load_bundle_from_args(args)
     varbinds = parse_notification_varbinds(args.varbinds, bundle=bundle)
     if args.snmp_version == "1":
-        v1_notifier = cast(V1Notifier, _notifier_from_args(args, bundle=bundle))
+        v1_notifier = cast("V1Notifier", _notifier_from_args(args, bundle=bundle))
         async with v1_notifier:
             timestamp = await v1_notifier.send_trap(
                 args.enterprise,
@@ -318,6 +353,10 @@ async def _handle_trap(args: argparse.Namespace) -> int:
 
 
 async def _handle_inform(args: argparse.Namespace) -> int:
+    from trishul_snmp.cli.output import render_response
+    from trishul_snmp.cli.values import parse_notification_varbinds
+    from trishul_snmp.types import ErrorStatus
+
     validate_network_options(args)
     validate_inform_version(args)
     if args.notification is None:
@@ -340,9 +379,15 @@ def _listener_from_args(
     *,
     bundle: MibBundle | None,
 ) -> V2cNotificationListener | V3NotificationListener:
+    from trishul_snmp.cli.security import V2cListenerCliSecurity, parse_listener_cli_security
+
     security = parse_listener_cli_security(args)
     if isinstance(security, V2cListenerCliSecurity):
-        return V2cNotificationListener(
+        v2c_listener_cls = cast(
+            "type[V2cNotificationListener]",
+            _resolve_cli_symbol("V2cNotificationListener"),
+        )
+        return v2c_listener_cls(
             host=args.host,
             port=args.port,
             communities=list(security.communities) if security.communities is not None else None,
@@ -350,7 +395,11 @@ def _listener_from_args(
         )
     if security.local_engine is None:
         raise RuntimeError("SNMPv3 listener security missing required local_engine")
-    return V3NotificationListener(
+    v3_listener_cls = cast(
+        "type[V3NotificationListener]",
+        _resolve_cli_symbol("V3NotificationListener"),
+    )
+    return v3_listener_cls(
         host=args.host,
         port=args.port,
         user=security.user,
@@ -360,6 +409,8 @@ def _listener_from_args(
 
 
 async def _handle_listen(args: argparse.Namespace) -> int:
+    from trishul_snmp.cli.output import render_notification_event
+
     validate_network_options(args, allow_ephemeral_port=True)
     if args.count < 0:
         raise ValueError("--count cannot be negative")
@@ -388,9 +439,13 @@ async def _handle_listen(args: argparse.Namespace) -> int:
 
 
 def _handle_decode_notification(args: argparse.Namespace) -> int:
+    from trishul_snmp.cli.output import render_notification_event
+    from trishul_snmp.cli.security import parse_decode_notification_user
+
     bundle = load_bundle_from_args(args)
     user = parse_decode_notification_user(args)
-    event = decode_notification(
+    decode_fn = cast("Callable[..., Any]", _resolve_cli_symbol("decode_notification"))
+    event = decode_fn(
         _load_notification_bytes(args),
         bundle=bundle,
         user=user,
@@ -406,9 +461,14 @@ def _handle_decode_notification(args: argparse.Namespace) -> int:
 
 
 def _manager_from_args(args: argparse.Namespace, *, bundle: MibBundle | None) -> SnmpManager:
+    from trishul_snmp.cli.security import V2cCliSecurity, parse_cli_security
+
     security = parse_cli_security(args)
     if isinstance(security, V2cCliSecurity):
-        cls = V1Manager if security.version == "1" else V2cManager
+        cls = cast(
+            "type[V1Manager | V2cManager]",
+            _resolve_cli_symbol("V1Manager" if security.version == "1" else "V2cManager"),
+        )
         return cls(
             host=args.host,
             port=args.port,
@@ -417,7 +477,8 @@ def _manager_from_args(args: argparse.Namespace, *, bundle: MibBundle | None) ->
             retries=args.retries,
             bundle=bundle,
         )
-    return V3Manager(
+    v3_cls = cast("type[V3Manager]", _resolve_cli_symbol("V3Manager"))
+    return v3_cls(
         host=args.host,
         port=args.port,
         user=security.user,
@@ -434,13 +495,18 @@ def _notifier_from_args(
     bundle: MibBundle | None,
     require_local_engine: bool = False,
 ) -> SnmpNotifier:
+    from trishul_snmp.cli.security import V2cCliSecurity, parse_cli_security
+
     security = parse_cli_security(
         args,
         require_local_engine=require_local_engine,
         allow_local_engine=require_local_engine,
     )
     if isinstance(security, V2cCliSecurity):
-        cls = V1Notifier if security.version == "1" else V2cNotifier
+        cls = cast(
+            "type[V1Notifier | V2cNotifier]",
+            _resolve_cli_symbol("V1Notifier" if security.version == "1" else "V2cNotifier"),
+        )
         return cls(
             host=args.host,
             port=args.port,
@@ -449,7 +515,8 @@ def _notifier_from_args(
             retries=args.retries,
             bundle=bundle,
         )
-    return V3Notifier(
+    v3_cls = cast("type[V3Notifier]", _resolve_cli_symbol("V3Notifier"))
+    return v3_cls(
         host=args.host,
         port=args.port,
         user=security.user,
@@ -507,7 +574,9 @@ def _add_notification_send_arguments(parser: argparse.ArgumentParser) -> None:
 
 def _load_notification_bytes(args: argparse.Namespace) -> bytes:
     if args.hex_input is not None:
+        from trishul_snmp.cli.values import parse_hex_bytes
+
         return parse_hex_bytes(args.hex_input)
     if args.file_input is not None:
-        return cast(Path, args.file_input).read_bytes()
+        return cast("Path", args.file_input).read_bytes()
     raise ValueError("decode-notification requires --hex or --file")
