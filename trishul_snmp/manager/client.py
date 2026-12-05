@@ -139,21 +139,24 @@ class SnmpManager:
     ) -> Response:
         oids = normalize_targets(targets, bundle=self._session.bundle)
         raw_varbinds = build_request_varbinds(oids)
-        async with self._session.lock:
-            try:
-                pdu = await self._session.dispatcher.send_pdu(
-                    pdu_type,
-                    raw_varbinds,
-                    error_status=error_status,
-                    error_index=error_index,
-                )
-            except (RequestTimeoutError, EngineRecoveryReportError):
-                # A usmStatsNotInTimeWindows REPORT means the peer's engine
-                # clock moved past our cached state; the model adopted the
-                # authoritative state from the report, so retry once. The
-                # report now surfaces immediately (EngineRecoveryReportError)
-                # instead of only after the full timeout.
-                if not self._session.consume_engine_recovery():
+        epoch = self._session.engine_recovery_epoch
+        try:
+            pdu = await self._session.dispatcher.send_pdu(
+                pdu_type,
+                raw_varbinds,
+                error_status=error_status,
+                error_index=error_index,
+            )
+        except (RequestTimeoutError, EngineRecoveryReportError):
+            # A usmStatsNotInTimeWindows REPORT means the peer's engine
+            # clock moved past our cached state; the model adopted the
+            # authoritative state from the report and advanced its recovery
+            # epoch. Allow every sibling request from the old epoch to retry
+            # once under the new epoch, serialized under the session lock.
+            async with self._session.lock:
+                recovered_epoch = self._session.engine_recovery_epoch
+                consumed_flag = self._session.consume_engine_recovery()
+                if not (recovered_epoch > epoch or consumed_flag):
                     raise
                 try:
                     pdu = await self._session.dispatcher.send_pdu(

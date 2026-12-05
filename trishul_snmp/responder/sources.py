@@ -15,6 +15,7 @@ from trishul_snmp.types import (
     IntegerValue,
     IpAddressValue,
     OctetStringValue,
+    SnmpValue,
     SnmpValueType,
 )
 
@@ -60,9 +61,9 @@ class InMemoryObjectSource:
         stored = self._values.get(oid)
         if stored is None:
             return None
-        if isinstance(stored, SimulationRule):
-            return stored.get_value()
-        return stored
+        if isinstance(stored, SnmpValue):
+            return stored
+        return stored.get_value()
 
     def lookup_next(self, oid: OID) -> NextLookupResult:
         """Return the next lexicographic OID/value pair after *oid*."""
@@ -71,7 +72,7 @@ class InMemoryObjectSource:
             return None
         next_oid = self._sorted_oids[index]
         stored = self._values[next_oid]
-        value = stored.get_value() if isinstance(stored, SimulationRule) else stored
+        value = stored if isinstance(stored, SnmpValue) else stored.get_value()
         return next_oid, value
 
     def set_object(self, target: str | Sequence[int], value: ObjectValue) -> OID:
@@ -83,8 +84,21 @@ class InMemoryObjectSource:
         return oid
 
     def set_objects(self, objects: Iterable[ObjectInput]) -> tuple[OID, ...]:
-        """Insert or replace multiple object values or rules."""
-        return tuple(self.set_object(target, value) for target, value in objects)
+        """Insert or replace multiple object values or rules atomically in O(N log N)."""
+        normalized: list[tuple[OID, ObjectValue]] = [
+            (self._normalize_target(target), value) for target, value in objects
+        ]
+        inserted_oids: list[OID] = []
+        added_new = False
+        for oid, value in normalized:
+            if oid not in self._values:
+                self._sorted_oids.append(oid)
+                added_new = True
+            self._values[oid] = value
+            inserted_oids.append(oid)
+        if added_new:
+            self._sorted_oids.sort()
+        return tuple(inserted_oids)
 
     def delete_object(self, target: str | Sequence[int]) -> bool:
         """Delete an object value when present."""
@@ -114,7 +128,7 @@ class InMemoryObjectSource:
         include_deprecated: bool = False,
     ) -> InMemoryObjectSource:
         """Generate a populated source from bundle objects with sensible default values."""
-        source = cls(bundle=bundle)
+        entries: list[ObjectInput] = []
         for node in bundle.iter_objects():
             if node.max_access == "not-accessible":
                 continue
@@ -123,11 +137,11 @@ class InMemoryObjectSource:
             if not include_deprecated and node.status == "deprecated":
                 continue
             if node.nodetype == "scalar":
-                source.set_object(node.oid + (0,), _default_value(node.syntax, instance=0))
+                entries.append((node.oid + (0,), _default_value(node.syntax, instance=0)))
             elif node.nodetype == "column":
                 for i in range(1, max_instances + 1):
-                    source.set_object(node.oid + (i,), _default_value(node.syntax, instance=i))
-        return source
+                    entries.append((node.oid + (i,), _default_value(node.syntax, instance=i)))
+        return cls(bundle=bundle, objects=entries)
 
     def _normalize_target(self, target: str | Sequence[int]) -> OID:
         return normalize_targets((target,), bundle=self._bundle)[0]

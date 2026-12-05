@@ -51,20 +51,22 @@ class SnmpSession:
         await self.close()
 
     async def open(self, *, skip_prepare: bool = False) -> None:
-        if self._opened:
-            return
-        await self._client.open()
-        try:
-            if not skip_prepare and hasattr(self._security, "prepare"):
-                await self._security.prepare(self._dispatcher)
-        except BaseException:
-            await self._client.close()
-            raise
-        self._opened = True
+        async with self._lock:
+            if self._opened:
+                return
+            await self._client.open()
+            try:
+                if not skip_prepare and hasattr(self._security, "prepare"):
+                    await self._security.prepare(self._dispatcher)
+            except BaseException:
+                await self._client.close()
+                raise
+            self._opened = True
 
     async def close(self) -> None:
-        self._opened = False
-        await self._client.close()
+        async with self._lock:
+            self._opened = False
+            await self._client.close()
 
     @property
     def dispatcher(self) -> RequestDispatcher:
@@ -73,6 +75,16 @@ class SnmpSession:
     @property
     def lock(self) -> asyncio.Lock:
         return self._lock
+
+    @property
+    def engine_recovery_epoch(self) -> int:
+        """Monotonic USM engine-recovery epoch (0 for non-USM security models)."""
+        from trishul_snmp.security.usm import UsmModel
+
+        security = self._security
+        if isinstance(security, UsmModel):
+            return security.engine_recovery_epoch
+        return 0
 
     def consume_engine_recovery(self) -> bool:
         """Return True once when the USM model requests a post-REPORT retry.

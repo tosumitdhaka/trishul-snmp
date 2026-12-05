@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import math
 import os
 from dataclasses import dataclass
 
@@ -11,6 +12,7 @@ from trishul_snmp.errors import (
     EngineRecoveryReportError,
     ProtocolError,
     RequestTimeoutError,
+    TransportError,
 )
 from trishul_snmp.security.model import SecurityModel
 from trishul_snmp.transport.udp import UdpClient
@@ -28,20 +30,27 @@ class PreparedRequest:
 
 
 class RequestDispatcher:
-    """Serialize request/response flows over a connected UDP client."""
+    """Multiplex request/response flows over a UDP client."""
 
     def __init__(
         self, client: UdpClient, *, security: SecurityModel, timeout: float, retries: int
     ) -> None:
-        if timeout <= 0:
-            raise ValueError("timeout must be > 0")
-        if retries < 0:
+        if isinstance(timeout, bool) or not math.isfinite(timeout) or timeout <= 0:
+            raise ValueError("timeout must be > 0 and finite")
+        if isinstance(retries, bool) or retries < 0:
             raise ValueError("retries cannot be negative")
         self._client = client
         self._security = security
         self._timeout = timeout
         self._retries = retries
         self._issued_request_ids: set[int] = set()
+        self._pending: dict[int, asyncio.Future[Pdu]] = {}
+        if isinstance(client, UdpClient):
+            client.set_datagram_handler(
+                self._handle_inbound_datagram,
+                self._handle_transport_closed,
+                self._handle_transport_error,
+            )
 
     def _new_request_id(self) -> int:
         """Return an unpredictable nonzero 31-bit ID not in use by a live request."""
@@ -119,18 +128,18 @@ class RequestDispatcher:
         last_timeout: RequestTimeoutError | None = None
         try:
             for _ in range(attempts):
-                await self.send_only(request)
                 try:
-                    return await self.receive_response(request.request_id)
+                    return await self._send_and_await_attempt(
+                        request.request_id,
+                        request.encoded_message,
+                    )
                 except RequestTimeoutError as exc:
                     last_timeout = exc
             assert last_timeout is not None
             raise last_timeout
         finally:
-            # The retry loop reuses the same reserved id across attempts; it is
-            # released once the operation ends — success, exhausted retries, a
-            # non-timeout send error, or cancellation. `receive_response` also
-            # discards per attempt, so this is idempotent.
+            # Keep the reserved id held across all retry attempts and release
+            # it once the operation completes, fails, or is cancelled.
             self._issued_request_ids.discard(request.request_id)
 
     async def send_pdu(
@@ -141,14 +150,33 @@ class RequestDispatcher:
         error_status: int = 0,
         error_index: int = 0,
     ) -> Pdu:
-        """Encode, send, and wait for a matching response PDU."""
-        request = self.prepare_request(
-            pdu_type,
-            varbinds,
+        """Encode, send, and wait for a matching response PDU.
+
+        Re-wraps the PDU on each retry attempt so SNMPv3 USM retries receive a
+        fresh ``msgID``, current ``engineTime``, and fresh privacy salt while
+        preserving the same reserved ``request_id``.
+        """
+        request_id = self._new_request_id()
+        pdu = Pdu(
+            pdu_type=pdu_type,
+            request_id=request_id,
             error_status=error_status,
             error_index=error_index,
+            varbinds=varbinds,
         )
-        return await self.send_prepared_request(request)
+        attempts = self._retries + 1
+        last_timeout: RequestTimeoutError | None = None
+        try:
+            for _ in range(attempts):
+                encoded_message = self._security.wrap_pdu(pdu)
+                try:
+                    return await self._send_and_await_attempt(request_id, encoded_message)
+                except RequestTimeoutError as exc:
+                    last_timeout = exc
+            assert last_timeout is not None
+            raise last_timeout
+        finally:
+            self._issued_request_ids.discard(request_id)
 
     async def send_raw_and_receive(self, data: bytes) -> bytes:
         """Send raw bytes and return the first raw response, with retries.
@@ -156,6 +184,9 @@ class RequestDispatcher:
         Used exclusively by UsmModel.prepare() for engine-discovery probes.
         The caller owns parsing; the REPORT PDU never enters the normal flow.
         """
+        drain = getattr(self._client, "drain", None)
+        if callable(drain):
+            drain()
         attempts = self._retries + 1
         last_timeout: RequestTimeoutError | None = None
         for _ in range(attempts):
@@ -167,6 +198,89 @@ class RequestDispatcher:
         assert last_timeout is not None
         raise last_timeout
 
+    def _use_multiplexed_receive(self) -> bool:
+        return isinstance(self._client, UdpClient) and self._client.is_open
+
+    async def _send_and_await_attempt(self, request_id: int, encoded_message: bytes) -> Pdu:
+        if not self._use_multiplexed_receive():
+            await self._client.send(encoded_message)
+            return await self._receive_matching_response(request_id)
+
+        loop = asyncio.get_running_loop()
+        future: asyncio.Future[Pdu] = loop.create_future()
+        self._pending[request_id] = future
+        try:
+            await self._client.send(encoded_message)
+            try:
+                return await asyncio.wait_for(future, timeout=self._timeout)
+            except (asyncio.TimeoutError, TimeoutError) as exc:
+                raise RequestTimeoutError("SNMP request timed out waiting for a response") from exc
+        finally:
+            if self._pending.get(request_id) is future:
+                del self._pending[request_id]
+
+    def _fail_all_pending(self, exc: Exception) -> None:
+        pending = list(self._pending.values())
+        self._pending.clear()
+        for future in pending:
+            if not future.done():
+                future.set_exception(exc)
+
+    def _engine_recovery_triggered(self, epoch_before: int | None) -> bool:
+        if isinstance(epoch_before, int):
+            return int(getattr(self._security, "engine_recovery_epoch", 0)) > epoch_before
+        return bool(getattr(self._security, "engine_recovery_needed", False))
+
+    def _handle_inbound_datagram(self, data: bytes) -> bool:
+        if not self._pending:
+            return False
+        epoch_before = getattr(self._security, "engine_recovery_epoch", None)
+        try:
+            pdu = self._security.unwrap_message(data)
+        except AuthenticationError as exc:
+            self._fail_all_pending(exc)
+            return True
+        except ProtocolError:
+            return True
+        if pdu is None:
+            if self._engine_recovery_triggered(epoch_before):
+                self._fail_all_pending(
+                    EngineRecoveryReportError(
+                        "SNMPv3 engine-recovery REPORT received; retry the request "
+                        "after adopting the peer's engine state",
+                        report=data,
+                    )
+                )
+            return True
+        future = self._pending.get(pdu.request_id)
+        if future is None:
+            return True
+        if pdu.pdu_type != PduType.RESPONSE:
+            if not future.done():
+                future.set_exception(
+                    ProtocolError(f"Expected RESPONSE PDU, received {pdu.pdu_type.name}")
+                )
+            return True
+        if not future.done():
+            future.set_result(pdu)
+        return True
+
+    def _handle_transport_closed(self, exc: Exception | None) -> None:
+        if not self._pending:
+            return
+        err = TransportError("UDP client is closed")
+        if exc is not None:
+            err.__cause__ = exc
+        self._fail_all_pending(err)
+
+    def _handle_transport_error(self, exc: Exception) -> bool:
+        if not self._pending:
+            return False
+        err = TransportError("UDP transport error")
+        err.__cause__ = exc
+        self._fail_all_pending(err)
+        return True
+
     async def _receive_matching_response(self, request_id: int) -> Pdu:
         loop = asyncio.get_running_loop()
         deadline = loop.time() + self._timeout
@@ -175,6 +289,7 @@ class RequestDispatcher:
             if remaining <= 0:
                 raise RequestTimeoutError("SNMP request timed out waiting for a response")
             data = await self._client.receive(remaining)
+            epoch_before = getattr(self._security, "engine_recovery_epoch", None)
             try:
                 pdu = self._security.unwrap_message(data)
             except AuthenticationError:
@@ -186,15 +301,15 @@ class RequestDispatcher:
                 # which adopts the peer's authoritative engine state and returns
                 # None. Surface it so the caller can retry immediately instead of
                 # waiting out the full timeout.
-                if getattr(self._security, "engine_recovery_needed", False):
+                if self._engine_recovery_triggered(epoch_before):
                     raise EngineRecoveryReportError(
                         "SNMPv3 engine-recovery REPORT received; retry the request "
                         "after adopting the peer's engine state",
                         report=data,
                     )
                 continue
-            if pdu.pdu_type != PduType.RESPONSE:
-                raise ProtocolError(f"Expected RESPONSE PDU, received {pdu.pdu_type.name}")
             if pdu.request_id != request_id:
                 continue
+            if pdu.pdu_type != PduType.RESPONSE:
+                raise ProtocolError(f"Expected RESPONSE PDU, received {pdu.pdu_type.name}")
             return pdu

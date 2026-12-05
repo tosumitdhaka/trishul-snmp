@@ -7,11 +7,31 @@ from dataclasses import dataclass
 from enum import IntEnum
 
 from trishul_snmp.errors import ProtocolError
-from trishul_snmp.types import OID, ErrorStatus, NullValue, SnmpValueType
-from trishul_snmp.wire.asn1 import _decode_signed_integer, decode_value, encode_value
+from trishul_snmp.types import (
+    NULL_VALUE,
+    OID,
+    ErrorStatus,
+    SnmpValueType,
+)
+from trishul_snmp.wire.asn1 import (
+    _decode_ip_address,
+    _decode_oid,
+    _decode_signed_integer,
+    _decode_unsigned_integer,
+    _encode_ip_address,
+    _encode_oid,
+    _encode_signed_integer,
+    _encode_unsigned_integer,
+    decode_value_from,
+    encode_value,
+)
 from trishul_snmp.wire.ber import decode_tlv, encode_tlv, expect_end
 
 _SEQUENCE_TAG = 0x30
+_INTEGER_TAG = 0x02
+_OID_TAG = 0x06
+_IP_ADDRESS_TAG = 0x40
+_TIMETICKS_TAG = 0x43
 _GET_REQUEST_TAG = 0xA0
 _GET_NEXT_REQUEST_TAG = 0xA1
 _RESPONSE_TAG = 0xA2
@@ -75,7 +95,7 @@ def build_raw_varbinds(
 
 def build_null_varbinds(oids: Sequence[OID]) -> tuple[RawVarBind, ...]:
     """Build NULL-valued varbinds for request-style PDUs."""
-    return build_raw_varbinds((oid, NullValue()) for oid in oids)
+    return tuple(RawVarBind(oid=oid, value=NULL_VALUE) for oid in oids)
 
 
 def build_trap_pdu(
@@ -123,10 +143,8 @@ def encode_pdu(pdu: Pdu) -> bytes:
     return encode_tlv(int(pdu.pdu_type), content)
 
 
-def decode_pdu(data: bytes) -> Pdu:
-    """Decode a BER-encoded PDU."""
-    tag, content, offset = decode_tlv(data, 0)
-    expect_end(data, offset)
+def decode_pdu_from(tag: int, content: bytes) -> Pdu:
+    """Decode a PDU from an already-parsed BER tag and content."""
     try:
         pdu_type = PduType(tag)
     except ValueError as exc:
@@ -150,6 +168,13 @@ def decode_pdu(data: bytes) -> Pdu:
     )
     _validate_pdu_fields(pdu)
     return pdu
+
+
+def decode_pdu(data: bytes) -> Pdu:
+    """Decode a BER-encoded PDU."""
+    tag, content, offset = decode_tlv(data, 0)
+    expect_end(data, offset)
+    return decode_pdu_from(tag, content)
 
 
 def response_error_status(status: int) -> ErrorStatus:
@@ -185,14 +210,12 @@ def _validate_pdu_fields(pdu: Pdu) -> None:
 
 
 def _encode_integer(value: int) -> bytes:
-    from trishul_snmp.types import IntegerValue
-
-    return encode_value(IntegerValue(value))
+    return encode_tlv(_INTEGER_TAG, _encode_signed_integer(value))
 
 
 def _decode_integer_from(data: bytes, offset: int) -> tuple[int, int]:
     tag, content, new_offset = decode_tlv(data, offset)
-    if tag != 0x02:
+    if tag != _INTEGER_TAG:
         raise ProtocolError(f"Expected INTEGER tag, found 0x{tag:02x}")
     return _decode_signed_integer(content), new_offset
 
@@ -203,9 +226,7 @@ def _encode_varbind_list(varbinds: tuple[RawVarBind, ...]) -> bytes:
 
 
 def _encode_varbind(varbind: RawVarBind) -> bytes:
-    from trishul_snmp.types import ObjectIdentifierValue
-
-    content = encode_value(ObjectIdentifierValue(varbind.oid)) + encode_value(varbind.value)
+    content = encode_tlv(_OID_TAG, _encode_oid(varbind.oid)) + encode_value(varbind.value)
     return encode_tlv(_SEQUENCE_TAG, content)
 
 
@@ -230,33 +251,31 @@ def _decode_varbind(data: bytes, offset: int) -> tuple[RawVarBind, int]:
     inner_offset = 0
     oid, inner_offset = _decode_oid_from(content, inner_offset)
     value_tag, value_content, value_offset = decode_tlv(content, inner_offset)
-    value = decode_value(bytes([value_tag]) + _reencode_length_prefixed(value_content))
-    inner_offset = value_offset
-    expect_end(content, inner_offset)
+    value = decode_value_from(value_tag, value_content)
+    expect_end(content, value_offset)
     return RawVarBind(oid=oid, value=value), new_offset
 
 
 def _decode_oid_from(data: bytes, offset: int) -> tuple[OID, int]:
     tag, content, new_offset = decode_tlv(data, offset)
-    if tag != 0x06:
+    if tag != _OID_TAG:
         raise ProtocolError(f"Expected OBJECT IDENTIFIER, found 0x{tag:02x}")
-    from trishul_snmp.wire.asn1 import _decode_oid  # local import to keep helpers scoped
-
     return _decode_oid(content), new_offset
 
 
 def _encode_trap_pdu(pdu: Pdu) -> bytes:
     """Encode a v1 Trap-PDU (RFC 1157) to BER bytes."""
-    from trishul_snmp.types import IpAddressValue, ObjectIdentifierValue, TimeTicksValue
-
     _validate_trap_fields(pdu)
     content = b"".join(
         [
-            encode_value(ObjectIdentifierValue(pdu.enterprise)),
-            encode_value(IpAddressValue(pdu.agent_addr)),
+            encode_tlv(_OID_TAG, _encode_oid(pdu.enterprise)),
+            encode_tlv(_IP_ADDRESS_TAG, _encode_ip_address(pdu.agent_addr)),
             _encode_integer(pdu.generic_trap),
             _encode_integer(pdu.specific_trap),
-            encode_value(TimeTicksValue(pdu.timestamp)),
+            encode_tlv(
+                _TIMETICKS_TAG,
+                _encode_unsigned_integer(pdu.timestamp, max_value=_UINT32_MAX, field="TimeTicks"),
+            ),
             _encode_varbind_list(pdu.varbinds),
         ]
     )
@@ -302,26 +321,16 @@ def _validate_trap_fields(pdu: Pdu) -> None:
 
 def _decode_ip_address_from(data: bytes, offset: int) -> tuple[str, int]:
     tag, content, new_offset = decode_tlv(data, offset)
-    if tag != 0x40:
+    if tag != _IP_ADDRESS_TAG:
         raise ProtocolError(f"Expected IpAddress, found 0x{tag:02x}")
-    from trishul_snmp.wire.asn1 import _decode_ip_address  # local import to keep helpers scoped
-
     return _decode_ip_address(content), new_offset
 
 
 def _decode_timeticks_from(data: bytes, offset: int) -> tuple[int, int]:
     tag, content, new_offset = decode_tlv(data, offset)
-    if tag != 0x43:
+    if tag != _TIMETICKS_TAG:
         raise ProtocolError(f"Expected TimeTicks, found 0x{tag:02x}")
-    from trishul_snmp.wire.asn1 import _decode_unsigned_integer
-
     return (
         _decode_unsigned_integer(content, max_value=_UINT32_MAX, field="TimeTicks"),
         new_offset,
     )
-
-
-def _reencode_length_prefixed(content: bytes) -> bytes:
-    from trishul_snmp.wire.ber import encode_length
-
-    return encode_length(len(content)) + content

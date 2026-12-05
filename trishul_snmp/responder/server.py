@@ -15,10 +15,11 @@ from trishul_snmp.responder.sources import (
 )
 from trishul_snmp.transport.udp import UdpServer
 from trishul_snmp.types import (
+    END_OF_MIB_VIEW_VALUE,
+    NO_SUCH_OBJECT_VALUE,
     OID,
     EndOfMibViewValue,
     ErrorStatus,
-    NoSuchObjectValue,
     SnmpValueType,
     SocketAddress,
 )
@@ -153,10 +154,9 @@ class V2cResponder:
                 continue
 
             try:
-                response = self._build_response_message(message)
-                if response is None:
+                encoded = self._build_response_bytes(message)
+                if encoded is None:
                     continue
-                encoded = encode_message(response)
             except ProtocolError:
                 # A simulated value that cannot be encoded must not
                 # terminate the service loop: drop the response.
@@ -182,7 +182,7 @@ class V2cResponder:
             return self._source
         raise TypeError("Responder is not using an InMemoryObjectSource")
 
-    def _build_response_message(self, message: SnmpMessage) -> SnmpMessage | None:
+    def _build_response_with_bytes(self, message: SnmpMessage) -> tuple[SnmpMessage, bytes] | None:
         response_pdu = self._build_response_pdu(message.pdu)
         if response_pdu is None:
             return None
@@ -192,8 +192,9 @@ class V2cResponder:
             pdu=response_pdu,
         )
         if message.pdu.pdu_type is PduType.GET_BULK:
-            return self._truncate_bulk_response(response)
-        if len(encode_message(response)) > self._max_response_bytes:
+            return self._truncate_bulk_response_with_bytes(response)
+        encoded = encode_message(response)
+        if len(encoded) > self._max_response_bytes:
             fallback = SnmpMessage(
                 version=response.version,
                 community=response.community,
@@ -205,20 +206,38 @@ class V2cResponder:
                     varbinds=(),
                 ),
             )
-            if len(encode_message(fallback)) > self._max_response_bytes:
+            fallback_encoded = encode_message(fallback)
+            if len(fallback_encoded) > self._max_response_bytes:
                 return None
-            return fallback
-        return response
+            return fallback, fallback_encoded
+        return response, encoded
 
-    def _truncate_bulk_response(self, response: SnmpMessage) -> SnmpMessage | None:
-        """Truncate a GETBULK response to *max_response_bytes*.
+    def _build_response_bytes(self, message: SnmpMessage) -> bytes | None:
+        built = self._build_response_with_bytes(message)
+        if built is None:
+            return None
+        return built[1]
+
+    def _build_response_message(self, message: SnmpMessage) -> SnmpMessage | None:
+        built = self._build_response_with_bytes(message)
+        if built is None:
+            return None
+        return built[0]
+
+    def _truncate_bulk_response_with_bytes(
+        self, response: SnmpMessage
+    ) -> tuple[SnmpMessage, bytes] | None:
+        """Truncate a GETBULK response to *max_response_bytes* and return ``(message, bytes)``.
 
         RFC 3416 section 4.2.3: a GETBULK response that does not fit is
         truncated (dropping trailing varbinds), never answered with a
         tooBig error. Non-repeaters come first, so they survive truncation.
         Returns ``None`` if even an empty PDU exceeds *max_response_bytes*.
         """
-        while len(encode_message(response)) > self._max_response_bytes:
+        while True:
+            encoded = encode_message(response)
+            if len(encoded) <= self._max_response_bytes:
+                return response, encoded
             varbinds = response.pdu.varbinds
             if not varbinds:
                 # Even an empty PDU exceeds max_response_bytes (e.g. oversized community).
@@ -229,7 +248,12 @@ class V2cResponder:
                 community=response.community,
                 pdu=replace(response.pdu, varbinds=varbinds[:keep]),
             )
-        return response
+
+    def _truncate_bulk_response(self, response: SnmpMessage) -> SnmpMessage | None:
+        truncated = self._truncate_bulk_response_with_bytes(response)
+        if truncated is None:
+            return None
+        return truncated[0]
 
     def _build_response_pdu(self, request_pdu: Pdu) -> Pdu | None:
         if request_pdu.pdu_type is PduType.GET:
@@ -281,13 +305,13 @@ class V2cResponder:
     def _lookup_exact_varbind(self, oid: OID) -> RawVarBind:
         value = self._source.lookup_exact(oid)
         if value is None:
-            return RawVarBind(oid=oid, value=NoSuchObjectValue())
+            return RawVarBind(oid=oid, value=NO_SUCH_OBJECT_VALUE)
         return RawVarBind(oid=oid, value=value)
 
     def _lookup_next_varbind(self, oid: OID) -> RawVarBind:
         match = self._source.lookup_next(oid)
         if match is None:
-            return RawVarBind(oid=oid, value=EndOfMibViewValue())
+            return RawVarBind(oid=oid, value=END_OF_MIB_VIEW_VALUE)
         next_oid, value = match
         return RawVarBind(oid=next_oid, value=value)
 

@@ -41,6 +41,8 @@ class ErrorStatus(IntEnum):
 class SnmpValue:
     """Base SNMP value object."""
 
+    __slots__ = ()
+
     type_name = "value"
 
     def to_display_string(self) -> str:
@@ -166,6 +168,12 @@ class EndOfMibViewValue(SnmpValue):
 
     def to_display_string(self) -> str:
         return "endOfMibView"
+
+
+NULL_VALUE = NullValue()
+NO_SUCH_OBJECT_VALUE = NoSuchObjectValue()
+NO_SUCH_INSTANCE_VALUE = NoSuchInstanceValue()
+END_OF_MIB_VIEW_VALUE = EndOfMibViewValue()
 
 
 SnmpValueType: TypeAlias = (
