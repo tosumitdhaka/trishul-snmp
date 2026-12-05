@@ -223,9 +223,7 @@ def decrypt_aes_cfb(
             f"AES-{key_length * 8} privacyParameters must be exactly 8 octets, "
             f"got {len(priv_params)}"
         )
-    if not (
-        0 <= msg_engine_boots <= _MAX_ENGINE_TIME and 0 <= msg_engine_time <= _MAX_ENGINE_TIME
-    ):
+    if not (0 <= msg_engine_boots <= _MAX_ENGINE_TIME and 0 <= msg_engine_time <= _MAX_ENGINE_TIME):
         raise ProtocolError("AES-CFB engine_boots/engine_time out of 0..2147483647 range")
 
     local_iv = priv_params[:8]

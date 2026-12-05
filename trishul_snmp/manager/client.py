@@ -97,8 +97,7 @@ class SnmpManager:
             bundle=self._session.bundle,
         )
         raw_varbinds = tuple(
-            RawVarBind(oid=oid, value=value)
-            for oid, (_, value) in zip(oids, varbinds, strict=True)
+            RawVarBind(oid=oid, value=value) for oid, (_, value) in zip(oids, varbinds, strict=True)
         )
         pdu = await self._session.send_with_engine_recovery(
             PduType.SET,
