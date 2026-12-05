@@ -7,7 +7,7 @@ from trishul_snmp._runtime import response_from_pdu as response_from_pdu
 from trishul_snmp.types import OID
 from trishul_snmp.wire.pdu import RawVarBind, build_null_varbinds
 
-__all__ = ["normalize_targets", "build_request_varbinds", "response_from_pdu"]
+__all__ = ["build_request_varbinds", "normalize_targets", "response_from_pdu"]
 
 
 def build_request_varbinds(oids: tuple[OID, ...]) -> tuple[RawVarBind, ...]:
