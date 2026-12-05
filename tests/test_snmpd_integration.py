@@ -607,6 +607,7 @@ def test_responder_real_snmpget_missing_oid(net_snmp_cli_available: None) -> Non
                 "-r",
                 "0",
                 _cli_target(local[1]),
+                "1.3.6.1.2.1.1.99.0",
                 "1.3.6.1.2.1.1.1.99",
             )
             await responder.close()
@@ -614,6 +615,7 @@ def test_responder_real_snmpget_missing_oid(net_snmp_cli_available: None) -> Non
 
         assert code == 0
         assert b"No Such Object" in out
+        assert b"No Such Instance" in out
 
     asyncio.run(scenario())
 
