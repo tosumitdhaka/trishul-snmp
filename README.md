@@ -9,7 +9,7 @@
 
 > A modern SNMP runtime, manager, and simulator toolkit written in Python.
 >
-> **Performance Highlights (vs. `pysnmp 7.1.32`):** **5.1×–8.5× faster** hot SNMPv2c API (`GET`, `GETBULK`, `bulkwalk`, 16-way concurrent) · **20.6× faster** cold / **2.2× faster** warm SNMPv3 `authPriv` · **6.3× faster** lazy import (`18.4 ms`) · **zero** core runtime dependencies · [See full benchmarks →](#performance--benchmarks)
+> **Performance Highlights (`v0.7.2` vs. `pysnmp 7.1.32`):** **5.3×–9.2× faster** hot SNMPv2c API (**18,321 req/s** across 16 hosts on 1 socket via `SnmpClientPool`) · **18.8× faster** cold / **1.9× faster** warm SNMPv3 `authPriv` · **5.5× faster** lazy import (`17.0 ms`, `0.66 MiB` heap) · **zero** core runtime dependencies · [See full benchmarks →](#performance--benchmarks)
 
 `trishul-snmp` (`tsnmp`) is a package-first SNMP runtime for manager-side use,
 notification handling, and narrow simulator-style responder flows. It keeps the
@@ -185,21 +185,21 @@ user/auth/priv inputs.
 
 ## Performance & Benchmarks
 
-Verified against `pysnmp 7.1.32` and Net-SNMP `5.9.3` on CPython 3.11 (local UDP loopback, exact OID/value equivalence verified before timing):
+Verified against `pysnmp 7.1.32` and Net-SNMP `5.9.3` on CPython 3.11 (separate-process UDP loopback responders, exact OID/value equivalence verified before timing, `lookupMib=False` for `pysnmp`):
 
-| Workload | `trishul-snmp 0.7.1` | `pysnmp 7.1.32` | Speedup |
+| Workload | `trishul-snmp 0.7.2` | `pysnmp 7.1.32` | Speedup |
 |---|---:|---:|---:|
-| Cold `import trishul_snmp` (PEP 562 lazy) | **18.4 ms** (21.9 MiB) | 114.8 ms (30.3 MiB) | **6.3×** |
-| v2c `GET` 1 OID (warm / cold) | **0.13 ms** / **0.33 ms** | 0.67 ms / 61.7 ms | **5.1×** / **186×** |
-| v2c `GET` 16 concurrent (`asyncio.gather`) | **1.09 ms** | 8.79 ms | **8.0×** |
-| v2c `bulkwalk` 200 OIDs (`max_rep=25`) | **3.67 ms** | 29.05 ms | **7.9×** |
-| v3 `authPriv` `GET` (cold / warm) | **3.84 ms** / **1.05 ms** | 79.29 ms / 2.33 ms | **20.6×** / **2.2×** |
-| CLI `tsnmp bulkwalk` 200 OIDs | **114.4 ms** | 223.9 ms | **2.0×** |
-| `v0.7.2` Wire v2c encode (`1` / `20` VBs) | **2.85 µs** / **23.80 µs** *(350k / 42k ops/s)* | — | **2.8×** / **4.1×** vs `0.7.1` |
-| `v0.7.2` `SnmpClientPool` (16 hosts, 1 socket) | **113.4 µs/req** *(8,821 req/s, 1 FD)* | — | **O(1) FDs** |
-| `v0.7.2` Lazy 50-module MIB load + 1st lookup | **18.8 ms** *(vs 60.5 ms eager)* | — | **3.2×** faster |
+| Cold `import trishul_snmp` (PEP 562 lazy) | **17.0 ms** (`0.66 MiB` heap) | 92.9 ms (`10.16 MiB` heap) | **5.5×** |
+| v2c `GET` 1 OID (hot / cold) | **0.111 ms** / **0.295 ms** | 0.593 ms / 50.3 ms | **5.3×** / **171×** |
+| v2c `GET` 10 OIDs in 1 PDU (hot) | **0.219 ms** *(4,573 ops/s)* | 1.961 ms *(510 ops/s)* | **9.0×** |
+| v2c `GET` 16 concurrent (`asyncio.gather`) | **0.925 ms** *(17,300 req/s)* | 7.948 ms *(2,013 req/s)* | **8.6×** |
+| v2c **16-host fleet (`SnmpClientPool`, 1 sock)** | **0.873 ms** *(18,321 req/s)* | 8.022 ms *(1,995 req/s)* | **9.2×** |
+| v2c `bulkwalk` 200 OIDs (`max_rep=25`) | **2.384 ms** *(419 walks/s)* | 18.618 ms *(54 walks/s)* | **7.8×** |
+| v3 `authPriv` `GET` (cold / warm) | **3.30 ms** / **1.00 ms** | 62.06 ms / 1.92 ms | **18.8×** / **1.9×** |
+| CLI `tsnmp bulkwalk` 200 OIDs | **94.2 ms** | 182.1 ms | **1.9×** |
+| Lazy 50-module MIB load + 1st lookup | **18.8 ms** *(vs 60.5 ms eager)* | — | **3.2×** |
 
-For full tables (including Net-SNMP C baselines, `p95` latencies, methodology, and where Net-SNMP/`pysnmp` win), see [Benchmarks](docs/benchmarks.md).
+For full tables (including Net-SNMP C baselines, `p95` latencies, OS RSS / `tracemalloc` profiles, methodology, and where Net-SNMP/`pysnmp` win), see [Benchmarks](docs/benchmarks.md).
 
 ## Documentation
 
