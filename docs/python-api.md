@@ -12,6 +12,7 @@ same package surface.
 | `V1Manager` | class | Async SNMPv1 manager client |
 | `V2cManager` | class | Async SNMPv2c manager client |
 | `V3Manager` | class | Async SNMPv3 USM manager client |
+| `SnmpClientPool` | class | Shared-socket (`O(1)` FD) async pool for multi-host v1/v2c/v3 polling |
 | `V1Notifier` | class | Async SNMPv1 trap sender |
 | `V2cNotifier` | class | Async SNMPv2c trap and inform sender |
 | `V3Notifier` | class | Async SNMPv3 USM notifier; informs use peer discovery, traps require `UsmLocalEngine` |
@@ -19,7 +20,7 @@ same package surface.
 | `V3NotificationListener` | class | Async SNMPv3 USM notification listener for one configured user |
 | `V2cResponder` | class | Async SNMPv2c read-only responder for simulator-style use |
 | `decode_notification(data, *, bundle=None, source_address=None, user=None)` | function | Offline decode for BER-encoded v1 traps, v2c traps/informs, or strict SNMPv3 USM notifications |
-| `load_bundle(path)` | function | Load a compiled module JSON file or bundle directory |
+| `load_bundle(path, *, lazy=False)` | function | Load a compiled module JSON file or bundle directory (optional demand-loading when `lazy=True`) |
 | `MibBundle` | class | Bundle translation and enrichment handle |
 | `InMemoryObjectSource` | class | Mutable in-memory responder object source; accepts static values and simulation rules |
 | `CallbackObjectSource` | class | Callback-backed responder object source |
@@ -61,6 +62,40 @@ Important public enums and value models:
 - `NoSuchInstanceValue`
 - `EndOfMibViewValue`
 - `NodeValueMetadata` — dataclass returned by `MibBundle.lookup_metadata()`: ordered `enums` (label→number), `units`, and `syntax`
+
+---
+
+## `SnmpClientPool`
+
+Shared-socket async client pool for polling large fleets over `O(1)` UDP file
+descriptors (one shared IPv4 socket, plus one lazy IPv6 socket if an IPv6 target
+is polled). Supports SNMPv1, SNMPv2c (`community`), and SNMPv3 (`user: UsmUser`
+with per-`(host, port, username)` `UsmModel` caching, automatic engine
+discovery, and epoch-based `usmStatsNotInTimeWindows` recovery).
+
+```python
+import asyncio
+from trishul_snmp import SnmpClientPool, UsmUser, AuthProtocol, PrivProtocol
+
+async def poll_fleet() -> None:
+    user = UsmUser(
+        username="netops",
+        auth_protocol=AuthProtocol.SHA256,
+        auth_key=b"authpass123",
+        priv_protocol=PrivProtocol.AES128,
+        priv_key=b"privpass123",
+    )
+    async with SnmpClientPool(timeout=2.0, retries=1, rcvbuf=1_048_576) as pool:
+        r1, r2 = await asyncio.gather(
+            pool.get("10.0.0.10", "1.3.6.1.2.1.1.1.0", community="public"),
+            pool.get("10.0.0.20", "1.3.6.1.2.1.1.1.0", user=user),
+        )
+        rows = await pool.bulkwalk("10.0.0.10", "1.3.6.1.2.1.2.2.1.2", community="public")
+```
+
+All manager methods are available per-target: `get()`, `get_next()`,
+`get_bulk()`, `set()`, `walk()`, `bulkwalk()`, `iter_walk()`, and
+`iter_bulkwalk()`, taking `(host, *targets, port=161, community=..., user=..., version=...)`.
 
 ---
 
