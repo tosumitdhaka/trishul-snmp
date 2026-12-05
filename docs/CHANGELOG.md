@@ -6,6 +6,28 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
 
+## [0.7.2] — 2026-12-05
+
+Pure-Python wire codec hot-path optimization, single-pass lazy `VarBind` & walk fast path, O(1) shared-socket `SnmpClientPool`, and lazy MIB module loading with string interning.
+
+### Added
+
+- **Shared-socket `SnmpClientPool` (`trishul_snmp.transport.pool`, `trishul_snmp.manager.pool`)** — async-first multi-host client pool backed by a single shared unconnected IPv4 `DatagramTransport` (plus a lazy IPv6 socket when an IPv6 target is polled), giving O(1) file descriptors for arbitrary fleet sizes. Multiplexes in-flight requests by `request_id` (v1/v2c) and pool-unique `(port, msg_id)` (v3) with per-request `asyncio.Future[Pdu]`, timeouts, retries, and `CancelledError`-safe cleanup. Supports SNMPv1, SNMPv2c (`community`), and SNMPv3 (`user: UsmUser`, caching per-`(host, port, username)` `UsmModel` with engine discovery and epoch-based `usmStatsNotInTimeWindows` recovery). Exposes `get()`, `get_next()`, `get_bulk()`, `set()`, `walk()`, `bulkwalk()`, `iter_walk()`, and `iter_bulkwalk()`, and is exported from `trishul_snmp` (PEP 562 lazy) and `trishul_snmp.manager`.
+- **Lazy MIB module loading (`load_bundle(path, *, lazy=False)`)** — when `lazy=True` on a directory bundle containing `manifest.json` + `oid_index.json`, parses only the sidecar indexes up front and demand-loads individual module JSONs on first `lookup_oid()` / `resolve_symbolic()` / `resolve_node()` / `resolve_type()` hit, transparently materializing all remaining modules when `modules` / `search()` / `iter_objects()` / `iter_notifications()` are called (`3.23×` faster on a 50-module / 5,000-object bundle: `60.52 ms` → `18.76 ms`).
+
+### Performance
+
+- **Wire codec hot-path optimization (`trishul_snmp/wire/`)** — inlined 7-bit fast paths in `_encode_oid` / `_decode_oid` (preserving strict X.690 validation: no leading `0x80`, `<= 128` arcs, `<= 2^32 - 1`), added single-byte signed/unsigned integer and BER length fast paths, and switched `encode_pdu` / `_encode_varbind_list` / `encode_message` to flat `bytearray` buffers. Improved `v2c_encode_1vb` by **2.83×** (`8.07 → 2.85 µs`), `v2c_encode_20vb` by **4.10×** (`97.68 → 23.80 µs`), `v2c_decode_20vb` by **1.91×** (`75.36 → 39.46 µs`), `responder_get_1vb` by **2.00×** (`19.68 → 9.85 µs`), and `responder_getbulk_r25` by **2.76×** (`251.16 → 90.91 µs`).
+- **Single-pass `VarBind`, lazy `display_value` & walk fast path (`types.py`, `_runtime.py`, `mib/render.py`, `manager/client.py`)** — eliminated double `VarBind` allocation in `public_varbinds_from_raw_varbinds()` → `enrich_varbinds()`, made `VarBind.display_value` lazy-computed and cached on first access when un-enriched (preserving constructor, equality, hash, immutability, and explicit `display_value=""` semantics), and added `SnmpManager._request_oids()` so `_walk_next_request` / `_walk_bulk_request` skip `normalize_targets()` / `parse_oid()` on every PDU step.
+- **MIB string interning & bytes JSON loading (`mib/schema.py`, `mib/loader.py`)** — interned repeated schema strings (`module`, `class_name`, `object_type`, `nodetype`, `max_access`, `status`, `syntax`) via `sys.intern()` and switched `_read_json()` to `json.loads(path.read_bytes())`.
+
+### Tests & Documentation
+
+- Added `tests/test_v072_optimizations.py` covering `SnmpClientPool` (multi-host concurrent v2c over 1 socket, v1, v3 discovery + `usmStatsNotInTimeWindows` recovery, timeouts, cancellation, error paths), lazy MIB loading & string interning, wire OID/BER/integer edge cases, lazy `VarBind.display_value`, and walk `_request_oids` fast path.
+- Updated `docs/benchmarks.md`, `docs/python-api.md`, `docs/CHANGELOG.md`, and `README.md` with `v0.7.2` measurements and API documentation.
+
+---
+
 ## [0.7.1] — 2026-12-05
 
 PEP 562 lazy top-level imports, fast CLI startup, and verified benchmark documentation.
