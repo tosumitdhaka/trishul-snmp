@@ -43,9 +43,10 @@ def public_varbinds_from_raw_varbinds(
     *,
     bundle: MibBundle | None,
 ) -> tuple[VarBind, ...]:
-    """Convert low-level varbinds into the public enriched VarBind model."""
-    varbinds = tuple(VarBind(oid=vb.oid, value=vb.value) for vb in raw_varbinds)
-    return enrich_varbinds(bundle, varbinds)
+    """Convert low-level varbinds into the public enriched VarBind model in a single pass."""
+    if bundle is None:
+        return tuple(VarBind(oid=vb.oid, value=vb.value) for vb in raw_varbinds)
+    return enrich_varbinds(bundle, raw_varbinds)
 
 
 def response_from_pdu(pdu: Pdu, *, bundle: MibBundle | None) -> Response:
