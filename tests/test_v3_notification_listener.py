@@ -963,7 +963,7 @@ def test_v3_notification_listener_inform_response_engine_time_advances() -> None
             user=user,
             pdu_type=PduType.INFORM_REQUEST,
             request_id=request_id,
-            peer_engine=_make_local_engine(0x70 + request_id),
+            peer_engine=listener_engine,
         )
 
     server = _FakeServer(
