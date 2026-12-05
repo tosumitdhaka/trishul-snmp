@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 import time
 from collections import OrderedDict
 from collections.abc import Callable
@@ -11,13 +12,14 @@ from enum import Enum
 from typing import TYPE_CHECKING, Any
 
 from trishul_snmp.errors import AuthenticationError, ProtocolError
-from trishul_snmp.wire.pdu import Pdu, PduType, RawVarBind
+from trishul_snmp.wire.pdu import Pdu, PduType
 from trishul_snmp.wire.v3message import (
     MSG_FLAG_AUTH,
     MSG_FLAG_PRIV,
     MSG_FLAG_REPORTABLE,
     UsmParams,
     V3MessageView,
+    decode_scoped_pdu,
     decode_v3_message,
     encode_scoped_pdu,
     encode_v3_message,
@@ -26,15 +28,12 @@ from trishul_snmp.wire.v3message import (
 if TYPE_CHECKING:
     from trishul_snmp.transport.dispatcher import RequestDispatcher
 
-_REPORT_PDU_TAG = 0xA8  # SNMPv3 REPORT PDU tag — not in PduType enum
-_SEQUENCE_TAG = 0x30  # BER SEQUENCE tag
-_OCTET_STRING_TAG = 0x04  # BER OCTET STRING tag
 # usmStatsNotInTimeWindows.0 (RFC 3414 §5.2.3)
 _USM_STATS_NOT_IN_TIME_WINDOWS_OID: tuple[int, ...] = (1, 3, 6, 1, 6, 3, 15, 1, 1, 2, 0)
 
-# RFC 3414: engineTime is a 32-bit counter; the BER INTEGER used on the wire is
-# signed, so the representable maximum is 2**31 - 1.
+# RFC 3414: engineTime / engineBoots / msgID are bounded by 2**31 - 1.
 _MAX_ENGINE_TIME = (1 << 31) - 1
+_TIME_WINDOW_SECONDS = 150
 # Bounded-LRU capacity for localized-key derivations, mirroring the listener-side
 # replay guard's salt cache. A listener reuses one UsmModel codec across
 # datagrams; a flood of packets from many distinct engines must not grow the
@@ -200,6 +199,16 @@ class UsmLocalEngine:
     engine_boots: int
     engine_time: int
 
+    def __post_init__(self) -> None:
+        if not 0 <= self.engine_boots <= _MAX_ENGINE_TIME:
+            raise ProtocolError(
+                f"engine_boots {self.engine_boots} must be between 0 and {_MAX_ENGINE_TIME}"
+            )
+        if not 0 <= self.engine_time <= _MAX_ENGINE_TIME:
+            raise ProtocolError(
+                f"engine_time {self.engine_time} must be between 0 and {_MAX_ENGINE_TIME}"
+            )
+
 
 @dataclass(frozen=True, slots=True)
 class UsmUser:
@@ -211,18 +220,28 @@ class UsmUser:
     an already-localized key from an external credential store).
 
     Raises :class:`ProtocolError` at construction when a non-NONE auth or
-    priv protocol is configured without key material, or when a localized
-    auth key is not the protocol's digest length.
+    priv protocol is configured without key material, when a localized
+    auth key is not the protocol's digest length, when privacy is enabled
+    without authentication (``noAuthPriv``), or when unimplemented
+    :attr:`PrivProtocol.DES` is requested.
     """
 
     username: str
     auth_protocol: AuthProtocol = AuthProtocol.NONE
-    auth_key: bytes = b""
+    auth_key: bytes = field(default=b"", repr=False)
     auth_key_localized: bool = False
     priv_protocol: PrivProtocol = PrivProtocol.NONE
-    priv_key: bytes = b""
+    priv_key: bytes = field(default=b"", repr=False)
 
     def __post_init__(self) -> None:
+        if self.priv_protocol is not PrivProtocol.NONE and self.auth_protocol is AuthProtocol.NONE:
+            raise ProtocolError("SNMPv3 privacy requires authentication (noAuthPriv is forbidden)")
+        if self.priv_protocol is PrivProtocol.DES:
+            raise ProtocolError(
+                "DES-CBC privacy requires a single-DES primitive, which the installed "
+                "cryptography package no longer exposes (DES/DES3 removed in cryptography 42); "
+                "use AES-128-CFB or AES-192/256 instead"
+            )
         if self.auth_protocol is not AuthProtocol.NONE and not self.auth_key:
             raise ProtocolError(
                 f"auth_key: empty/missing key with auth_protocol={self.auth_protocol.name}; "
@@ -298,14 +317,18 @@ class UsmModel:
         if self.local_engine is not None:
             self._local_engine_monotonic_ref = time.monotonic()
 
+    def _next_msg_id(self) -> int:
+        """Return the next msgID in 1..2147483647 (RFC 3412 §6)."""
+        self._msg_id_counter = (self._msg_id_counter % _MAX_ENGINE_TIME) + 1
+        return self._msg_id_counter
+
     # ── SecurityModel protocol ────────────────────────────────────────────
 
     def wrap_pdu(self, pdu: Pdu) -> bytes:
         """Encode a PDU into an SNMPv3 USM message."""
         engine = self._select_outbound_engine(pdu.pdu_type)
         flags = self._msg_flags(pdu.pdu_type)
-        self._msg_id_counter += 1
-        msg_id = self._msg_id_counter
+        msg_id = self._next_msg_id()
 
         scoped_bytes = encode_scoped_pdu(engine.engine_id, self.context_name, pdu)
 
@@ -342,7 +365,9 @@ class UsmModel:
         """Decode and authenticate an inbound SNMPv3 USM message.
 
         Returns ``None`` for messages that belong to a different user or
-        engine.  Raises :class:`AuthenticationError` on HMAC failure.
+        engine, or for handled REPORT PDUs. Raises :class:`AuthenticationError`
+        on HMAC failure and :class:`ProtocolError` on security-level downgrade
+        or RFC 3414 §3.2.7 timeliness/boot-latch violations.
         """
         try:
             view = decode_v3_message(data)
@@ -357,6 +382,17 @@ class UsmModel:
         if self._peer_engine_id and view.usm_params.engine_id != self._peer_engine_id:
             return None
 
+        flags = view.msg_flags[0]
+        auth_flag = bool(flags & MSG_FLAG_AUTH)
+        priv_flag = bool(flags & MSG_FLAG_PRIV)
+        priv_enabled = self.user.priv_protocol is not PrivProtocol.NONE
+
+        if auth_flag != self._auth_enabled():
+            raise ProtocolError(
+                "USM authentication flag mismatch: "
+                f"expected auth={self._auth_enabled()}, received auth={auth_flag}"
+            )
+
         if self._auth_enabled():
             self._verify_auth(
                 data,
@@ -365,28 +401,38 @@ class UsmModel:
                 view.usm_params.engine_id,
             )
 
-        msg_data = view.msg_data_bytes
-
-        if self.user.priv_protocol is not PrivProtocol.NONE:
+        if priv_flag:
+            if not priv_enabled:
+                raise ProtocolError("Encrypted PDU received for non-privacy user")
             _require_cryptography()
             msg_data = self._decrypt_scoped_pdu(
-                msg_data,
+                view.msg_data_bytes,
                 view.usm_params.priv_params,
                 view.usm_params.engine_id,
                 view.usm_params.engine_boots,
                 view.usm_params.engine_time,
             )
-
-        from trishul_snmp.wire.v3message import decode_scoped_pdu
+        else:
+            msg_data = view.msg_data_bytes
 
         try:
             _engine_id, _ctx, pdu = decode_scoped_pdu(msg_data)
         except ProtocolError:
-            # REPORT PDUs (tag 0xA8) are not in PduType, so decode_scoped_pdu
-            # rejects them.  Surface engine-recovery reports without disturbing
-            # the SecurityModel contract (still returns None here).
-            self._handle_inbound_report(msg_data, view)
             return None
+
+        if priv_enabled and not priv_flag:
+            # RFC 3414 §3.2.7: agents send usmStatsNotInTimeWindows REPORTs in
+            # cleartext (authNoPriv) even for authPriv users. Allow unencrypted
+            # payloads ONLY when authenticated AND the PDU is a REPORT.
+            if not (auth_flag and pdu.pdu_type is PduType.REPORT):
+                raise ProtocolError("Unencrypted non-REPORT PDU rejected for authPriv user")
+
+        if pdu.pdu_type is PduType.REPORT:
+            self._handle_inbound_report(pdu, view)
+            return None
+
+        if self._auth_enabled():
+            self._check_response_timeliness(view.usm_params)
 
         return pdu
 
@@ -399,8 +445,9 @@ class UsmModel:
         response to extract engineID, engineBoots, and engineTime.
         """
         probe = self._build_discovery_probe()
+        expected_msg_id = self._msg_id_counter
         response_data = await dispatcher.send_raw_and_receive(probe)
-        self._parse_discovery_response(response_data)
+        self._parse_discovery_response(response_data, expected_msg_id=expected_msg_id)
 
     # ── compatibility aliases / engine selection ─────────────────────────
 
@@ -548,8 +595,8 @@ class UsmModel:
 
     def _msg_flags(self, pdu_type: PduType) -> int:
         # RFC 3412 §7.1.9: reportableFlag set only for confirmed-class PDUs.
-        # SNMPV2-TRAP and RESPONSE must have it cleared.
-        _unconfirmed = {PduType.SNMPV2_TRAP, PduType.RESPONSE}
+        # SNMPV2-TRAP, RESPONSE, and REPORT must have it cleared.
+        _unconfirmed = {PduType.SNMPV2_TRAP, PduType.RESPONSE, PduType.REPORT}
         flags = 0 if pdu_type in _unconfirmed else MSG_FLAG_REPORTABLE
         if self._auth_enabled():
             flags |= MSG_FLAG_AUTH
@@ -598,8 +645,6 @@ class UsmModel:
 
     def _compute_auth_tag(self, msg: bytes, engine_id: bytes | None = None) -> bytes:
         """Compute the per-protocol truncated HMAC over *msg* using the localised auth key."""
-        import hmac as _hmac
-
         proto = self.user.auth_protocol
         if proto is AuthProtocol.MD5:
             alg = "md5"
@@ -616,7 +661,7 @@ class UsmModel:
         else:
             raise ProtocolError(f"Unsupported auth protocol: {proto}")
 
-        mac = _hmac.new(self._hmac_key(engine_id), msg, alg).digest()
+        mac = hmac.new(self._hmac_key(engine_id), msg, alg).digest()
         return mac[: self._auth_tag_len()]
 
     def _stamp_auth(self, raw: bytes, engine_id: bytes | None = None) -> bytes:
@@ -637,11 +682,14 @@ class UsmModel:
     ) -> None:
         """Verify the per-protocol auth tag; raise AuthenticationError on mismatch."""
         tag_len = self._auth_tag_len()
+        if len(received_tag) != tag_len:
+            raise AuthenticationError(
+                f"USM authentication tag length mismatch: expected {tag_len}, "
+                f"got {len(received_tag)}"
+            )
         zeroed = raw[:auth_params_offset] + b"\x00" * tag_len + raw[auth_params_offset + tag_len :]
         expected = self._compute_auth_tag(zeroed, engine_id)
-        import hmac as _hmac
-
-        if not _hmac.compare_digest(expected, received_tag[:tag_len]):
+        if not hmac.compare_digest(expected, received_tag):
             raise AuthenticationError("USM authentication verification failed")
 
     # ── priv helpers ─────────────────────────────────────────────────────
@@ -733,6 +781,8 @@ class UsmModel:
 
         from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
+        if not (0 <= engine_boots <= _MAX_ENGINE_TIME and 0 <= engine_time <= _MAX_ENGINE_TIME):
+            raise ProtocolError("AES-CFB engine_boots/engine_time out of 0..2147483647 range")
         aes_key = self._priv_key(engine_id)
         if len(aes_key) != key_length:
             raise ProtocolError(
@@ -786,6 +836,10 @@ class UsmModel:
                 f"AES-{key_length * 8} privacyParameters must be exactly 8 octets, "
                 f"got {len(priv_params)}"
             )
+        if not (
+            0 <= msg_engine_boots <= _MAX_ENGINE_TIME and 0 <= msg_engine_time <= _MAX_ENGINE_TIME
+        ):
+            raise ProtocolError("AES-CFB engine_boots/engine_time out of 0..2147483647 range")
 
         aes_key = self._priv_key(engine_id)
         local_iv = priv_params[:8]
@@ -835,6 +889,10 @@ class UsmModel:
         if len(priv_params) != 8:
             raise ProtocolError(
                 f"3DES-EDE privacyParameters must be exactly 8 octets, got {len(priv_params)}"
+            )
+        if not ciphertext or len(ciphertext) % 8 != 0:
+            raise ProtocolError(
+                f"3DES-EDE ciphertext length must be a positive multiple of 8, got {len(ciphertext)}"
             )
         key_material = self._priv_key(engine_id)
         des_key = key_material[:24]
@@ -985,17 +1043,14 @@ class UsmModel:
     # ── discovery helpers ─────────────────────────────────────────────────
 
     def _build_discovery_probe(self) -> bytes:
-        """Build a noAuthNoPriv probe with empty engineID (RFC 3414 discovery)."""
-        from trishul_snmp.types import NullValue
-        from trishul_snmp.wire.pdu import Pdu, PduType, RawVarBind
-
-        self._msg_id_counter += 1
+        """Build a standard RFC 3414 empty-varbind noAuthNoPriv discovery probe."""
+        msg_id = self._next_msg_id()
         pdu = Pdu(
             pdu_type=PduType.GET,
-            request_id=self._msg_id_counter,
+            request_id=msg_id,
             error_status=0,
             error_index=0,
-            varbinds=(RawVarBind(oid=(1, 3, 6, 1, 6, 3, 15, 1, 1, 4, 0), value=NullValue()),),
+            varbinds=(),
         )
         scoped_bytes = encode_scoped_pdu(b"", b"", pdu)
         usm = UsmParams(
@@ -1007,41 +1062,56 @@ class UsmModel:
             priv_params=b"",
         )
         return encode_v3_message(
-            msg_id=self._msg_id_counter,
+            msg_id=msg_id,
             msg_max_size=65507,
             flags=MSG_FLAG_REPORTABLE,
             usm_params=usm,
             msg_data_bytes=scoped_bytes,
         )
 
-    def _parse_discovery_response(self, data: bytes) -> None:
+    def _parse_discovery_response(
+        self,
+        data: bytes,
+        *,
+        expected_msg_id: int | None = None,
+    ) -> None:
         """Parse a discovery REPORT and cache engine parameters.
 
         Raises :class:`ProtocolError` unless the response is a syntactically
         valid SNMPv3 USM message whose ScopedPDU contains a REPORT PDU
-        (tag 0xA8).  Any other PDU type indicates a stray datagram and must
-        not pollute session state.
+        (tag 0xA8), with valid msgID and non-empty engineID.
         """
         try:
             view = decode_v3_message(data)
         except ProtocolError as exc:
             raise ProtocolError(f"Engine discovery: invalid response: {exc}") from exc
 
+        if expected_msg_id is not None and view.msg_id != expected_msg_id:
+            raise ProtocolError(
+                f"Engine discovery: msgID mismatch (expected {expected_msg_id}, got {view.msg_id})"
+            )
+
+        if view.msg_flags[0] & MSG_FLAG_PRIV:
+            raise ProtocolError("Engine discovery: REPORT cannot be encrypted")
+
         try:
-            _engine_id, _ctx, scoped_content, _offset = _peek_scoped_pdu(view.msg_data_bytes)
+            _engine_id, _ctx, pdu = decode_scoped_pdu(view.msg_data_bytes)
         except ProtocolError as exc:
             raise ProtocolError(f"Engine discovery: cannot decode ScopedPDU: {exc}") from exc
 
-        # The PDU inside the ScopedPDU must be a REPORT (0xA8).
-        if scoped_content != _REPORT_PDU_TAG:
+        if pdu.pdu_type is not PduType.REPORT:
             raise ProtocolError(
-                f"Engine discovery: expected REPORT PDU (0x{_REPORT_PDU_TAG:02x}), "
-                f"found 0x{scoped_content:02x}"
+                f"Engine discovery: expected REPORT PDU (0x{int(PduType.REPORT):02x}), "
+                f"found 0x{int(pdu.pdu_type):02x}"
             )
 
         p = view.usm_params
         if not p.engine_id:
             raise ProtocolError("Engine discovery: REPORT contained empty engineID")
+        if len(p.engine_id) > 32:
+            raise ProtocolError(
+                f"Engine discovery: engineID length {len(p.engine_id)} exceeds RFC 3411 max of 32"
+            )
         self._adopt_engine_state(p.engine_id, p.engine_boots, p.engine_time)
 
     # ── engine-state adoption and report handling ──────────────────────────
@@ -1061,117 +1131,56 @@ class UsmModel:
         self._peer_engine_time = engine_time
         self._monotonic_ref = time.monotonic()
 
-    def _handle_inbound_report(self, msg_data: bytes, view: V3MessageView) -> None:
-        """Adopt peer engine state from a usmStatsNotInTimeWindows REPORT.
-
-        A report carries the peer's authoritative engineBoots/engineTime.
-        Adopting them and resetting the monotonic reference re-synchronises a
-        session that went idle past the agent's ±150 s window, so the retried
-        request succeeds without a full discovery probe.
-        """
-        decoded = _decode_report_scoped(msg_data)
-        if decoded is None:
+    def _check_response_timeliness(self, params: UsmParams) -> None:
+        """Enforce RFC 3414 §3.2.7 timeliness, boot-latch, and monotonic advance."""
+        if params.engine_boots >= _MAX_ENGINE_TIME or self._peer_engine_boots >= _MAX_ENGINE_TIME:
+            raise ProtocolError("USM authoritative engineBoots is latched at 2147483647")
+        if not self._peer_engine_id:
             return
-        varbinds, _request_id = decoded
-        if any(varbind.oid == _USM_STATS_NOT_IN_TIME_WINDOWS_OID for varbind in varbinds):
-            self._adopt_engine_state(
-                view.usm_params.engine_id,
-                view.usm_params.engine_boots,
-                view.usm_params.engine_time,
+        local_boots = self._peer_engine_boots
+        local_time = self._current_engine_time()
+        if params.engine_boots < local_boots:
+            raise ProtocolError(
+                f"USM response engineBoots {params.engine_boots} is behind {local_boots}"
             )
-            self._engine_recovery_needed = True
+        if params.engine_boots == local_boots:
+            if abs(params.engine_time - local_time) > _TIME_WINDOW_SECONDS:
+                raise ProtocolError(
+                    f"USM response engineTime {params.engine_time} is outside "
+                    f"±{_TIME_WINDOW_SECONDS}s window around {local_time}"
+                )
+            if params.engine_time > local_time:
+                self._peer_engine_time = params.engine_time
+                self._monotonic_ref = time.monotonic()
+            return
+        # Authenticated response with higher engineBoots: peer rebooted, advance monotonically.
+        self._adopt_engine_state(params.engine_id, params.engine_boots, params.engine_time)
 
+    def _handle_inbound_report(self, pdu: Pdu, view: V3MessageView) -> None:
+        """Adopt peer engine state from an authenticated usmStatsNotInTimeWindows REPORT.
 
-def _peek_scoped_pdu(msg_data_bytes: bytes) -> tuple[bytes, bytes, int, int]:
-    """Decode a ScopedPDU and return (engine_id, context_name, pdu_tag, end_offset).
-
-    Validates that the outer SEQUENCE, the two OCTET STRING fields, and the
-    PDU TLV consume exactly all available bytes — no trailing content allowed.
-    Used by ``_parse_discovery_response`` to validate the PDU type without
-    going through the full ``decode_pdu`` path (REPORT is not in PduType).
-    """
-    from trishul_snmp.wire.ber import decode_tlv, expect_end
-
-    sequence_tag = 0x30
-    octet_string_tag = 0x04
-
-    tag, content, end = decode_tlv(msg_data_bytes, 0)
-    if tag != sequence_tag:
-        raise ProtocolError(f"Expected ScopedPDU SEQUENCE, found 0x{tag:02x}")
-    expect_end(msg_data_bytes, end)
-
-    offset = 0
-    eid_tag, engine_id, offset = decode_tlv(content, offset)
-    if eid_tag != octet_string_tag:
-        raise ProtocolError(f"Expected engineID OCTET STRING, found 0x{eid_tag:02x}")
-    ctx_tag, context_name, offset = decode_tlv(content, offset)
-    if ctx_tag != octet_string_tag:
-        raise ProtocolError(f"Expected contextName OCTET STRING, found 0x{ctx_tag:02x}")
-    pdu_tag, pdu_body, pdu_end = decode_tlv(content, offset)
-    # No bytes may follow the PDU TLV inside the ScopedPDU SEQUENCE.
-    expect_end(content, pdu_end)
-    # Validate the REPORT body: request-id INTEGER, error-status INTEGER,
-    # error-index INTEGER, VarBindList SEQUENCE — all present, nothing extra.
-    _validate_report_body(pdu_body)
-    return engine_id, context_name, pdu_tag, end
-
-
-def _validate_report_body(pdu_body: bytes) -> None:
-    """Validate a REPORT PDU body using the same decoders as normal PDUs.
-
-    Delegates to the existing INTEGER and VarBindList decoders in
-    ``trishul_snmp.wire.pdu`` so that empty-content INTEGERs, malformed
-    varbinds, and trailing bytes are all rejected by the same rules.
-    """
-    from trishul_snmp.wire.ber import expect_end
-    from trishul_snmp.wire.pdu import _decode_integer_from, _decode_varbind_list
-
-    offset = 0
-    _, offset = _decode_integer_from(pdu_body, offset)  # request-id
-    _, offset = _decode_integer_from(pdu_body, offset)  # error-status
-    _, offset = _decode_integer_from(pdu_body, offset)  # error-index
-    _, offset = _decode_varbind_list(pdu_body, offset)  # VarBindList
-    expect_end(pdu_body, offset)
-
-
-def _decode_report_scoped(msg_data_bytes: bytes) -> tuple[tuple[RawVarBind, ...], int] | None:
-    """Decode a REPORT PDU (tag 0xA8) from a ScopedPDU.
-
-    Returns ``(varbinds, request_id)``, or ``None`` when *msg_data_bytes* is
-    not a structurally valid ScopedPDU wrapping a REPORT PDU.  Used to surface
-    ``usmStatsNotInTimeWindows`` reports that the regular ``decode_pdu`` path
-    rejects because REPORT is not in PduType.
-    """
-    from trishul_snmp.wire.ber import decode_tlv, expect_end
-    from trishul_snmp.wire.pdu import _decode_integer_from, _decode_varbind_list
-
-    try:
-        tag, content, end = decode_tlv(msg_data_bytes, 0)
-        if tag != _SEQUENCE_TAG:
-            return None
-        expect_end(msg_data_bytes, end)
-
-        offset = 0
-        eid_tag, _engine_id, offset = decode_tlv(content, offset)
-        if eid_tag != _OCTET_STRING_TAG:
-            return None
-        ctx_tag, _context_name, offset = decode_tlv(content, offset)
-        if ctx_tag != _OCTET_STRING_TAG:
-            return None
-        pdu_tag, pdu_body, pdu_end = decode_tlv(content, offset)
-        if pdu_tag != _REPORT_PDU_TAG:
-            return None
-        expect_end(content, pdu_end)
-
-        inner = 0
-        request_id, inner = _decode_integer_from(pdu_body, inner)  # request-id
-        _, inner = _decode_integer_from(pdu_body, inner)  # error-status
-        _, inner = _decode_integer_from(pdu_body, inner)  # error-index
-        varbinds, inner = _decode_varbind_list(pdu_body, inner)  # VarBindList
-        expect_end(pdu_body, inner)
-    except ProtocolError:
-        return None
-    return varbinds, request_id
+        Requires ``MSG_FLAG_AUTH`` and monotonic forward advance of
+        ``(engine_boots, engine_time)`` (with non-latched boots) so spoofed or
+        replayed REPORTs cannot roll back or corrupt session timing.
+        """
+        if not (view.msg_flags[0] & MSG_FLAG_AUTH):
+            return
+        if not any(varbind.oid == _USM_STATS_NOT_IN_TIME_WINDOWS_OID for varbind in pdu.varbinds):
+            return
+        params = view.usm_params
+        if params.engine_boots >= _MAX_ENGINE_TIME:
+            return
+        if self._peer_engine_id and params.engine_id == self._peer_engine_id:
+            current_pair = (self._peer_engine_boots, self._current_engine_time())
+            report_pair = (params.engine_boots, params.engine_time)
+            if report_pair <= current_pair:
+                return
+        self._adopt_engine_state(
+            params.engine_id,
+            params.engine_boots,
+            params.engine_time,
+        )
+        self._engine_recovery_needed = True
 
 
 def _ber_extent(data: bytes) -> int | None:
