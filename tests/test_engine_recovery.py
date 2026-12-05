@@ -252,20 +252,22 @@ async def test_v3notifier_send_inform_retries_immediately_on_report_error() -> N
     calls: list[object] = []
     recovered_request_id: int | None = None
 
-    async def _fake_send_prepared_request(request: object) -> Pdu:
-        calls.append(request)
+    async def _fake_send_pdu(
+        pdu_type: PduType,
+        varbinds: tuple[RawVarBind, ...],
+        *,
+        error_status: int = 0,
+        error_index: int = 0,
+    ) -> Pdu:
+        del error_status, error_index
+        calls.append((pdu_type, varbinds))
         if len(calls) == 1:
             raise EngineRecoveryReportError("engine recovery", report=b"report")
-        from trishul_snmp.wire.v3message import decode_scoped_pdu, decode_v3_message
-
-        encoded = request.encoded_message  # type: ignore[attr-defined]
-        view = decode_v3_message(encoded)
-        _eid, _ctx, pdu = decode_scoped_pdu(view.msg_data_bytes)
         nonlocal recovered_request_id
-        recovered_request_id = pdu.request_id
-        return _response_pdu(pdu.request_id)
+        recovered_request_id = 4242
+        return _response_pdu(recovered_request_id)
 
-    notifier._session._dispatcher.send_prepared_request = _fake_send_prepared_request  # type: ignore[method-assign]
+    notifier._session._dispatcher.send_pdu = _fake_send_pdu  # type: ignore[method-assign]
 
     response = await notifier.send_inform("1.3.6.1.6.3.1.1.5.1")
 
@@ -282,11 +284,11 @@ async def test_v3notifier_send_inform_report_error_without_flag_propagates() -> 
     assert isinstance(model, UsmModel)
     model._engine_id = _ENGINE_ID
 
-    async def _fake_send_prepared_request(request: object) -> Pdu:
-        del request
+    async def _fake_send_pdu(*args: object, **kwargs: object) -> Pdu:
+        del args, kwargs
         raise EngineRecoveryReportError("engine recovery", report=b"report")
 
-    notifier._session._dispatcher.send_prepared_request = _fake_send_prepared_request  # type: ignore[method-assign]
+    notifier._session._dispatcher.send_pdu = _fake_send_pdu  # type: ignore[method-assign]
 
     with pytest.raises(EngineRecoveryReportError):
         await notifier.send_inform("1.3.6.1.6.3.1.1.5.1")
@@ -304,14 +306,14 @@ async def test_v3notifier_send_inform_retry_report_error_clears_flag_and_propaga
 
     calls: list[object] = []
 
-    async def _fake_send_prepared_request(request: object) -> Pdu:
-        del request
+    async def _fake_send_pdu(*args: object, **kwargs: object) -> Pdu:
+        del args, kwargs
         calls.append(1)
         if len(calls) == 2:
             model._engine_recovery_needed = True  # second REPORT was processed
         raise EngineRecoveryReportError("engine recovery", report=b"report")
 
-    notifier._session._dispatcher.send_prepared_request = _fake_send_prepared_request  # type: ignore[method-assign]
+    notifier._session._dispatcher.send_pdu = _fake_send_pdu  # type: ignore[method-assign]
 
     with pytest.raises(EngineRecoveryReportError):
         await notifier.send_inform("1.3.6.1.6.3.1.1.5.1")
