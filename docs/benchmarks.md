@@ -63,6 +63,32 @@ Each measurement spawns a fresh OS subprocess against the local v2c responder (`
 
 ---
 
+## v0.7.2 Hot-Path, Pool & Lazy MIB Gains
+
+Measured with `PYTHONPATH=. python3 scripts/benchmark_hotpaths.py` on CPython `3.11.2` (`x86_64`) before and after the four `v0.7.2` upgrades (wire OID 7-bit fast paths + flat `bytearray` PDU/message buffers, single-pass lazy `VarBind` + walk `_request_oids` fast path, shared-socket `SnmpClientPool`, and lazy MIB loading + string interning):
+
+| Microbenchmark | `0.7.1` (µs/op) | `0.7.2` (µs/op) | `0.7.2` (ops/sec) | Speedup |
+|---|---:|---:|---:|---:|
+| `v2c_encode_1vb` | 8.07 | **2.85** | 350,712 | **2.83×** |
+| `v2c_decode_1vb` | 9.03 | **5.63** | 177,529 | **1.60×** |
+| `v2c_encode_20vb` | 97.68 | **23.80** | 42,012 | **4.10×** |
+| `v2c_decode_20vb` | 75.36 | **39.46** | 25,342 | **1.91×** |
+| `v3_wrap_warm_authpriv` | 33.79 | **24.57** | 40,692 | **1.38×** |
+| `v3_unwrap_warm_authpriv` | 31.49 | **26.48** | 37,771 | **1.19×** |
+| `responder_get_1vb` | 19.68 | **9.85** | 101,528 | **2.00×** |
+| `responder_getbulk_r25` | 251.16 | **90.91** | 11,000 | **2.76×** |
+| `loopback_seq_get` | 108.86 | **91.92** | 10,880 | **1.18×** |
+| `loopback_conc16_get` | 98.68 | **80.95** | 12,354 | **1.22×** |
+
+### Scalability Benchmarks (`v0.7.2`)
+
+| Workload | Result | Notes |
+|---|---|---|
+| `SnmpClientPool` 16 concurrent hosts (`3,200` GETs) | **113.37 µs/req** (**8,821 req/s**) | **1** shared IPv4 UDP socket (`O(1)` FDs for arbitrary fleet size) |
+| 50-module (5,000-object) MIB load + 1st lookup | **18.76 ms** *(lazy)* vs 60.52 ms *(eager)* | **3.23× faster** startup with `load_bundle(path, lazy=True)` |
+
+---
+
 ## Honest Engineering Notes
 
 - **Where Net-SNMP C tools win:** For one-shot shell commands (`snmpget`, `snmpwalk`, `snmpbulkwalk`), compiled C binaries finish in `1.6–20.6 ms` because they pay zero CPython interpreter startup or `asyncio` import cost. Notice that `tsnmp get` (`113.4 ms`) and `tsnmp bulkwalk` of 200 OIDs (`114.4 ms`) take almost the same wall time: ~110 ms is Python + `asyncio` + manager module import, while the SNMP wire exchange itself takes `< 4 ms`. If you need sub-10 ms one-shot shell invocations in tight bash loops, Net-SNMP C tools remain the right choice.

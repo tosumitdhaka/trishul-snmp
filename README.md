@@ -36,6 +36,8 @@ scripts (same command surface); usage output reflects whichever name was invoked
 - SNMPv1 manager runtime (`V1Manager`; GETBULK downgrades to GETNEXT loops)
 - SNMPv2c manager runtime
 - SNMPv3 USM manager runtime (`V3Manager`; noAuthNoPriv, authNoPriv HMAC-MD5/SHA-1/SHA-224/SHA-256/SHA-384/SHA-512, authPriv AES-128/192/256 via Blumenthal (`draft-blumenthal-aes-usm-04` / RFC 8963) and 3DES-EDE)
+- shared-socket `SnmpClientPool` (`O(1)` UDP FDs across arbitrary v1/v2c/v3 fleets)
+- lazy MIB bundle loading (`load_bundle(path, lazy=True)`) with string interning
 - manager operations:
   - `get`
   - `get_next`
@@ -193,6 +195,9 @@ Verified against `pysnmp 7.1.32` and Net-SNMP `5.9.3` on CPython 3.11 (local UDP
 | v2c `bulkwalk` 200 OIDs (`max_rep=25`) | **3.67 ms** | 29.05 ms | **7.9×** |
 | v3 `authPriv` `GET` (cold / warm) | **3.84 ms** / **1.05 ms** | 79.29 ms / 2.33 ms | **20.6×** / **2.2×** |
 | CLI `tsnmp bulkwalk` 200 OIDs | **114.4 ms** | 223.9 ms | **2.0×** |
+| `v0.7.2` Wire v2c encode (`1` / `20` VBs) | **2.85 µs** / **23.80 µs** *(350k / 42k ops/s)* | — | **2.8×** / **4.1×** vs `0.7.1` |
+| `v0.7.2` `SnmpClientPool` (16 hosts, 1 socket) | **113.4 µs/req** *(8,821 req/s, 1 FD)* | — | **O(1) FDs** |
+| `v0.7.2` Lazy 50-module MIB load + 1st lookup | **18.8 ms** *(vs 60.5 ms eager)* | — | **3.2×** faster |
 
 For full tables (including Net-SNMP C baselines, `p95` latencies, methodology, and where Net-SNMP/`pysnmp` win), see [Benchmarks](docs/benchmarks.md).
 
