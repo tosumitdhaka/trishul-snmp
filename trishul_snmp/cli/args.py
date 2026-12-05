@@ -3,20 +3,29 @@
 from __future__ import annotations
 
 import argparse
-import ipaddress
 import math
-from pathlib import Path
+from typing import TYPE_CHECKING
 
-from trishul_snmp.cli.values import _INT32_MAX, _UINT32_MAX
-from trishul_snmp.mib.bundle import MibBundle
-from trishul_snmp.mib.loader import load_bundle
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from trishul_snmp.mib.bundle import MibBundle
+
+_INT32_MAX = 2_147_483_647
+_UINT32_MAX = 4_294_967_295
+
+
+def _parse_path(value: str) -> Path:
+    from pathlib import Path
+
+    return Path(value)
 
 
 def add_bundle_option(parser: argparse.ArgumentParser, *, required: bool = False) -> None:
     """Add the standard bundle option to *parser*."""
     parser.add_argument(
         "--bundle",
-        type=Path,
+        type=_parse_path,
         required=required,
         help="Compiled module JSON file or bundle directory for symbolic translation",
     )
@@ -184,6 +193,8 @@ def load_bundle_from_args(args: argparse.Namespace) -> MibBundle | None:
     bundle_path = getattr(args, "bundle", None)
     if bundle_path is None:
         return None
+    from trishul_snmp.mib.loader import load_bundle
+
     return load_bundle(bundle_path)
 
 
@@ -225,6 +236,8 @@ def _validate_v1_trap_flags(args: argparse.Namespace) -> None:
         raise ValueError(f"--timestamp must be between 0 and {_UINT32_MAX}")
     agent_addr = getattr(args, "agent_addr", None)
     if agent_addr is not None:
+        import ipaddress
+
         try:
             ipaddress.IPv4Address(agent_addr)
         except ipaddress.AddressValueError as exc:

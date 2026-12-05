@@ -184,7 +184,7 @@ def _sample_bundle() -> MibBundle:
 
 
 def test_version_bumped_to_0_7_0() -> None:
-    assert trishul_snmp.__version__ == "0.7.0"
+    assert trishul_snmp.__version__ == "0.7.1"
 
 
 def test_modularization_reexports_backward_compatible() -> None:

@@ -28,6 +28,7 @@ repository and community entrypoints live under [`.github/`](../.github/).
 | [CLI Reference](cli.md) | Polling, notification send/listen/decode commands, options, exit codes, and examples |
 | [Configuration](configuration.md) | Runtime constructor fields, bundle loading inputs, and CLI/runtime knobs |
 | [Architecture](architecture.md) | Package structure, runtime layering, call flows, and bundle boundary |
+| [Benchmarks](benchmarks.md) | Verified startup, memory, Python API, and CLI benchmarks vs `pysnmp` and Net-SNMP |
 | [Bundle Contract](bundles.md) | Supported compiled-JSON inputs, sidecars, validation, and scope limits |
 | [Ecosystem and Compatibility](ecosystem.md) | `tsnmp`/`tsmi` split, tested version pairing, supported bundle inputs, ecosystem status |
 | [Roadmap](roadmap.md) | Shipped scope, next milestones, and deferred work |
