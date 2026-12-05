@@ -229,3 +229,68 @@ def test_decode_tlv_accepts_minimal_long_form_length() -> None:
     assert tag == 0x04
     assert content == b"\x00" * 128
     assert offset == 131
+
+
+# --------------------------------------------------------------------------- #
+# SNMPv3 fuzz properties: decode_v3_message, decode_scoped_pdu, decode_notification.
+# --------------------------------------------------------------------------- #
+
+from trishul_snmp.errors import AuthenticationError  # noqa: E402
+from trishul_snmp.notify.events import decode_notification  # noqa: E402
+from trishul_snmp.security.usm import AuthProtocol, PrivProtocol, UsmUser  # noqa: E402
+from trishul_snmp.wire.v3message import decode_scoped_pdu, decode_v3_message  # noqa: E402
+
+_FUZZ_V3_USERS = (
+    UsmUser(username="fuzz"),
+    UsmUser(
+        username="fuzz",
+        auth_protocol=AuthProtocol.SHA1,
+        auth_key=b"fuzz-auth-pass",
+    ),
+    UsmUser(
+        username="fuzz",
+        auth_protocol=AuthProtocol.SHA1,
+        auth_key=b"fuzz-auth-pass",
+        priv_protocol=PrivProtocol.AES128,
+        priv_key=b"fuzz-priv-pass",
+    ),
+    UsmUser(
+        username="fuzz",
+        auth_protocol=AuthProtocol.SHA1,
+        auth_key=b"fuzz-auth-pass",
+        priv_protocol=PrivProtocol.THREEDES_EDE,
+        priv_key=b"fuzz-priv-pass",
+    ),
+)
+
+
+@settings(max_examples=200, deadline=None)
+@given(data=st.binary(max_size=4096))
+def test_decode_v3_message_never_leaks_unexpected_exceptions(data: bytes) -> None:
+    try:
+        decode_v3_message(data)
+    except ProtocolError:
+        pass
+
+
+@settings(max_examples=150, deadline=None)
+@given(data=st.binary(max_size=4096))
+def test_decode_scoped_pdu_never_leaks_unexpected_exceptions(data: bytes) -> None:
+    try:
+        decode_scoped_pdu(data)
+    except ProtocolError:
+        pass
+
+
+@settings(max_examples=150, deadline=None)
+@given(
+    data=st.binary(max_size=4096),
+    user_index=st.integers(min_value=0, max_value=len(_FUZZ_V3_USERS) - 1),
+)
+def test_decode_notification_v3_never_leaks_unexpected_exceptions(
+    data: bytes, user_index: int
+) -> None:
+    try:
+        decode_notification(data, user=_FUZZ_V3_USERS[user_index])
+    except (ProtocolError, AuthenticationError):
+        pass
