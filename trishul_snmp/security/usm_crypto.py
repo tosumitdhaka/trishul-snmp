@@ -175,6 +175,15 @@ def verify_auth_tag(
         raise AuthenticationError("USM authentication verification failed")
 
 
+def _load_cfb_mode() -> Any:
+    """Load AES CFB mode from decrepit on cryptography>=46 or primitives on older versions."""
+    try:
+        from cryptography.hazmat.decrepit.ciphers.modes import CFB
+    except ImportError:  # pragma: no cover
+        from cryptography.hazmat.primitives.ciphers.modes import CFB
+    return CFB
+
+
 def encrypt_aes_cfb(
     aes_key: bytes,
     key_length: int,
@@ -188,7 +197,7 @@ def encrypt_aes_cfb(
     privacyParameters are an 8-octet random salt, and the 16-octet IV is
     ``engineBoots || engineTime || salt``.
     """
-    from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+    from cryptography.hazmat.primitives.ciphers import Cipher, algorithms
 
     if not (0 <= engine_boots <= _MAX_ENGINE_TIME and 0 <= engine_time <= _MAX_ENGINE_TIME):
         raise ProtocolError("AES-CFB engine_boots/engine_time out of 0..2147483647 range")
@@ -198,7 +207,7 @@ def encrypt_aes_cfb(
         )
     local_iv = os.urandom(8)
     iv = struct.pack(">I", engine_boots) + struct.pack(">I", engine_time) + local_iv
-    cipher = Cipher(algorithms.AES(aes_key), modes.CFB(iv))
+    cipher = Cipher(algorithms.AES(aes_key), _load_cfb_mode()(iv))
     enc = cipher.encryptor()
     ciphertext = enc.update(plaintext) + enc.finalize()
     return local_iv, encode_tlv(0x04, ciphertext)
@@ -213,7 +222,7 @@ def decrypt_aes_cfb(
     msg_engine_time: int,
 ) -> bytes:
     """Decrypt an AES-CFB encryptedPDU back into ScopedPDU bytes."""
-    from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+    from cryptography.hazmat.primitives.ciphers import Cipher, algorithms
 
     tag, ciphertext, _ = decode_tlv(msg_data, 0)
     if tag != 0x04:
@@ -229,7 +238,7 @@ def decrypt_aes_cfb(
     local_iv = priv_params[:8]
     # IV uses boots/time from the inbound message header, not the cached local state.
     iv = struct.pack(">I", msg_engine_boots) + struct.pack(">I", msg_engine_time) + local_iv
-    cipher = Cipher(algorithms.AES(aes_key), modes.CFB(iv))
+    cipher = Cipher(algorithms.AES(aes_key), _load_cfb_mode()(iv))
     dec = cipher.decryptor()
     return dec.update(ciphertext) + dec.finalize()
 
