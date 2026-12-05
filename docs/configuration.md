@@ -200,14 +200,26 @@ Behavior notes:
 | `source` | `ResponderSource \| None` | `None` | Optional custom read-only source |
 | `objects` | iterable | empty | Initial object seed for the default in-memory source |
 | `bundle` | `MibBundle \| None` | `None` | Optional bundle for symbolic object registration in the default in-memory source |
+| `max_bulk_repetitions` | `int` | `1000` | Upper bound on wire `max-repetitions` per GETBULK request |
+| `max_bulk_varbinds` | `int` | `2048` | Maximum total varbinds assembled per GETBULK response |
+| `max_response_bytes` | `int` | `4096` | Maximum encoded UDP response size (capped at `65507`; triggers GETBULK truncation or `tooBig` on GET/GETNEXT/SET) |
+| `queue_capacity` | `int` | `1024` | Bounded `UdpServer` inbound datagram queue capacity (excess datagrams are dropped and counted) |
 
 Behavior notes:
 
 - when `source` is omitted, `V2cResponder` creates an `InMemoryObjectSource`
 - `objects` cannot be combined with a custom `source`
-- `GET` misses return `noSuchObject`
+- `GET` misses return `noSuchInstance` under known object prefixes and `noSuchObject` otherwise
 - `GET_NEXT` and `GET_BULK` exhaustion returns `endOfMibView`
 - `SET` requests are rejected as read-only
+
+---
+
+## Transport & walk tuning
+
+- `UdpClient` accepts optional `rcvbuf` and `sndbuf` (`int | None`) to configure `SO_RCVBUF`/`SO_SNDBUF` socket buffers, plus `queue_capacity` for received datagrams.
+- `UdpServer` (used by listeners and `V2cResponder`) accepts `queue_capacity` (default `1024`), `rcvbuf`, and `sndbuf`.
+- Walk methods (`walk`, `bulkwalk`, `iter_walk`, `iter_bulkwalk`) raise `WalkError` (carrying `error_status` and `error_index`) whenever an agent returns a nonzero error status (except SNMPv1 `noSuchName` end-of-MIB termination).
 
 ---
 
@@ -241,12 +253,12 @@ The CLI is a direct wrapper over the same runtime configuration:
 | `--host` | Manager, notifier, or listener constructor `host=...` depending on the command |
 | `--port` | Manager, notifier, or listener constructor `port=...` depending on the command |
 | `--snmp-version` | Chooses the v1/v2c/v3 manager, notifier, listener, or decode path |
-| `--community` | `V2cManager(community=...)`, `V2cNotifier(community=...)`, or v2c listener allowlist entries |
+| `--community` / `--community-env` | `V1Manager`/`V2cManager`/`V1Notifier`/`V2cNotifier` `community=...`, or community listener allowlist entries |
 | `--username` | `UsmUser(username=...)` for SNMPv3 manager/notifier/listener/decode commands |
 | `--auth-protocol` | `UsmUser(auth_protocol=...)` |
-| `--auth-key` / `--auth-key-env` | `UsmUser(auth_key=...)` |
+| `--auth-key` / `--auth-key-env` / `--auth-key-file` | `UsmUser(auth_key=...)` (`'-'` reads from stdin) |
 | `--priv-protocol` | `UsmUser(priv_protocol=...)` |
-| `--priv-key` / `--priv-key-env` | `UsmUser(priv_key=...)` |
+| `--priv-key` / `--priv-key-env` / `--priv-key-file` | `UsmUser(priv_key=...)` (`'-'` reads from stdin) |
 | `--context-name` | `V3Manager(context_name=...)` or `V3Notifier(context_name=...)` |
 | `--local-engine-id` / `--local-engine-boots` / `--local-engine-time` | `V3Notifier(local_engine=UsmLocalEngine(...))` for SNMPv3 trap, or `V3NotificationListener(local_engine=UsmLocalEngine(...))` for SNMPv3 listen |
 | `--timeout` | Manager or notifier `timeout=...` |
