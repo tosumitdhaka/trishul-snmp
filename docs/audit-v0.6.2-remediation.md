@@ -34,15 +34,15 @@ Parent integration branch: `release/v0.7.0`
 
 ## PR 2 — `pr2/p1-transport-perf-packaging` (Transport Rewrite, Hot-Path Perf & CI/Packaging)
 
-- [ ] Rewrite `UdpClient` on `loop.create_datagram_endpoint()` (`DatagramProtocol`) for Windows `ProactorEventLoop` compatibility, `getaddrinfo` IPv6→IPv4 fallback, `CancelledError`-safe `open()`, clean `close()`, multi-homed agent support, and `SO_RCVBUF`/`SO_SNDBUF` options.
-- [ ] Fix `RequestDispatcher`: keep `request_id` reserved across retries, check `request_id` before `pdu_type`, re-wrap USM PDUs per retry attempt (fresh `msg_id`/`engine_time`/salt), validate `math.isfinite(timeout)`, and add `pending: dict[int, asyncio.Future[Pdu]]` multiplexing.
-- [ ] Guard concurrent `open()`/`close()` in `SnmpSession` and wake all concurrent waiters on `UdpServer.connection_lost()`.
-- [ ] Vectorize `UsmModel._password_to_ku` via chunked `hashlib` updates (>30× cold speedup) and remove non-thread-safe `warnings.catch_warnings()` in AES-CFB.
-- [ ] Replace `@runtime_checkable Protocol` `isinstance(stored, SimulationRule)` in `InMemoryObjectSource` with concrete `isinstance(stored, SnmpValue)` check; make `set_objects()`/`from_bundle()` $O(N \log N)$.
-- [ ] Add `__slots__ = ()` to `SnmpValue` base class and reuse singletons for zero-field values.
-- [ ] Eliminate double BER encoding in `V2cResponder._truncate_bulk_response` (incremental byte budget), in-place auth stamping in `encode_v3_message`, and redundant TLV re-encoding via `decode_value_from(tag, content)` over `memoryview`.
-- [ ] Add `asyncio.gather` concurrency/pipelining tests (16–32 in-flight requests).
-- [ ] Add PEP 561 `trishul_snmp/py.typed` + `"Typing :: Typed"`, Hatchling dynamic versioning, and harden `.github/workflows/release.yml` (per-job `permissions`, `concurrency` with `cancel-in-progress: false`, `timeout-minutes`, `twine check` + sdist smoke, pinned Action SHAs).
+- [x] Rewrite `UdpClient` on `loop.create_datagram_endpoint()` (`DatagramProtocol`) for Windows `ProactorEventLoop` compatibility, `getaddrinfo` IPv6→IPv4 fallback, `CancelledError`-safe `open()`, clean `close()`, multi-homed agent support, and `SO_RCVBUF`/`SO_SNDBUF` options.
+- [x] Fix `RequestDispatcher`: keep `request_id` reserved across retries, check `request_id` before `pdu_type`, re-wrap USM PDUs per retry attempt (fresh `msg_id`/`engine_time`/salt), validate `math.isfinite(timeout)`, and add `pending: dict[int, asyncio.Future[Pdu]]` multiplexing.
+- [x] Guard concurrent `open()`/`close()` in `SnmpSession` and wake all concurrent waiters on `UdpServer.connection_lost()`.
+- [x] Vectorize `UsmModel._password_to_ku` via chunked `hashlib` updates (>30× cold speedup) and remove non-thread-safe `warnings.catch_warnings()` in AES-CFB.
+- [x] Replace `@runtime_checkable Protocol` `isinstance(stored, SimulationRule)` in `InMemoryObjectSource` with concrete `isinstance(stored, SnmpValue)` check; make `set_objects()`/`from_bundle()` $O(N \log N)$.
+- [x] Add `__slots__ = ()` to `SnmpValue` base class and reuse singletons for zero-field values.
+- [x] Eliminate double BER encoding in `V2cResponder._truncate_bulk_response` (incremental byte budget), in-place auth stamping in `encode_v3_message`, and redundant TLV re-encoding via `decode_value_from(tag, content)` over `memoryview`.
+- [x] Add `asyncio.gather` concurrency/pipelining tests (16–32 in-flight requests).
+- [x] Add PEP 561 `trishul_snmp/py.typed` + `"Typing :: Typed"`, Hatchling dynamic versioning, and harden `.github/workflows/release.yml` (per-job `permissions`, `concurrency` with `cancel-in-progress: false`, `timeout-minutes`, `twine check` + sdist smoke, pinned Action SHAs).
 
 ## PR 3 — `pr3/p2-rfc-mib-responder-cli` (RFC Completeness, MIB/Responder/CLI & Public API)
 
