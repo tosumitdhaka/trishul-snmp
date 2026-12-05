@@ -23,6 +23,7 @@ from trishul_snmp.wire.v3message import (
     decode_v3_message,
     encode_scoped_pdu,
     encode_v3_message,
+    encode_v3_message_with_auth_offset,
 )
 
 if TYPE_CHECKING:
@@ -348,18 +349,25 @@ class UsmModel:
             auth_params=auth_params,
             priv_params=priv_params,
         )
-        raw = encode_v3_message(
+        if self._auth_enabled():
+            buf, auth_offset = encode_v3_message_with_auth_offset(
+                msg_id=msg_id,
+                msg_max_size=65507,
+                flags=flags,
+                usm_params=usm,
+                msg_data_bytes=scoped_bytes,
+            )
+            tag = self._compute_auth_tag(buf, engine.engine_id)
+            buf[auth_offset : auth_offset + len(tag)] = tag
+            return bytes(buf)
+
+        return encode_v3_message(
             msg_id=msg_id,
             msg_max_size=65507,
             flags=flags,
             usm_params=usm,
             msg_data_bytes=scoped_bytes,
         )
-
-        if self._auth_enabled():
-            raw = self._stamp_auth(raw, engine.engine_id)
-
-        return raw
 
     def unwrap_message(self, data: bytes) -> Pdu | None:
         """Decode and authenticate an inbound SNMPv3 USM message.
@@ -573,12 +581,22 @@ class UsmModel:
         Those inputs are engine-dependent, so they must not share the
         engine-independent ``_ku_cache``.
         """
-        h = self._hash_engine()
-        buf = bytearray(1048576)
+        if not password:
+            raise ProtocolError("USM password cannot be empty")
         plen = len(password)
-        for i in range(1048576):
-            buf[i] = password[i % plen]
-        return h(bytes(buf)).digest()
+        target = 1048576
+        chunk_size = 65536
+        repeats = max(1, (chunk_size + plen - 1) // plen)
+        chunk = password * repeats
+        clen = len(chunk)
+        hasher = self._hash_engine()(b"")
+        remaining = target
+        while remaining >= clen:
+            hasher.update(chunk)
+            remaining -= clen
+        if remaining:
+            hasher.update(chunk[:remaining])
+        return hasher.digest()
 
     def _localize_key(self, password: bytes, engine_id: bytes) -> bytes:
         """Derive a localised key from a passphrase per RFC 3414 §2.6.
@@ -648,7 +666,7 @@ class UsmModel:
         selected_engine_id = self._peer_engine_id if engine_id is None else engine_id
         return self._localize_key(self.user.auth_key, selected_engine_id)
 
-    def _compute_auth_tag(self, msg: bytes, engine_id: bytes | None = None) -> bytes:
+    def _compute_auth_tag(self, msg: bytes | bytearray, engine_id: bytes | None = None) -> bytes:
         """Compute the per-protocol truncated HMAC over *msg* using the localised auth key."""
         proto = self.user.auth_protocol
         if proto is AuthProtocol.MD5:
@@ -782,7 +800,6 @@ class UsmModel:
         """
         import os
         import struct
-        import warnings
 
         from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
@@ -795,9 +812,7 @@ class UsmModel:
             )
         local_iv = os.urandom(8)
         iv = struct.pack(">I", engine_boots) + struct.pack(">I", engine_time) + local_iv
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            cipher = Cipher(algorithms.AES(aes_key), modes.CFB(iv))
+        cipher = Cipher(algorithms.AES(aes_key), modes.CFB(iv))
         enc = cipher.encryptor()
         ciphertext = enc.update(plaintext) + enc.finalize()
         from trishul_snmp.wire.ber import encode_tlv as _enc_tlv
@@ -827,7 +842,6 @@ class UsmModel:
         msg_engine_time: int,
     ) -> bytes:
         import struct
-        import warnings
 
         from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
@@ -850,9 +864,7 @@ class UsmModel:
         local_iv = priv_params[:8]
         # IV uses boots/time from the inbound message header, not the cached local state.
         iv = struct.pack(">I", msg_engine_boots) + struct.pack(">I", msg_engine_time) + local_iv
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            cipher = Cipher(algorithms.AES(aes_key), modes.CFB(iv))
+        cipher = Cipher(algorithms.AES(aes_key), modes.CFB(iv))
         dec = cipher.decryptor()
         return dec.update(ciphertext) + dec.finalize()
 
