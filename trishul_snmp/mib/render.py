@@ -251,6 +251,7 @@ def format_octet_display_hint(hint: str, data: bytes) -> str | None:
     total = len(data)
     spec_idx = 0
     last_spec_idx = len(specs) - 1
+    pending_sep: str | None = None
 
     while pos < total:
         spec = specs[spec_idx]
@@ -269,24 +270,26 @@ def format_octet_display_hint(hint: str, data: bytes) -> str | None:
                 formatted = _format_octet_chunk(chunk, spec.fmt)
                 if formatted is None:
                     return None
+                if pending_sep is not None:
+                    out.append(pending_sep)
+                    pending_sep = None
                 out.append(formatted)
                 emitted_any = True
-                if rep < repeat_count - 1 and pos < total and spec.sep is not None:
-                    out.append(spec.sep)
-            if emitted_any and pos < total:
-                if spec.term is not None:
-                    out.append(spec.term)
-                elif spec.sep is not None:
-                    out.append(spec.sep)
+                if rep < repeat_count - 1:
+                    pending_sep = spec.sep
+            if emitted_any:
+                pending_sep = spec.term if spec.term is not None else spec.sep
         else:
             chunk = data[pos : pos + spec.length]
             pos += len(chunk)
             formatted = _format_octet_chunk(chunk, spec.fmt)
             if formatted is None:
                 return None
+            if pending_sep is not None:
+                out.append(pending_sep)
+                pending_sep = None
             out.append(formatted)
-            if pos < total and spec.sep is not None:
-                out.append(spec.sep)
+            pending_sep = spec.sep
 
     return "".join(out)
 

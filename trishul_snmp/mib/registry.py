@@ -173,7 +173,7 @@ class MibRegistry:
         self._symbol_index: dict[tuple[str, str], MibNode] = {}
         self._exact_oid_index: dict[OID, MibNode] = {}
         self._type_index: dict[tuple[str, str], MibTypeRecord] = {}
-        self._oid_index = dict(oid_index or {})
+        self._oid_index: dict[OID, _OidIndexEntry] = {}
 
         for module in self._modules.values():
             for node in module.iter_nodes():
@@ -183,6 +183,17 @@ class MibRegistry:
                     self._exact_oid_index[node.oid] = node
             for type_record in module.types.values():
                 self._type_index[(module.module, type_record.name)] = type_record
+
+        for oid, entry in (oid_index or {}).items():
+            accel_node = self._symbol_index.get((entry.module, entry.symbol))
+            if accel_node is None or accel_node.oid != oid:
+                continue
+            canonical = self._exact_oid_index.get(oid)
+            if canonical is not None and _node_precedence_key(canonical) < _node_precedence_key(
+                accel_node
+            ):
+                continue
+            self._oid_index[oid] = entry
 
     @property
     def modules(self) -> Mapping[str, MibModuleRecord]:

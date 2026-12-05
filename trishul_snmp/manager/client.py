@@ -227,8 +227,8 @@ class V1Manager(SnmpManager):
         GETNEXT requests shaped to RFC 3416 GETBULK response semantics: each
         of the first *non_repeaters* targets yields a single successor ahead
         of the repeater rows, and the remaining active repeater columns are
-        batched per row (falling back to per-column GETNEXT on ``noSuchName``)
-        up to *max_repetitions* rows. A ``noSuchName`` response is reported as
+        batched per row (falling back to per-column GETNEXT on ``noSuchName``
+        or ``tooBig``) up to *max_repetitions* rows. A ``noSuchName`` response is reported as
         an enriched ``endOfMibView`` slot and stops that column's repetitions,
         while any other error-status aborts the request with ``error_index``
         mapped to the 1-based caller target index.
@@ -302,8 +302,8 @@ class V1Manager(SnmpManager):
                         current[col_idx] = varbind.oid
                 continue
 
-            if response.error_status is not ErrorStatus.NO_SUCH_NAME and (
-                response.error_status is not ErrorStatus.NO_ERROR
+            if response.error_status not in (ErrorStatus.NO_ERROR, ErrorStatus.NO_SUCH_NAME) and (
+                not (response.error_status is ErrorStatus.TOO_BIG and len(active) > 1)
             ):
                 if 1 <= response.error_index <= len(active):
                     failed_col_idx = active[response.error_index - 1][0]
