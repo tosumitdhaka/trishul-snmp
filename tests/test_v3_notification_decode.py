@@ -529,7 +529,7 @@ def test_encode_discovery_report_shape() -> None:
     assert view.usm_params.engine_boots == local_engine.engine_boots
     assert view.usm_params.engine_time == local_engine.engine_time
     assert view.usm_params.username == b""
-    assert context_engine_id == b""
+    assert context_engine_id == local_engine.engine_id
     assert context_name == b""
     assert pdu_tag == 0xA8
     assert request_id == probe_pdu.request_id

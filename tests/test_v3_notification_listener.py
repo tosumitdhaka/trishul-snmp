@@ -270,6 +270,7 @@ def test_v3_notification_listener_skips_wrong_user_and_bad_auth() -> None:
     user = _make_user(level="authNoPriv", username="good")
     other_user = _make_user(level="authNoPriv", username="other")
     peer_engine = _make_local_engine(0x55)
+    listener_engine = _make_local_engine(0x56)
     valid = _make_raw_notification(
         user=user,
         pdu_type=PduType.SNMPV2_TRAP,
@@ -295,16 +296,18 @@ def test_v3_notification_listener_skips_wrong_user_and_bad_auth() -> None:
         view.msg_max_size,
         view.msg_flags[0] | MSG_FLAG_REPORTABLE,
         UsmParams(
-            engine_id=view.usm_params.engine_id,
-            engine_boots=view.usm_params.engine_boots,
-            engine_time=view.usm_params.engine_time,
+            engine_id=listener_engine.engine_id,
+            engine_boots=listener_engine.engine_boots,
+            engine_time=listener_engine.engine_time,
             username=view.usm_params.username,
             auth_params=b"\x00" * 12,
             priv_params=view.usm_params.priv_params,
         ),
         view.msg_data_bytes,
     )
-    invalid_reportable = UsmModel(user=user)._stamp_auth(invalid_reportable, peer_engine.engine_id)
+    invalid_reportable = UsmModel(user=user)._stamp_auth(
+        invalid_reportable, listener_engine.engine_id
+    )
     bad_auth = (
         valid[: view.auth_params_offset]
         + bytes([valid[view.auth_params_offset] ^ 0xFF])
@@ -781,11 +784,12 @@ def test_classify_v3_unmatched_accepts_raw_bytes() -> None:
 def test_v3_notification_listener_drops_matching_user_non_notification() -> None:
     user = _make_user(level="noAuthNoPriv")
     peer_engine = _make_local_engine(0x47)
+    listener_engine = _make_local_engine(0x48)
     get_message = _make_raw_notification(
         user=user,
         pdu_type=PduType.GET,
         request_id=5,
-        local_engine=peer_engine,
+        peer_engine=listener_engine,
     )
     valid = _make_raw_notification(
         user=user,
@@ -963,7 +967,7 @@ def test_v3_notification_listener_inform_response_engine_time_advances() -> None
             user=user,
             pdu_type=PduType.INFORM_REQUEST,
             request_id=request_id,
-            peer_engine=_make_local_engine(0x70 + request_id),
+            peer_engine=listener_engine,
         )
 
     server = _FakeServer(

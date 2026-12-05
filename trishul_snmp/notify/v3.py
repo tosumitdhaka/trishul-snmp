@@ -17,26 +17,29 @@ from trishul_snmp.security.usm import (
     UsmUser,
 )
 from trishul_snmp.types import Counter32Value, NullValue
-from trishul_snmp.wire.asn1 import encode_value
-from trishul_snmp.wire.ber import decode_tlv, encode_length, encode_tlv, expect_end
-from trishul_snmp.wire.pdu import Pdu, PduType, RawVarBind, decode_pdu
+from trishul_snmp.wire.pdu import Pdu, PduType, RawVarBind
 from trishul_snmp.wire.v3message import (
     MSG_FLAG_AUTH,
     MSG_FLAG_PRIV,
     MSG_FLAG_REPORTABLE,
     UsmParams,
     V3MessageView,
+    decode_scoped_pdu,
     decode_v3_message,
     encode_scoped_pdu,
     encode_v3_message,
 )
 
 _MAX_MSG_SIZE = 65507
-_REPORT_PDU_TAG = 0xA8
-_SEQUENCE_TAG = 0x30
-_OCTET_STRING_TAG = 0x04
 _DISCOVERY_PROBE_OID = (1, 3, 6, 1, 6, 3, 15, 1, 1, 4, 0)
-_NOTIFICATION_PDU_TAGS = {int(PduType.SNMPV2_TRAP), int(PduType.INFORM_REQUEST)}
+_USM_STATS_UNKNOWN_ENGINE_IDS_OID = _DISCOVERY_PROBE_OID
+_USM_STATS_NOT_IN_TIME_WINDOWS_OID = (1, 3, 6, 1, 6, 3, 15, 1, 1, 2, 0)
+_NOTIFICATION_PDU_TYPES = frozenset({PduType.SNMPV2_TRAP, PduType.INFORM_REQUEST})
+
+_TIME_WINDOW_SECONDS = 150.0
+_SALT_CACHE_SIZE = 64
+_MAX_ENGINES = 4096
+_MAX_ENGINE_BOOTS = (1 << 31) - 1
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,10 +69,6 @@ class V3DecodedDatagram:
     def decode(cls, data: bytes) -> V3DecodedDatagram:
         """Decode the header of *data* into a shared decoded structure."""
         return cls(data=data, view=decode_v3_message(data))
-
-
-_TIME_WINDOW_SECONDS = 150.0
-_SALT_CACHE_SIZE = 64
 
 
 class V3ReceiveVerdict(Enum):
@@ -102,6 +101,7 @@ class DropReason(Enum):
     WRONG_USER = "wrong-user"
     NOT_NOTIFICATION = "not-notification"
     AUTHENTICATION_FAILED = "authentication-failed"
+    UNKNOWN_ENGINE_ID = "unknown-engine-id"
     ENGINE_BOOTS_REPLAY = "engine-boots-replay"
     OUTSIDE_TIME_WINDOW = "outside-time-window"
     DUPLICATE_SALT = "duplicate-salt"
@@ -152,11 +152,12 @@ class _EngineBaseline:
 
 
 class _SaltCache:
-    """Bounded LRU of recently seen (engine_boots, engine_time, salt) tuples.
+    """Bounded LRU of recently seen (engine_boots, engine_time, token) tuples.
 
-    Mirrors the RFC 3414 §3.2.7 privacy salt cache. Entries are keyed by the
-    full (boots, time, salt) tuple so a salt may be legitimately reused once
-    either boots or time advances.
+    Mirrors the RFC 3414 §3.2.7 privacy salt cache and also deduplicates
+    ``authNoPriv`` messages by ``(engine_boots, engine_time, msg_id/auth_params)``.
+    Entries are keyed by the full tuple so a salt may be legitimately reused
+    once either boots or time advances.
     """
 
     __slots__ = ("_entries", "_capacity")
@@ -188,25 +189,37 @@ class _SaltCache:
 class V3ReplayGuard:
     """RFC 3414 §3.2.7 receive-side replay and time-window checks.
 
-    Tracks the authoritative engine (boots, time) baseline per engine_id,
-    anchored to :func:`time.monotonic`, plus a bounded per-(engine_id,
-    username) salt cache. Notifications that fail a check are dropped by the
-    caller; the returned :class:`V3ReceiveVerdict` carries the reason.
+    Tracks the authoritative engine (boots, time) baseline per engine_id in a
+    bounded LRU, anchored to :func:`time.monotonic`, plus a bounded LRU of
+    per-(engine_id, username) replay caches. Notifications that fail a check
+    are dropped by the caller; the returned :class:`V3ReceiveVerdict` carries
+    the reason.
     """
 
-    __slots__ = ("_baselines", "_salt_caches", "_time_window", "_salt_cache_size", "_clock")
+    __slots__ = (
+        "_baselines",
+        "_salt_caches",
+        "_time_window",
+        "_salt_cache_size",
+        "_max_engines",
+        "_clock",
+    )
 
     def __init__(
         self,
         *,
         time_window: float = _TIME_WINDOW_SECONDS,
         salt_cache_size: int = _SALT_CACHE_SIZE,
+        max_engines: int = _MAX_ENGINES,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
-        self._baselines: dict[bytes, _EngineBaseline] = {}
-        self._salt_caches: dict[tuple[bytes, str], _SaltCache] = {}
+        if max_engines < 1:
+            raise ValueError("max_engines must be at least 1")
+        self._baselines: OrderedDict[bytes, _EngineBaseline] = OrderedDict()
+        self._salt_caches: OrderedDict[tuple[bytes, str], _SaltCache] = OrderedDict()
         self._time_window = time_window
         self._salt_cache_size = salt_cache_size
+        self._max_engines = max_engines
         self._clock = clock
 
     def check(
@@ -217,8 +230,34 @@ class V3ReplayGuard:
         engine_time: int,
         username: str,
         salt: bytes,
+        flags: int | None = None,
+        msg_id: int | None = None,
+        auth_params: bytes = b"",
     ) -> V3ReceiveVerdict:
         """Return ``ACCEPT`` for a fresh message, otherwise the drop reason."""
+        if flags is not None:
+            auth_flag = bool(flags & MSG_FLAG_AUTH)
+            priv_flag = bool(flags & MSG_FLAG_PRIV)
+            if priv_flag and not auth_flag:
+                raise ProtocolError(
+                    "SNMPv3 privacy requires authentication (noAuthPriv is forbidden)"
+                )
+            if not priv_flag and salt:
+                raise ProtocolError("Non-empty priv_params with MSG_FLAG_PRIV clear")
+            if not auth_flag and auth_params:
+                raise ProtocolError("Non-empty auth_params with MSG_FLAG_AUTH clear")
+        else:
+            auth_flag = True
+
+        # RFC 3414 §3.2.7: timeliness and replay checks apply only to authenticated messages.
+        if not auth_flag:
+            return V3ReceiveVerdict.ACCEPT
+
+        if engine_boots < 0 or engine_boots >= _MAX_ENGINE_BOOTS:
+            return V3ReceiveVerdict.ENGINE_BOOTS_REPLAY
+        if engine_time < 0 or engine_time > _MAX_ENGINE_BOOTS:
+            return V3ReceiveVerdict.OUTSIDE_TIME_WINDOW
+
         verdict = self._check_boots_and_time(
             engine_id=engine_id,
             engine_boots=engine_boots,
@@ -226,12 +265,37 @@ class V3ReplayGuard:
         )
         if verdict is not V3ReceiveVerdict.ACCEPT:
             return verdict
-        if salt and not self._check_salt(
+
+        dedup_token = _build_dedup_token(salt=salt, msg_id=msg_id, auth_params=auth_params)
+        if dedup_token and not self._check_salt(
             engine_id=engine_id,
             username=username,
             engine_boots=engine_boots,
             engine_time=engine_time,
-            salt=salt,
+            salt=dedup_token,
+        ):
+            return V3ReceiveVerdict.DUPLICATE_SALT
+        return V3ReceiveVerdict.ACCEPT
+
+    def check_replay_token(
+        self,
+        *,
+        engine_id: bytes,
+        engine_boots: int,
+        engine_time: int,
+        username: str,
+        salt: bytes,
+        msg_id: int | None = None,
+        auth_params: bytes = b"",
+    ) -> V3ReceiveVerdict:
+        """Check only the replay/salt cache (used for receiver-authoritative INFORMs)."""
+        dedup_token = _build_dedup_token(salt=salt, msg_id=msg_id, auth_params=auth_params)
+        if dedup_token and not self._check_salt(
+            engine_id=engine_id,
+            username=username,
+            engine_boots=engine_boots,
+            engine_time=engine_time,
+            salt=dedup_token,
         ):
             return V3ReceiveVerdict.DUPLICATE_SALT
         return V3ReceiveVerdict.ACCEPT
@@ -239,29 +303,39 @@ class V3ReplayGuard:
     def _check_boots_and_time(
         self, *, engine_id: bytes, engine_boots: int, engine_time: int
     ) -> V3ReceiveVerdict:
+        now = self._clock()
         baseline = self._baselines.get(engine_id)
         if baseline is None:
-            self._baselines[engine_id] = _EngineBaseline(
-                engine_boots=engine_boots,
-                engine_time=engine_time,
-                monotonic=self._clock(),
-            )
+            self._set_baseline(engine_id, engine_boots, engine_time, now)
             return V3ReceiveVerdict.ACCEPT
+        self._baselines.move_to_end(engine_id)
         if engine_boots < baseline.engine_boots:
             return V3ReceiveVerdict.ENGINE_BOOTS_REPLAY
         if engine_boots == baseline.engine_boots:
-            expected_time = baseline.engine_time + (self._clock() - baseline.monotonic)
+            expected_time = baseline.engine_time + (now - baseline.monotonic)
             if abs(engine_time - expected_time) > self._time_window:
                 return V3ReceiveVerdict.OUTSIDE_TIME_WINDOW
+            # Monotonically advance baseline on in-window forward drift so long-lived
+            # senders do not slowly drift out of the ±150s window.
+            if engine_time > expected_time:
+                self._set_baseline(engine_id, engine_boots, engine_time, now)
             return V3ReceiveVerdict.ACCEPT
         # engine rebooted: accept and rebase the baseline (and the salt cache)
+        self._set_baseline(engine_id, engine_boots, engine_time, now)
+        self._reset_salt_caches(engine_id)
+        return V3ReceiveVerdict.ACCEPT
+
+    def _set_baseline(
+        self, engine_id: bytes, engine_boots: int, engine_time: int, now: float
+    ) -> None:
         self._baselines[engine_id] = _EngineBaseline(
             engine_boots=engine_boots,
             engine_time=engine_time,
-            monotonic=self._clock(),
+            monotonic=now,
         )
-        self._reset_salt_caches(engine_id)
-        return V3ReceiveVerdict.ACCEPT
+        self._baselines.move_to_end(engine_id)
+        if len(self._baselines) > self._max_engines:
+            self._baselines.popitem(last=False)
 
     def _check_salt(
         self,
@@ -277,12 +351,31 @@ class V3ReplayGuard:
         if cache is None:
             cache = _SaltCache(self._salt_cache_size)
             self._salt_caches[key] = cache
+            if len(self._salt_caches) > self._max_engines:
+                self._salt_caches.popitem(last=False)
+        else:
+            self._salt_caches.move_to_end(key)
         return cache.check_and_record(engine_boots=engine_boots, engine_time=engine_time, salt=salt)
 
     def _reset_salt_caches(self, engine_id: bytes) -> None:
         for (cached_engine_id, _username), cache in self._salt_caches.items():
             if cached_engine_id == engine_id:
                 cache.clear()
+
+
+def _build_dedup_token(*, salt: bytes, msg_id: int | None, auth_params: bytes) -> bytes:
+    """Build a replay deduplication token for authPriv (salt) or authNoPriv."""
+    if msg_id is not None and not 0 <= msg_id <= _MAX_ENGINE_BOOTS:
+        raise ProtocolError(f"msgID {msg_id} must be between 0 and {_MAX_ENGINE_BOOTS}")
+    if salt:
+        return salt
+    if auth_params and msg_id is not None:
+        return b"auth:" + msg_id.to_bytes(4, "big") + auth_params
+    if auth_params:
+        return b"auth:" + auth_params
+    if msg_id is not None:
+        return b"id:" + msg_id.to_bytes(4, "big")
+    return b""
 
 
 def decode_v3_notification_message(
@@ -312,6 +405,11 @@ def decode_v3_notification_message(
     flags = view.msg_flags[0]
     _validate_security_level(flags, user=user)
 
+    if not (flags & MSG_FLAG_AUTH) and view.usm_params.auth_params:
+        raise ProtocolError("Non-empty auth_params with MSG_FLAG_AUTH clear")
+    if not (flags & MSG_FLAG_PRIV) and view.usm_params.priv_params:
+        raise ProtocolError("Non-empty priv_params with MSG_FLAG_PRIV clear")
+
     codec = _usm_codec(user=user) if codec is None else codec
     if flags & MSG_FLAG_AUTH:
         expected_auth_len = codec._auth_tag_len()
@@ -338,8 +436,8 @@ def decode_v3_notification_message(
             view.usm_params.engine_time,
         )
 
-    context_engine_id, context_name, pdu = _decode_notification_scoped_pdu(msg_data)
-    if pdu is None:
+    context_engine_id, context_name, pdu = decode_scoped_pdu(msg_data)
+    if pdu.pdu_type not in _NOTIFICATION_PDU_TYPES:
         return None
     _validate_notification_reportable_flag(flags, pdu.pdu_type)
 
@@ -353,7 +451,7 @@ def decode_v3_notification_message(
 
 
 def is_discovery_probe(decoded: V3DecodedDatagram | bytes) -> bool:
-    """Whether *decoded* is the empty-engineID discovery probe used by V3Notifier."""
+    """Whether *decoded* is a standard RFC 3414 empty-engineID discovery probe."""
     try:
         datagram = _as_decoded(decoded)
     except ProtocolError:
@@ -363,13 +461,10 @@ def is_discovery_probe(decoded: V3DecodedDatagram | bytes) -> bool:
         return False
 
     try:
-        context_engine_id, context_name, pdu_tag, pdu_content = _decode_scoped_fields(
-            view.msg_data_bytes
-        )
-        probe = _decode_pdu_bytes(pdu_tag, pdu_content)
+        context_engine_id, context_name, probe = decode_scoped_pdu(view.msg_data_bytes)
     except ProtocolError:
         return False
-    return _has_probe_payload(context_engine_id, context_name, pdu_tag, probe)
+    return _has_probe_payload(context_engine_id, context_name, probe)
 
 
 def _has_probe_header(view: V3MessageView) -> bool:
@@ -389,15 +484,18 @@ def _has_probe_header(view: V3MessageView) -> bool:
 def _has_probe_payload(
     context_engine_id: bytes,
     context_name: bytes,
-    pdu_tag: int,
     probe: Pdu,
 ) -> bool:
-    if context_engine_id or context_name or pdu_tag != int(PduType.GET):
+    if context_engine_id or context_name or probe.pdu_type is not PduType.GET:
         return False
-    if len(probe.varbinds) != 1:
-        return False
-    varbind = probe.varbinds[0]
-    return varbind.oid == _DISCOVERY_PROBE_OID and isinstance(varbind.value, NullValue)
+    # Accept standard RFC 3414 empty-varbind discovery probes as well as
+    # legacy single-varbind usmStatsUnknownEngineIDs.0 probes.
+    if not probe.varbinds:
+        return True
+    if len(probe.varbinds) == 1:
+        varbind = probe.varbinds[0]
+        return varbind.oid == _DISCOVERY_PROBE_OID and isinstance(varbind.value, NullValue)
+    return False
 
 
 def encode_discovery_report(
@@ -405,23 +503,48 @@ def encode_discovery_report(
     *,
     local_engine: UsmLocalEngine,
     engine_time: int | None = None,
+    unknown_engine_ids_count: int = 1,
 ) -> bytes:
-    """Encode a minimal discovery REPORT for an empty-engineID probe.
+    """Encode an RFC 3414 discovery REPORT for an empty-engineID probe.
 
-    ``engine_time`` overrides ``local_engine.engine_time`` — the listener
-    passes its monotonic-advanced current engine time so successive REPORTs
-    stay inside the probe sender's ±150 s acceptance window. When omitted
-    (offline use) the configured value is used verbatim.
+    Sets ``contextEngineID = local_engine.engine_id`` and populates
+    ``usmStatsUnknownEngineIDs.0`` with *unknown_engine_ids_count*.
     """
-    view, context_engine_id, context_name, probe = _decode_discovery_probe(decoded)
-    effective_engine_time = engine_time if engine_time is not None else local_engine.engine_time
-    report_pdu = _encode_report_pdu(
+    view, _context_engine_id, context_name, probe = _decode_discovery_probe(decoded)
+    return encode_unknown_engine_id_report(
+        view,
         request_id=probe.request_id,
+        context_name=context_name,
+        local_engine=local_engine,
+        engine_time=engine_time,
+        count=unknown_engine_ids_count,
+    )
+
+
+def encode_unknown_engine_id_report(
+    view: V3MessageView,
+    *,
+    request_id: int,
+    local_engine: UsmLocalEngine,
+    context_name: bytes = b"",
+    engine_time: int | None = None,
+    count: int = 1,
+) -> bytes:
+    """Encode a ``usmStatsUnknownEngineIDs`` REPORT message."""
+    effective_engine_time = engine_time if engine_time is not None else local_engine.engine_time
+    report_pdu = Pdu(
+        pdu_type=PduType.REPORT,
+        request_id=request_id,
         error_status=0,
         error_index=0,
-        varbinds=(RawVarBind(oid=_DISCOVERY_PROBE_OID, value=Counter32Value(1)),),
+        varbinds=(
+            RawVarBind(
+                oid=_USM_STATS_UNKNOWN_ENGINE_IDS_OID,
+                value=Counter32Value(count & 0xFFFFFFFF),
+            ),
+        ),
     )
-    scoped = _encode_scoped_raw_pdu(context_engine_id, context_name, report_pdu)
+    scoped = encode_scoped_pdu(local_engine.engine_id, context_name, report_pdu)
     return encode_v3_message(
         msg_id=view.msg_id,
         msg_max_size=_MAX_MSG_SIZE,
@@ -436,6 +559,53 @@ def encode_discovery_report(
         ),
         msg_data_bytes=scoped,
     )
+
+
+def encode_not_in_time_windows_report(
+    envelope: V3NotificationEnvelope,
+    *,
+    user: UsmUser,
+    local_engine: UsmLocalEngine,
+    codec: UsmModel | None = None,
+    engine_time: int | None = None,
+    count: int = 1,
+) -> bytes:
+    """Encode an authenticated cleartext ``usmStatsNotInTimeWindows`` REPORT."""
+    effective_engine_time = engine_time if engine_time is not None else local_engine.engine_time
+    report_pdu = Pdu(
+        pdu_type=PduType.REPORT,
+        request_id=envelope.pdu.request_id,
+        error_status=0,
+        error_index=0,
+        varbinds=(
+            RawVarBind(
+                oid=_USM_STATS_NOT_IN_TIME_WINDOWS_OID,
+                value=Counter32Value(count & 0xFFFFFFFF),
+            ),
+        ),
+    )
+    scoped = encode_scoped_pdu(local_engine.engine_id, envelope.context_name, report_pdu)
+    codec = _usm_codec(user=user, local_engine=local_engine) if codec is None else codec
+    auth_enabled = user.auth_protocol is not AuthProtocol.NONE
+    flags = MSG_FLAG_AUTH if auth_enabled else 0
+    auth_params = b"\x00" * codec._auth_tag_len() if auth_enabled else b""
+    raw = encode_v3_message(
+        msg_id=envelope.view.msg_id,
+        msg_max_size=_MAX_MSG_SIZE,
+        flags=flags,
+        usm_params=UsmParams(
+            engine_id=local_engine.engine_id,
+            engine_boots=local_engine.engine_boots,
+            engine_time=effective_engine_time,
+            username=user.username.encode(),
+            auth_params=auth_params,
+            priv_params=b"",
+        ),
+        msg_data_bytes=scoped,
+    )
+    if auth_enabled:
+        raw = codec._stamp_auth(raw, local_engine.engine_id)
+    return raw
 
 
 def encode_inform_response(
@@ -563,13 +733,10 @@ def _decode_discovery_probe(
     if not _has_probe_header(view):
         raise ProtocolError("Invalid discovery probe")
     try:
-        context_engine_id, context_name, pdu_tag, pdu_content = _decode_scoped_fields(
-            view.msg_data_bytes
-        )
-        probe = _decode_pdu_bytes(pdu_tag, pdu_content)
+        context_engine_id, context_name, probe = decode_scoped_pdu(view.msg_data_bytes)
     except ProtocolError as exc:
         raise ProtocolError(f"Invalid discovery probe: {exc}") from exc
-    if not _has_probe_payload(context_engine_id, context_name, pdu_tag, probe):
+    if not _has_probe_payload(context_engine_id, context_name, probe):
         raise ProtocolError("Invalid discovery probe")
 
     return (
@@ -577,82 +744,4 @@ def _decode_discovery_probe(
         context_engine_id,
         context_name,
         probe,
-    )
-
-
-def _decode_notification_scoped_pdu(data: bytes) -> tuple[bytes, bytes, Pdu | None]:
-    context_engine_id, context_name, pdu_tag, pdu_content = _decode_scoped_fields(data)
-    if pdu_tag not in _NOTIFICATION_PDU_TAGS:
-        return context_engine_id, context_name, None
-    return context_engine_id, context_name, _decode_pdu_bytes(pdu_tag, pdu_content)
-
-
-def _decode_scoped_fields(data: bytes) -> tuple[bytes, bytes, int, bytes]:
-    tag, content, end = decode_tlv(data, 0)
-    if tag != _SEQUENCE_TAG:
-        raise ProtocolError(f"Expected ScopedPDU SEQUENCE, found 0x{tag:02x}")
-    expect_end(data, end)
-
-    offset = 0
-    context_engine_id, offset = _decode_octets(content, offset, label="contextEngineID")
-    context_name, offset = _decode_octets(content, offset, label="contextName")
-    pdu_tag, pdu_content, offset = decode_tlv(content, offset)
-    expect_end(content, offset)
-    return context_engine_id, context_name, pdu_tag, pdu_content
-
-
-def _decode_octets(data: bytes, offset: int, *, label: str) -> tuple[bytes, int]:
-    tag, content, offset = decode_tlv(data, offset)
-    if tag != _OCTET_STRING_TAG:
-        raise ProtocolError(f"Expected {label} OCTET STRING, found 0x{tag:02x}")
-    return content, offset
-
-
-def _decode_pdu_bytes(tag: int, content: bytes) -> Pdu:
-    return decode_pdu(bytes([tag]) + encode_length(len(content)) + content)
-
-
-def _encode_report_pdu(
-    *,
-    request_id: int,
-    error_status: int,
-    error_index: int,
-    varbinds: tuple[RawVarBind, ...],
-) -> bytes:
-    content = b"".join(
-        [
-            _encode_integer(request_id),
-            _encode_integer(error_status),
-            _encode_integer(error_index),
-            _encode_varbind_list(varbinds),
-        ]
-    )
-    return encode_tlv(_REPORT_PDU_TAG, content)
-
-
-def _encode_scoped_raw_pdu(context_engine_id: bytes, context_name: bytes, pdu: bytes) -> bytes:
-    return encode_tlv(
-        _SEQUENCE_TAG,
-        encode_tlv(_OCTET_STRING_TAG, context_engine_id)
-        + encode_tlv(_OCTET_STRING_TAG, context_name)
-        + pdu,
-    )
-
-
-def _encode_integer(value: int) -> bytes:
-    from trishul_snmp.types import IntegerValue
-
-    return encode_value(IntegerValue(value))
-
-
-def _encode_varbind_list(varbinds: tuple[RawVarBind, ...]) -> bytes:
-    return encode_tlv(_SEQUENCE_TAG, b"".join(_encode_varbind(varbind) for varbind in varbinds))
-
-
-def _encode_varbind(varbind: RawVarBind) -> bytes:
-    from trishul_snmp.types import ObjectIdentifierValue
-
-    return encode_tlv(
-        _SEQUENCE_TAG,
-        encode_value(ObjectIdentifierValue(varbind.oid)) + encode_value(varbind.value),
     )

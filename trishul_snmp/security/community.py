@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hmac
+
 from trishul_snmp.errors import ProtocolError
 from trishul_snmp.wire.message import (
     SNMP_V1_VERSION,
@@ -42,6 +44,9 @@ class CommunityModel:
         message = decode_message(data)
         if message.version != self._version:
             return None
-        if message.community != self._community:
+        if not hmac.compare_digest(
+            message.community.encode("utf-8", "surrogatepass"),
+            self._community.encode("utf-8", "surrogatepass"),
+        ):
             return None
         return message.pdu

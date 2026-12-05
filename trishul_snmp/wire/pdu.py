@@ -8,7 +8,7 @@ from enum import IntEnum
 
 from trishul_snmp.errors import ProtocolError
 from trishul_snmp.types import OID, ErrorStatus, NullValue, SnmpValueType
-from trishul_snmp.wire.asn1 import decode_value, encode_value
+from trishul_snmp.wire.asn1 import _decode_signed_integer, decode_value, encode_value
 from trishul_snmp.wire.ber import decode_tlv, encode_tlv, expect_end
 
 _SEQUENCE_TAG = 0x30
@@ -20,7 +20,10 @@ _TRAP_TAG = 0xA4
 _GET_BULK_REQUEST_TAG = 0xA5
 _INFORM_REQUEST_TAG = 0xA6
 _SNMPV2_TRAP_TAG = 0xA7
+_REPORT_TAG = 0xA8
 
+_INT32_MIN = -(1 << 31)
+_INT32_MAX = (1 << 31) - 1
 _UINT32_MAX = (1 << 32) - 1
 
 
@@ -35,6 +38,7 @@ class PduType(IntEnum):
     GET_BULK = _GET_BULK_REQUEST_TAG
     INFORM_REQUEST = _INFORM_REQUEST_TAG
     SNMPV2_TRAP = _SNMPV2_TRAP_TAG
+    REPORT = _REPORT_TAG
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,6 +111,7 @@ def encode_pdu(pdu: Pdu) -> bytes:
     """Encode a PDU to BER bytes."""
     if pdu.pdu_type is PduType.TRAP:
         return _encode_trap_pdu(pdu)
+    _validate_pdu_fields(pdu)
     content = b"".join(
         [
             _encode_integer(pdu.request_id),
@@ -136,13 +141,15 @@ def decode_pdu(data: bytes) -> Pdu:
     error_index, inner_offset = _decode_integer_from(content, inner_offset)
     varbinds, inner_offset = _decode_varbind_list(content, inner_offset)
     expect_end(content, inner_offset)
-    return Pdu(
+    pdu = Pdu(
         pdu_type=pdu_type,
         request_id=request_id,
         error_status=error_status,
         error_index=error_index,
         varbinds=varbinds,
     )
+    _validate_pdu_fields(pdu)
+    return pdu
 
 
 def response_error_status(status: int) -> ErrorStatus:
@@ -151,6 +158,30 @@ def response_error_status(status: int) -> ErrorStatus:
         return ErrorStatus(status)
     except ValueError as exc:
         raise ProtocolError(f"Unsupported SNMP error-status value {status}") from exc
+
+
+def _validate_pdu_fields(pdu: Pdu) -> None:
+    """Validate non-Trap PDU integer ranges shared by encode and decode."""
+    if not _INT32_MIN <= pdu.request_id <= _INT32_MAX:
+        raise ProtocolError(
+            f"request-id {pdu.request_id} out of Integer32 range ({_INT32_MIN}..{_INT32_MAX})"
+        )
+    if pdu.pdu_type is PduType.GET_BULK:
+        if not 0 <= pdu.error_status <= _INT32_MAX:
+            raise ProtocolError(
+                f"non-repeaters {pdu.error_status} must be between 0 and {_INT32_MAX}"
+            )
+        if not 0 <= pdu.error_index <= _INT32_MAX:
+            raise ProtocolError(
+                f"max-repetitions {pdu.error_index} must be between 0 and {_INT32_MAX}"
+            )
+    else:
+        if not 0 <= pdu.error_status <= _INT32_MAX:
+            raise ProtocolError(
+                f"error-status {pdu.error_status} must be between 0 and {_INT32_MAX}"
+            )
+        if not 0 <= pdu.error_index <= _INT32_MAX:
+            raise ProtocolError(f"error-index {pdu.error_index} must be between 0 and {_INT32_MAX}")
 
 
 def _encode_integer(value: int) -> bytes:
@@ -163,9 +194,7 @@ def _decode_integer_from(data: bytes, offset: int) -> tuple[int, int]:
     tag, content, new_offset = decode_tlv(data, offset)
     if tag != 0x02:
         raise ProtocolError(f"Expected INTEGER tag, found 0x{tag:02x}")
-    if not content:
-        raise ProtocolError("INTEGER content cannot be empty")
-    return int.from_bytes(content, "big", signed=True), new_offset
+    return _decode_signed_integer(content), new_offset
 
 
 def _encode_varbind_list(varbinds: tuple[RawVarBind, ...]) -> bytes:
@@ -267,6 +296,8 @@ def _validate_trap_fields(pdu: Pdu) -> None:
         raise ProtocolError(f"generic-trap {pdu.generic_trap} must be between 0 and 6")
     if pdu.specific_trap < 0:
         raise ProtocolError(f"specific-trap {pdu.specific_trap} cannot be negative")
+    if pdu.specific_trap > _INT32_MAX:
+        raise ProtocolError(f"specific-trap {pdu.specific_trap} exceeds maximum {_INT32_MAX}")
 
 
 def _decode_ip_address_from(data: bytes, offset: int) -> tuple[str, int]:
