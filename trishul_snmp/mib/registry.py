@@ -168,9 +168,9 @@ class MibRegistry:
                 if accel_node is None or accel_node.oid != oid:
                     continue
                 canonical = self._exact_oid_index.get(oid)
-                if canonical is not None and _node_precedence_key(
-                    canonical
-                ) < _node_precedence_key(accel_node):
+                if canonical is not None and _node_precedence_key(canonical) < _node_precedence_key(
+                    accel_node
+                ):
                     continue
                 self._oid_index[oid] = entry
                 self._exact_oid_index[oid] = accel_node
