@@ -313,6 +313,8 @@ class UsmModel:
     _last_cbc_salt_first_octet: int | None = field(default=None, init=False, repr=False)
     # set when a usmStatsNotInTimeWindows REPORT was received and adopted
     _engine_recovery_needed: bool = field(default=False, init=False, repr=False)
+    # monotonic counter incremented each time a usmStatsNotInTimeWindows REPORT is adopted
+    _engine_recovery_epoch: int = field(default=0, init=False, repr=False)
 
     def __post_init__(self) -> None:
         if self.local_engine is not None:
@@ -502,6 +504,11 @@ class UsmModel:
         peer's authoritative engine state carried in the report.
         """
         return self._engine_recovery_needed
+
+    @property
+    def engine_recovery_epoch(self) -> int:
+        """Monotonic count of adopted usmStatsNotInTimeWindows REPORT recoveries."""
+        return self._engine_recovery_epoch
 
     def clear_engine_recovery(self) -> None:
         """Acknowledge engine recovery; subsequent wraps use the adopted state."""
@@ -1200,6 +1207,7 @@ class UsmModel:
             params.engine_time,
         )
         self._engine_recovery_needed = True
+        self._engine_recovery_epoch += 1
 
 
 def _ber_extent(data: bytes) -> int | None:
