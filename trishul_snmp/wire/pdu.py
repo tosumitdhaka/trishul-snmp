@@ -80,7 +80,7 @@ class Pdu:
     varbinds: tuple[RawVarBind, ...]
     # v1 Trap-PDU (0xA4, RFC 1157) fields — populated only when pdu_type is TRAP.
     enterprise: OID = ()
-    agent_addr: str = "0.0.0.0"
+    agent_addr: str = "0.0.0.0"  # noqa: S104 - RFC 1157 unspecified agent_addr
     generic_trap: int = 0
     specific_trap: int = 0
     timestamp: int = 0
