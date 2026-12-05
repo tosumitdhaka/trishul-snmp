@@ -187,10 +187,12 @@ class InMemoryObjectSource:
             if not include_deprecated and node.status == "deprecated":
                 continue
             if node.nodetype == "scalar":
-                entries.append((node.oid + (0,), _default_value(node.syntax, instance=0)))
+                entries.append(((*node.oid, 0), _default_value(node.syntax, instance=0)))
             elif node.nodetype == "column":
-                for i in range(1, max_instances + 1):
-                    entries.append((node.oid + (i,), _default_value(node.syntax, instance=i)))
+                entries.extend(
+                    ((*node.oid, i), _default_value(node.syntax, instance=i))
+                    for i in range(1, max_instances + 1)
+                )
         return cls(bundle=bundle, objects=entries)
 
     def _normalize_target(self, target: str | Sequence[int]) -> OID:
@@ -210,7 +212,7 @@ def _default_value(syntax: str | None, *, instance: int) -> ObjectValue:
     if base in _TIMETICKS_SYNTAXES:
         return UptimeRule()
     if base in _IP_SYNTAXES:
-        return IpAddressValue("0.0.0.0")
+        return IpAddressValue("0.0.0.0")  # noqa: S104 - default IPv4 placeholder
     if base in {
         "Integer32",
         "Integer",

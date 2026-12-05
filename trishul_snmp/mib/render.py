@@ -56,12 +56,12 @@ def enrich_varbinds(bundle: MibBundle | None, varbinds: tuple[VarBind, ...]) -> 
     enriched: list[VarBind] = []
     for varbind in varbinds:
         try:
-            match = bundle.display_match(bundle.lookup(varbind.oid))
+            match = bundle.display_match(bundle._lookup_validated_oid(varbind.oid))
         except (UnknownOidError, InvalidOidError):
             match = None
-        metadata = bundle.lookup_metadata(varbind.oid) if match is not None else None
+        node = bundle.resolve_node(match.module, match.symbol) if match is not None else None
         enum_label = (
-            _resolve_enum_label(bundle, match, value=varbind.value.value)
+            bundle.reverse_enum_map(match.module, match.symbol).get(varbind.value.value)
             if isinstance(varbind.value, IntegerValue) and match is not None
             else None
         )
@@ -70,15 +70,16 @@ def enrich_varbinds(bundle: MibBundle | None, varbinds: tuple[VarBind, ...]) -> 
                 oid=varbind.oid,
                 value=varbind.value,
                 match=match,
-                display_name=_render_name(bundle, match=match),
+                display_name=match.symbolic if match is not None else None,
                 display_value=_render_value(
                     bundle,
                     varbind,
                     match=match,
+                    node=node,
                     enum_label=enum_label,
                 ),
                 enum_label=enum_label,
-                units=metadata.units if metadata is not None else None,
+                units=node.units if node is not None else None,
             )
         )
     return tuple(enriched)
@@ -95,6 +96,7 @@ def _render_value(
     varbind: VarBind,
     *,
     match: OidMatch | None,
+    node: MibNode | None = None,
     enum_label: str | None,
 ) -> str:
     if isinstance(varbind.value, ObjectIdentifierValue):
@@ -107,12 +109,12 @@ def _render_value(
         return f"{enum_label}({varbind.value.value})"
 
     if isinstance(varbind.value, OctetStringValue) and match is not None:
-        bits = _resolve_bits_labels(bundle, match, value=varbind.value.value)
+        bits = _resolve_bits_labels(bundle, match, value=varbind.value.value, node=node)
         if bits is not None:
             return " ".join(f"{label}({bit})" for label, bit in bits)
 
     if match is not None:
-        hinted = _render_with_display_hint(bundle, match, varbind)
+        hinted = _render_with_display_hint(bundle, match, varbind, node=node)
         if hinted is not None:
             return hinted
 
@@ -123,12 +125,14 @@ def _render_with_display_hint(
     bundle: MibBundle,
     match: OidMatch,
     varbind: VarBind,
+    *,
+    node: MibNode | None = None,
 ) -> str | None:
     """Format *varbind* using its textual convention's RFC 2579 DISPLAY-HINT, if any."""
-    node = _resolve_node(bundle, match)
-    if node is None or node.syntax is None:
+    resolved_node = node if node is not None else _resolve_node(bundle, match)
+    if resolved_node is None or resolved_node.syntax is None:
         return None
-    type_record = bundle.resolve_type(match.module, node.syntax)
+    type_record = bundle.resolve_type(match.module, resolved_node.syntax)
     if type_record is None or not type_record.display_hint:
         return None
     hint = type_record.display_hint
@@ -295,25 +299,7 @@ def format_octet_display_hint(hint: str, data: bytes) -> str | None:
 
 
 def _resolve_enum_label(bundle: MibBundle, match: OidMatch, *, value: int) -> str | None:
-    node = _resolve_node(bundle, match)
-    if node is None:
-        return None
-
-    if node.enums is not None:
-        label = _enum_label_from_map(node.enums, value=value)
-        if label is not None:
-            return label
-
-    label = _enum_label_from_constraints(node.constraints, value=value)
-    if label is not None:
-        return label
-
-    if node.syntax is None:
-        return None
-    type_record = bundle.resolve_type(match.module, node.syntax)
-    if type_record is None:
-        return None
-    return _enum_label_from_constraints(type_record.constraints, value=value)
+    return bundle.reverse_enum_map(match.module, match.symbol).get(value)
 
 
 def _enum_label_from_map(
@@ -335,6 +321,7 @@ def _resolve_bits_labels(
     match: OidMatch,
     *,
     value: bytes,
+    node: MibNode | None = None,
 ) -> list[tuple[str, int]] | None:
     """Return (label, bit) pairs for set bits when *match* owns a BITS object.
 
@@ -344,11 +331,11 @@ def _resolve_bits_labels(
     object is a BITS object with zero bits set, and uses ``("bit", N)`` for
     any set bit lacking a named label.
     """
-    node = _resolve_node(bundle, match)
-    if node is None:
+    resolved_node = node if node is not None else _resolve_node(bundle, match)
+    if resolved_node is None:
         return None
-    enum_map = _bits_enum_map(bundle, match, node)
-    if enum_map is None and not _is_bits_node(bundle, match, node):
+    enum_map = _bits_enum_map(bundle, match, resolved_node)
+    if enum_map is None and not _is_bits_node(bundle, match, resolved_node):
         return None
 
     labels: list[tuple[str, int]] = []

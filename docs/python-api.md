@@ -28,7 +28,10 @@ same package surface.
 | `RandomNumericRule` | class | Random integer in a range, re-sampled on each read |
 | `UptimeRule` | class | Auto-incrementing timeticks (centiseconds) since construction |
 | `TimestampRule` | class | Current Unix epoch time as a scalar value |
-| `Response` | dataclass | Result for `get`, `get_next`, and `get_bulk` |
+| `SnmpManager` | class | Base async SNMP manager (`V1Manager`, `V2cManager`, `V3Manager`) |
+| `UdpServer` | class | Async bound UDP datagram server used by listeners and responders |
+| `Response` | dataclass | Result for `get`, `get_next`, `get_bulk`, and `set` |
+| `WalkError` | exception | Raised when a walk/streaming walk aborts on a nonzero agent error status |
 | `VarBind` | dataclass | OID/value pair plus optional enrichment fields |
 | `NotificationEvent` | dataclass | Structured inbound notification event |
 | `NotificationMemberBinding` | dataclass | Declared notification member paired with the received varbind |
@@ -210,8 +213,11 @@ Validation notes:
 | `get(*targets)` | `Response` | SNMP GET |
 | `get_next(*targets)` | `Response` | SNMP GETNEXT |
 | `get_bulk(*targets, non_repeaters=0, max_repetitions=10)` | `Response` | SNMP GETBULK |
+| `set(*varbinds)` | `Response` | SNMP SET with `(target, SnmpValueType)` pairs (v1, v2c, v3) |
 | `walk(root, bulk=True, max_repetitions=10)` | `tuple[VarBind, ...]` | Subtree walk using GETBULK by default |
 | `bulkwalk(root, max_repetitions=10)` | `tuple[VarBind, ...]` | Explicit GETBULK subtree walk |
+| `iter_walk(root, bulk=True, max_repetitions=10)` | `AsyncIterator[VarBind]` | Streaming subtree walk yielding varbinds incrementally |
+| `iter_bulkwalk(root, max_repetitions=10)` | `AsyncIterator[VarBind]` | Streaming GETBULK subtree walk (downgrades to GETNEXT on v1) |
 
 Examples:
 
@@ -220,10 +226,15 @@ response = await manager.get("1.3.6.1.2.1.1.3.0")
 response = await manager.get("IF-MIB::ifDescr.1", "IF-MIB::ifIndex.1")
 response = await manager.get_next("1.3.6.1.2.1.2.2")
 response = await manager.get_bulk("IF-MIB::ifTable", non_repeaters=0, max_repetitions=10)
+response = await manager.set(("SNMPv2-MIB::sysName.0", OctetStringValue(b"core-rtr-1")))
 rows = await manager.walk("IF-MIB::ifTable")
 rows = await manager.walk("IF-MIB::ifTable", bulk=False)
 rows = await manager.bulkwalk("IF-MIB::ifTable", max_repetitions=10)
+async for varbind in manager.iter_bulkwalk("IF-MIB::ifTable", max_repetitions=20):
+    print(varbind.display_name, "=", varbind.display_value)
 ```
+
+`trishul-snmp` ships PEP 561 `py.typed` metadata for strict type checkers and applies RFC 2579 `DISPLAY-HINT` formatting (integer and octet-string textual conventions) automatically during bundle enrichment.
 
 ---
 

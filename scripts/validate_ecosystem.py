@@ -341,7 +341,7 @@ def _run_parent(args: argparse.Namespace) -> int:
             if completed.returncode != 0:
                 keep_work_dir = True
             return completed.returncode
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             keep_work_dir = True
             print(f"validation bootstrap failed: {_format_exception(exc)}", file=sys.stderr)
             return 1
@@ -364,7 +364,7 @@ def _resolve_tsmi_spec(args: argparse.Namespace) -> str:
     if args.tsmi_version:
         return f"trishul-smi=={args.tsmi_version}"
     if args.tsmi_spec:
-        return args.tsmi_spec
+        return str(args.tsmi_spec)
     return "trishul-smi"
 
 
@@ -420,10 +420,10 @@ def _install_packages(
     pip_base = [str(python_bin), "-m", "pip", "install"]
     if editable_tsnmp:
         tsnmp_target = str(Path(tsnmp_spec).expanduser().resolve())
-        _run_checked(pip_base + ["-e", tsnmp_target], cwd=REPO_ROOT)
+        _run_checked([*pip_base, "-e", tsnmp_target], cwd=REPO_ROOT)
     else:
-        _run_checked(pip_base + [tsnmp_spec], cwd=REPO_ROOT)
-    _run_checked(pip_base + [tsmi_spec], cwd=REPO_ROOT)
+        _run_checked([*pip_base, tsnmp_spec], cwd=REPO_ROOT)
+    _run_checked([*pip_base, tsmi_spec], cwd=REPO_ROOT)
 
 
 def _run_worker(config_path: Path, *, json_output: bool) -> int:
@@ -535,7 +535,7 @@ def _record_step(ctx: WorkerContext, name: str, action: Any) -> None:
     except SkippedStepError as exc:
         status = "skipped"
         detail = str(exc)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         status = "failed"
         detail = _format_exception(exc)
     else:
@@ -1038,10 +1038,10 @@ def _validate_responder(ctx: WorkerContext) -> str:
             f"bulk={len(bulk_response.varbinds)} set={set_response.error_status.label}"
         )
 
-    return _run_async(scenario())
+    return str(_run_async(scenario()))
 
 
-def _notification_varbinds() -> tuple[tuple[str, object], ...]:
+def _notification_varbinds() -> tuple[tuple[str, Any], ...]:
     from trishul_snmp import IntegerValue
 
     return (
@@ -1101,7 +1101,8 @@ def _run_asyncio_task(coro: Any) -> Any:
 
 
 def _read_json(path: Path) -> dict[str, Any]:
-    return json.loads(path.read_text(encoding="utf-8"))
+    data: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
+    return data
 
 
 def _render_report(report: ValidationReport) -> str:

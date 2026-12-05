@@ -14,9 +14,9 @@ recursion-limit handling is required here.
 
 from __future__ import annotations
 
+import contextlib
+
 import pytest
-from hypothesis import given, settings
-from hypothesis import strategies as st
 
 from trishul_snmp.errors import AuthenticationError, ProtocolError
 from trishul_snmp.notify.events import decode_notification
@@ -38,6 +38,11 @@ from trishul_snmp.wire.ber import decode_length, decode_tlv
 from trishul_snmp.wire.message import decode_message
 from trishul_snmp.wire.pdu import decode_pdu
 from trishul_snmp.wire.v3message import decode_scoped_pdu, decode_v3_message
+
+hypothesis = pytest.importorskip("hypothesis")
+given = hypothesis.given
+settings = hypothesis.settings
+st = hypothesis.strategies
 
 _INT_MIN = -(1 << 31)
 _INT_MAX = (1 << 31) - 1
@@ -73,55 +78,43 @@ def _ipv4_addresses(draw: st.DrawFn) -> str:
 @settings(max_examples=200, deadline=None)
 @given(data=st.binary(max_size=4096))
 def test_decode_message_never_leaks_unexpected_exceptions(data: bytes) -> None:
-    try:
+    with contextlib.suppress(ProtocolError):
         decode_message(data)
-    except ProtocolError:
-        pass
 
 
 @settings(max_examples=100, deadline=None)
 @given(data=st.binary(max_size=4096))
 def test_decode_pdu_never_leaks_unexpected_exceptions(data: bytes) -> None:
-    try:
+    with contextlib.suppress(ProtocolError):
         decode_pdu(data)
-    except ProtocolError:
-        pass
 
 
 @settings(max_examples=100, deadline=None)
 @given(data=st.binary(max_size=4096))
 def test_decode_value_never_leaks_unexpected_exceptions(data: bytes) -> None:
-    try:
+    with contextlib.suppress(ProtocolError):
         decode_value(data)
-    except ProtocolError:
-        pass
 
 
 @settings(max_examples=100, deadline=None)
 @given(data=st.binary(max_size=4096))
 def test_decode_tlv_never_leaks_unexpected_exceptions(data: bytes) -> None:
-    try:
+    with contextlib.suppress(ProtocolError):
         decode_tlv(data, 0)
-    except ProtocolError:
-        pass
 
 
 @settings(max_examples=100, deadline=None)
 @given(data=st.binary(max_size=4096))
 def test_decode_length_never_leaks_unexpected_exceptions(data: bytes) -> None:
-    try:
+    with contextlib.suppress(ProtocolError):
         decode_length(data, 0)
-    except ProtocolError:
-        pass
 
 
 @settings(max_examples=100, deadline=None)
 @given(data=st.binary(max_size=4096))
 def test_decode_oid_never_leaks_unexpected_exceptions(data: bytes) -> None:
-    try:
+    with contextlib.suppress(ProtocolError):
         _decode_oid(data)
-    except ProtocolError:
-        pass
 
 
 # --------------------------------------------------------------------------- #
@@ -265,19 +258,15 @@ _FUZZ_V3_USERS = (
 @settings(max_examples=200, deadline=None)
 @given(data=st.binary(max_size=4096))
 def test_decode_v3_message_never_leaks_unexpected_exceptions(data: bytes) -> None:
-    try:
+    with contextlib.suppress(ProtocolError):
         decode_v3_message(data)
-    except ProtocolError:
-        pass
 
 
 @settings(max_examples=150, deadline=None)
 @given(data=st.binary(max_size=4096))
 def test_decode_scoped_pdu_never_leaks_unexpected_exceptions(data: bytes) -> None:
-    try:
+    with contextlib.suppress(ProtocolError):
         decode_scoped_pdu(data)
-    except ProtocolError:
-        pass
 
 
 @settings(max_examples=150, deadline=None)
@@ -288,7 +277,5 @@ def test_decode_scoped_pdu_never_leaks_unexpected_exceptions(data: bytes) -> Non
 def test_decode_notification_v3_never_leaks_unexpected_exceptions(
     data: bytes, user_index: int
 ) -> None:
-    try:
+    with contextlib.suppress(ProtocolError, AuthenticationError):
         decode_notification(data, user=_FUZZ_V3_USERS[user_index])
-    except (ProtocolError, AuthenticationError):
-        pass

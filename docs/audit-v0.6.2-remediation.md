@@ -57,10 +57,10 @@ Parent integration branch: `release/v0.7.0`
 
 ## PR 4 — `pr4/p3-modularization-api-docs` (Modularization, New APIs, Strict Linting & Docs)
 
-- [ ] Split `security/usm.py` into `usm_keys.py`, `usm_crypto.py` (unified `_AuthSpec` table), and `usm.py`.
-- [ ] Split `mib/registry.py` deserialization into `mib/schema.py`, add arc-trie `lookup_oid` + validated-OID fast path, single-pass `enrich_varbinds`, and cached reverse enum maps.
-- [ ] Split `cli/common.py` into `cli/args.py`, `cli/security.py`, `cli/values.py` and deduplicate `cli/main.py` listen loop & factory helpers.
-- [ ] Add `SnmpManager.set()` and streaming `iter_walk()` / `iter_bulkwalk()`.
-- [ ] Expand `ruff` lint rules (`S, SIM, PERF, RUF, C90, PT, ASYNC`), replace all 4 production `assert` statements (`S101`), add `scripts/` to CI `ruff`/`mypy`, fix 6 `mypy` errors in `scripts/validate_ecosystem.py`, set `asyncio_default_fixture_loop_scope = "function"`, and guard `hypothesis` with `pytest.importorskip`.
-- [ ] Sync `README.md` (`Reeder` → `Blumenthal`), `docs/python-api.md`, `docs/architecture.md`, `docs/configuration.md`, `docs/cli.md`, and `docs/CHANGELOG.md` for `v0.7.0`.
-- [ ] Re-run `scripts/benchmark_hotpaths.py` and `scripts/run_release_gate.py` for final pre-release verification.
+- [x] Split `security/usm.py` into `usm_keys.py`, `usm_crypto.py` (unified `_AuthSpec` table), and `usm.py`.
+- [x] Split `mib/registry.py` deserialization into `mib/schema.py`, add arc-trie `lookup_oid` + validated-OID fast path, single-pass `enrich_varbinds`, and cached reverse enum maps.
+- [x] Split `cli/common.py` into `cli/args.py`, `cli/security.py`, `cli/values.py` and deduplicate `cli/main.py` listen loop & factory helpers.
+- [x] Add `SnmpManager.set()` and streaming `iter_walk()` / `iter_bulkwalk()`.
+- [x] Expand `ruff` lint rules (`S, SIM, PERF, RUF, C90, PT, ASYNC`), replace all 4 production `assert` statements (`S101`), add `scripts/` to CI `ruff`/`mypy`, fix 6 `mypy` errors in `scripts/validate_ecosystem.py`, set `asyncio_default_fixture_loop_scope = "function"`, and guard `hypothesis` with `pytest.importorskip`.
+- [x] Sync `README.md` (`Reeder` → `Blumenthal`), `docs/python-api.md`, `docs/architecture.md`, `docs/configuration.md`, `docs/cli.md`, and `docs/CHANGELOG.md` for `v0.7.0`.
+- [x] Re-run `scripts/benchmark_hotpaths.py` and `scripts/run_release_gate.py` for final pre-release verification.

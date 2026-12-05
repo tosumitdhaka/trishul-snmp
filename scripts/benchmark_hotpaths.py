@@ -8,6 +8,7 @@ responder GET/GETBULK throughput, and loopback UDP sequential vs. concurrent GET
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import sys
 import time
@@ -184,10 +185,20 @@ def _bench_responder() -> dict[str, dict[str, float]]:
             lambda: source.lookup_exact((1, 3, 6, 1, 4, 1, 99999, 1, 750)), 20_000
         ),
         "responder_get_1vb": _bench(
-            lambda: encode_message(responder._build_response_message(get_msg)), 5_000
+            lambda: (
+                encode_message(resp)
+                if (resp := responder._build_response_message(get_msg)) is not None
+                else b""
+            ),
+            5_000,
         ),
         "responder_getbulk_r25": _bench(
-            lambda: encode_message(responder._build_response_message(bulk_msg)), 1_000
+            lambda: (
+                encode_message(resp)
+                if (resp := responder._build_response_message(bulk_msg)) is not None
+                else b""
+            ),
+            1_000,
         ),
     }
 
@@ -222,10 +233,8 @@ async def _bench_async_loopback() -> dict[str, dict[str, float]]:
     finally:
         await responder.close()
         task.cancel()
-        try:
+        with contextlib.suppress(asyncio.CancelledError):
             await task
-        except asyncio.CancelledError:
-            pass
 
     return {
         "loopback_seq_get": {

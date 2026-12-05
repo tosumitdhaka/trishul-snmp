@@ -74,6 +74,7 @@ from trishul_snmp.types import (
 )
 
 __all__ = [
+    "OID",
     "AuthProtocol",
     "AuthenticationError",
     "BundleError",
@@ -88,21 +89,20 @@ __all__ = [
     "EngineRecoveryReportError",
     "ErrorStatus",
     "Gauge32Value",
-    "InvalidOidError",
-    "IntegerValue",
-    "IpAddressValue",
     "InMemoryObjectSource",
+    "IntegerValue",
+    "InvalidOidError",
+    "IpAddressValue",
     "MibBundle",
     "NoSuchInstanceValue",
     "NoSuchObjectValue",
     "NodeValueMetadata",
-    "NullValue",
     "NotificationEvent",
     "NotificationMemberBinding",
+    "NullValue",
     "ObjectIdentifierValue",
-    "OID",
-    "OidMatch",
     "OctetStringValue",
+    "OidMatch",
     "OpaqueValue",
     "PrivProtocol",
     "ProtocolError",
@@ -137,8 +137,8 @@ __all__ = [
     "V2cNotificationListener",
     "V2cNotifier",
     "V2cResponder",
-    "V3NotificationListener",
     "V3Manager",
+    "V3NotificationListener",
     "V3Notifier",
     "VarBind",
     "WalkError",
@@ -147,4 +147,4 @@ __all__ = [
     "load_bundle",
 ]
 
-__version__ = "0.6.2"
+__version__ = "0.7.0"

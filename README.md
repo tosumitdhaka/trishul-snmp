@@ -33,13 +33,14 @@ scripts (same command surface); usage output reflects whichever name was invoked
 - async-first Python API
 - SNMPv1 manager runtime (`V1Manager`; GETBULK downgrades to GETNEXT loops)
 - SNMPv2c manager runtime
-- SNMPv3 USM manager runtime (`V3Manager`; noAuthNoPriv, authNoPriv HMAC-MD5/SHA-1/SHA-224/SHA-256/SHA-384/SHA-512, authPriv AES-128/192/256 (Reeder) and 3DES-EDE)
-- read-only operations:
+- SNMPv3 USM manager runtime (`V3Manager`; noAuthNoPriv, authNoPriv HMAC-MD5/SHA-1/SHA-224/SHA-256/SHA-384/SHA-512, authPriv AES-128/192/256 via Blumenthal (`draft-blumenthal-aes-usm-04` / RFC 8963) and 3DES-EDE)
+- manager operations:
   - `get`
   - `get_next`
   - `get_bulk`
-  - `walk`
-  - `bulkwalk`
+  - `set`
+  - `walk` / `iter_walk` (streaming async generator)
+  - `bulkwalk` / `iter_bulkwalk` (streaming async generator)
 - outbound SNMPv1 trap send (`V1Notifier`; enterprise/generic/specific fields)
 - outbound SNMPv2c trap and inform send
 - outbound SNMPv3 USM trap and inform send (`V3Notifier`; traps require `UsmLocalEngine`)
@@ -52,7 +53,8 @@ scripts (same command surface); usage output reflects whichever name was invoked
 - JSON-safe notification event serialization
 - in-tree BER / ASN.1 / SNMPv2c + SNMPv3 wire/security codec
 - UDP transport and request dispatcher
-- optional symbolic translation and display enrichment from compiled JSON MIB artifacts
+- optional symbolic translation, RFC 2579 `DISPLAY-HINT` formatting, and display enrichment from compiled JSON MIB artifacts
+- PEP 561 typed package (`py.typed`, strict `mypy` clean)
 - works with numeric OIDs and no MIB bundle loaded
 - live CLI commands cover SNMPv1, SNMPv2c, plus SNMPv3 manager, notification send, notification listen, and offline decode
 
@@ -62,8 +64,8 @@ Current main-branch baseline:
 
 - manager operations plus notification send/listen/decode
 - narrow read-only responder / simulator support
-- SNMPv1 (community), SNMPv2c, and SNMPv3 USM (noAuthNoPriv, authNoPriv HMAC-MD5/SHA-1/SHA-224/SHA-256/SHA-384/SHA-512, authPriv AES-128/192/256 Reeder and 3DES-EDE)
-- read-only operations only
+- SNMPv1 (community), SNMPv2c, and SNMPv3 USM (noAuthNoPriv, authNoPriv HMAC-MD5/SHA-1/SHA-224/SHA-256/SHA-384/SHA-512, authPriv AES-128/192/256 Blumenthal (`draft-blumenthal-aes-usm-04` / RFC 8963) and 3DES-EDE)
+- manager read and `set()` operations plus read-only simulator responder
 - async-first Python API first, CLI second
 - optional compiled-JSON enrichment via `tsmi` artifacts
 - no runtime dependency on `trishul-smi`
@@ -75,7 +77,6 @@ Deliberately deferred:
 - direct runtime dependency on the `trishul-smi` Python package
 - sync wrapper
 - DES-CBC privacy (no single-DES primitive in the `cryptography` backend; `PrivProtocol.DES` fails fast with an accurate error)
-- `set`
 - full agent framework
 - writable responder support
 - compiler workflows inside `tsnmp`
@@ -222,9 +223,9 @@ Checks used in this repo:
 
 ```bash
 python3 -m pytest -q
-python3 -m ruff check .
-python3 -m ruff format --check trishul_snmp tests
-python3 -m mypy
+python3 -m ruff check trishul_snmp tests scripts
+python3 -m ruff format --check trishul_snmp tests scripts
+python3 -m mypy trishul_snmp scripts
 ```
 
 ## License

@@ -133,9 +133,10 @@ class RequestDispatcher:
                         request.request_id,
                         request.encoded_message,
                     )
-                except RequestTimeoutError as exc:
+                except RequestTimeoutError as exc:  # noqa: PERF203
                     last_timeout = exc
-            assert last_timeout is not None
+            if last_timeout is None:
+                raise RuntimeError("SNMP retry loop exited without timeout")
             raise last_timeout
         finally:
             # Keep the reserved id held across all retry attempts and release
@@ -173,7 +174,8 @@ class RequestDispatcher:
                     return await self._send_and_await_attempt(request_id, encoded_message)
                 except RequestTimeoutError as exc:
                     last_timeout = exc
-            assert last_timeout is not None
+            if last_timeout is None:
+                raise RuntimeError("SNMP retry loop exited without timeout")
             raise last_timeout
         finally:
             self._issued_request_ids.discard(request_id)
@@ -195,7 +197,8 @@ class RequestDispatcher:
                 return await self._client.receive(self._timeout)
             except RequestTimeoutError as exc:
                 last_timeout = exc
-        assert last_timeout is not None
+        if last_timeout is None:
+            raise RuntimeError("SNMP discovery retry loop exited without timeout")
         raise last_timeout
 
     def _use_multiplexed_receive(self) -> bool:

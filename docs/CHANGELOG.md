@@ -6,6 +6,43 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
 
+## [0.7.0] — 2026-12-05
+
+Comprehensive security hardening, transport/hot-path performance overhaul, RFC completeness, modularization, and new manager APIs.
+
+### Added
+
+- **`SnmpManager.set()`** — SNMP `SET` (`PduType.SET = 0xA3`) across `V1Manager`, `V2cManager`, and `V3Manager` with symbolic target resolution and MIB varbind enrichment.
+- **Streaming walks (`iter_walk()` / `iter_bulkwalk()`)** — async generators (`AsyncIterator[VarBind]`) on `SnmpManager`, `V1Manager`, `V2cManager`, and `V3Manager` allowing incremental consumption and early termination without buffering entire subtrees.
+- **RFC 2579 `DISPLAY-HINT` formatting** — integer (`d`, `d-N`, `x`, `o`, `b`) and octet-string (`*`, length, `d`/`x`/`o`/`a`/`t`, separators, terminators) textual-convention rendering in `trishul_snmp.mib.render`.
+- **PEP 561 typing & expanded public exports** — shipped `trishul_snmp/py.typed` + `"Typing :: Typed"`, Hatchling dynamic versioning from `trishul_snmp/__init__.py`, and top-level exports for `TsnmpError`, `WalkError`, `NodeValueMetadata`, `SnmpManager`, `V3Manager`, `UdpServer`, and notifier classes.
+- **CLI secret & JSON improvements** — `--community-env`, `--auth-key-file` / `--priv-key-file` (including `'-'` for stdin), typed `"value"` and `"context_name_text"` JSON fields, and clean Ctrl-C handling with flushed output on `tsnmp listen`.
+- **Transport & responder controls** — `SO_RCVBUF`/`SO_SNDBUF` options on `UdpClient`/`UdpServer`, `max_bulk_varbinds` on `V2cResponder`, and injectable `rng`/`clock` on simulation rules.
+
+### Changed
+
+- **Modularized core subsystems (100% backward-compatible re-exports)**:
+  - Split `security/usm.py` into `security/usm_keys.py` (KDFs & bounded LRU cache), `security/usm_crypto.py` (unified `_AuthSpec` table & AES-CFB/3DES-EDE ciphers), and `security/usm.py`.
+  - Split `mib/registry.py` JSON schema normalization into `mib/schema.py`, replaced prefix tuple-slicing with an arc trie + `_lookup_validated_oid()` fast path, single-pass `enrich_varbinds()`, and cached reverse `dict[int, str]` enum maps per `(module, symbol)`.
+  - Split `cli/common.py` into `cli/args.py`, `cli/security.py`, and `cli/values.py`, and deduplicated `cli/main.py` listener loop and client factory dispatch.
+- **Expanded lint & type-checking gates** — enabled Ruff `S`, `SIM`, `PERF`, `RUF`, `C90`, `PT`, and `ASYNC` rules (`max-complexity = 15`), replaced all production `assert` statements with explicit `RuntimeError` checks, included `scripts/` in `ruff` and `mypy`, set `asyncio_default_fixture_loop_scope = "function"`, and guarded `hypothesis` with `pytest.importorskip`.
+
+### Security
+
+- **USM & wire hardening** — enforced RFC 3414 §3.2.7 timeliness (`±150s`), boot-latch (`2147483647`), and replay/monotonic-advance checks; rejected forbidden `noAuthPriv`, unimplemented `PrivProtocol.DES`, exact HMAC tag-length mismatches, and `MSG_FLAG_AUTH` parity mismatches; fixed `authPriv` cleartext `usmStatsNotInTimeWindows` REPORT handling; added `repr=False` to `UsmUser` keys and `hmac.compare_digest` in `CommunityModel`.
+- **BER/ASN.1 & listener/responder bounds** — rejected X.690-reserved `0xFF` length, non-minimal base-128 OID arcs & >128 arcs, non-minimal signed integers, out-of-range `Integer32`, and unaligned 3DES ciphertext; bounded `V3ReplayGuard` engine/salt caches with LRU eviction; enforced `V3NotificationListener` `INFORM_REQUEST` authoritative-engine rules; capped `V2cResponder` `max_response_bytes` (default `4096`, max `65507`) with `ErrorStatus.TOO_BIG` on `GET`/`GETNEXT`/`SET`; fixed CLI `--community ""` bypass.
+
+### Performance
+
+- **Async UDP transport & request multiplexing** — rewrote `UdpClient` on `loop.create_datagram_endpoint()` (`DatagramProtocol`) with IPv6→IPv4 fallback and `pending: dict[int, asyncio.Future[Pdu]]` request multiplexing in `RequestDispatcher`.
+- **Hot-path optimizations** — vectorized `_password_to_ku` via chunked `hashlib` updates (~3× cold v3 wrap speedup), eliminated `@runtime_checkable Protocol` checks in `InMemoryObjectSource` (~48× exact lookup speedup), added `__slots__ = ()` + zero-field singletons on `SnmpValue`, incremental byte budgeting in `V2cResponder._truncate_bulk_response`, in-place auth stamping in `encode_v3_message`, and zero-copy `decode_value_from(tag, content)` over `memoryview`.
+
+### Fixed
+
+- **RFC completeness** — `PduType.REPORT = 0xA8`, `V2cResponder` `noSuchInstance` on `GET` and RFC 3416 §4.2.3 fixed-stride `GETBULK` padding, `V1Notifier.send_trap()` without spurious `sysUpTime.0`, RFC 3584 v1→`notification_oid`/uptime decoding, `V1Manager.get_bulk()` batched multi-OID `GETNEXT` + error-index mapping, multiline `OctetStringValue.to_display_string()`, empty/unlabeled `BITS` rendering, scalar `.0` resolution in `lookup_metadata()`, deterministic duplicate-OID precedence, and `search(..., limit=0)`.
+
+---
+
 ## [0.6.2] — 2026-09-29
 
 Hardening and interoperability release: nine confirmed defects fixed (#31–#39), no new feature surface.

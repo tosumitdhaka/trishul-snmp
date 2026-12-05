@@ -263,9 +263,9 @@ def _derive_v1_notification_oid(
     if generic_trap is None:
         return None
     if 0 <= generic_trap <= 5:
-        return _SNMP_TRAPS_PREFIX + (generic_trap + 1,)
+        return (*_SNMP_TRAPS_PREFIX, generic_trap + 1)
     if generic_trap == 6 and enterprise is not None and specific_trap is not None:
-        return enterprise + (0, specific_trap)
+        return (*enterprise, 0, specific_trap)
     return None
 
 
