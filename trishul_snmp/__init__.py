@@ -20,6 +20,7 @@ if TYPE_CHECKING:
         UnknownSymbolError,
     )
     from trishul_snmp.manager.client import SnmpManager, V1Manager, V2cManager, V3Manager
+    from trishul_snmp.manager.pool import SnmpClientPool
     from trishul_snmp.manager.walk import WalkError
     from trishul_snmp.mib.bundle import MibBundle
     from trishul_snmp.mib.loader import load_bundle
@@ -84,7 +85,7 @@ if TYPE_CHECKING:
         VarBind,
     )
 
-__version__ = "0.7.1"
+__version__ = "0.7.2"
 
 _LAZY_IMPORTS: dict[str, tuple[str, str]] = {
     "OID": ("trishul_snmp.types", "OID"),
@@ -125,6 +126,7 @@ _LAZY_IMPORTS: dict[str, tuple[str, str]] = {
     "Response": ("trishul_snmp.types", "Response"),
     "SecurityModel": ("trishul_snmp.security.model", "SecurityModel"),
     "SimulationRule": ("trishul_snmp.responder.rules", "SimulationRule"),
+    "SnmpClientPool": ("trishul_snmp.manager.pool", "SnmpClientPool"),
     "SnmpManager": ("trishul_snmp.manager.client", "SnmpManager"),
     "SnmpNotificationListener": ("trishul_snmp.notify.listener", "SnmpNotificationListener"),
     "SnmpNotifier": ("trishul_snmp.notify.client", "SnmpNotifier"),
@@ -198,6 +200,7 @@ __all__ = [
     "Response",
     "SecurityModel",
     "SimulationRule",
+    "SnmpClientPool",
     "SnmpManager",
     "SnmpNotificationListener",
     "SnmpNotifier",
