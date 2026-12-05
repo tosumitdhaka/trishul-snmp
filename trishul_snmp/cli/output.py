@@ -168,6 +168,42 @@ def _varbind_payload(varbind: VarBind) -> dict[str, object]:
     return payload
 
 
+def _attach_v3_notification_payload(payload: dict[str, object], event: NotificationEvent) -> None:
+    if event.username is not None:
+        payload["username"] = event.username
+    if event.security_level is not None:
+        payload["security_level"] = event.security_level
+    if event.context_engine_id is not None:
+        payload["context_engine_id"] = event.context_engine_id.hex()
+    if event.context_name is not None:
+        payload["context_name"] = event.context_name.hex()
+        try:
+            context_name_text = event.context_name.decode("utf-8")
+        except UnicodeDecodeError:
+            context_name_text = None
+        if context_name_text is not None and context_name_text.isprintable():
+            payload["context_name_text"] = context_name_text
+    if event.authoritative_engine_id is not None:
+        payload["authoritative_engine_id"] = event.authoritative_engine_id.hex()
+    if event.authoritative_engine_boots is not None:
+        payload["authoritative_engine_boots"] = event.authoritative_engine_boots
+    if event.authoritative_engine_time is not None:
+        payload["authoritative_engine_time"] = event.authoritative_engine_time
+
+
+def _attach_v1_notification_payload(payload: dict[str, object], event: NotificationEvent) -> None:
+    if event.enterprise is not None:
+        payload["enterprise"] = ".".join(str(arc) for arc in event.enterprise)
+    if event.agent_addr is not None:
+        payload["agent_addr"] = event.agent_addr
+    if event.generic_trap is not None:
+        payload["generic_trap"] = event.generic_trap
+    if event.specific_trap is not None:
+        payload["specific_trap"] = event.specific_trap
+    if event.timestamp is not None:
+        payload["timestamp"] = event.timestamp
+
+
 def _notification_payload(event: NotificationEvent) -> dict[str, object]:
     payload: dict[str, object] = {
         "request_id": event.request_id,
@@ -191,36 +227,8 @@ def _notification_payload(event: NotificationEvent) -> dict[str, object]:
         payload["uptime"] = event.uptime
     if event.snmp_version is not None:
         payload["snmp_version"] = event.snmp_version
-    if event.username is not None:
-        payload["username"] = event.username
-    if event.security_level is not None:
-        payload["security_level"] = event.security_level
-    if event.context_engine_id is not None:
-        payload["context_engine_id"] = event.context_engine_id.hex()
-    if event.context_name is not None:
-        payload["context_name"] = event.context_name.hex()
-        try:
-            context_name_text = event.context_name.decode("utf-8")
-        except UnicodeDecodeError:
-            context_name_text = None
-        if context_name_text is not None and context_name_text.isprintable():
-            payload["context_name_text"] = context_name_text
-    if event.authoritative_engine_id is not None:
-        payload["authoritative_engine_id"] = event.authoritative_engine_id.hex()
-    if event.authoritative_engine_boots is not None:
-        payload["authoritative_engine_boots"] = event.authoritative_engine_boots
-    if event.authoritative_engine_time is not None:
-        payload["authoritative_engine_time"] = event.authoritative_engine_time
-    if event.enterprise is not None:
-        payload["enterprise"] = ".".join(str(arc) for arc in event.enterprise)
-    if event.agent_addr is not None:
-        payload["agent_addr"] = event.agent_addr
-    if event.generic_trap is not None:
-        payload["generic_trap"] = event.generic_trap
-    if event.specific_trap is not None:
-        payload["specific_trap"] = event.specific_trap
-    if event.timestamp is not None:
-        payload["timestamp"] = event.timestamp
+    _attach_v3_notification_payload(payload, event)
+    _attach_v1_notification_payload(payload, event)
     return payload
 
 
