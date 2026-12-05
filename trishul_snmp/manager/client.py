@@ -335,7 +335,7 @@ class V1Manager(SnmpManager):
         *,
         max_repetitions: int = 10,
     ) -> tuple[VarBind, ...]:
-        """Walk a subtree using GETNEXT requests.
+        """Walk a subtree rooted at *root* using GETNEXT requests.
 
         SNMPv1 has no GETBULK PDU, so this downgrades to the GETNEXT walk
         machinery with equivalent results.
