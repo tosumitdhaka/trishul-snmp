@@ -19,18 +19,18 @@ Parent integration branch: `release/v0.7.0`
 
 ## PR 1 — `pr1/p0-wire-usm-security` (Protocol Security & Wire/USM Hardening)
 
-- [ ] Add `PduType.REPORT = 0xA8` (`wire/pdu.py`) and remove duplicated ScopedPDU/REPORT decoders in `security/usm.py` and `notify/v3.py`.
-- [ ] Fix `authPriv` `usmStatsNotInTimeWindows` REPORT decryption in `UsmModel.unwrap_message` (branch on `view.msg_flags[0] & MSG_FLAG_PRIV`, allow cleartext only for authenticated `REPORT`).
-- [ ] Implement RFC 3414 §3.2.7 timeliness (`±150s`), boot-latch (`2147483647`), and replay/monotonic-advance checks in `UsmModel.unwrap_message` and `_handle_inbound_report`.
-- [ ] Reject forbidden `noAuthPriv` (`priv=1, auth=0`) in `wire/v3message.py` and `UsmUser.__post_init__`; reject unimplemented `PrivProtocol.DES` at construction; enforce exact `len(received_tag) == tag_len` in `_verify_auth` and `MSG_FLAG_AUTH` parity in `unwrap_message`.
-- [ ] Fix `V3NotificationListener` `INFORM_REQUEST` authoritative-engine rules (enforce local `engine_id`, local `(boots, time) ± 150s`, emit `usmStatsUnknownEngineIDs` / `usmStatsNotInTimeWindows` REPORTs).
-- [ ] Fix `V3ReplayGuard` (`noAuthNoPriv` timeliness exemption, `authNoPriv` replay dedup, latched boot rejection, monotonic drift update) and bound `_baselines`/`_salt_caches` with LRU eviction.
-- [ ] Fix `is_discovery_probe()` / `encode_discovery_report()` to accept standard RFC 3414 empty-varbind discovery probes, set `contextEngineID = local_engine.engine_id`, and maintain a real counter.
-- [ ] Enforce RFC 3412/3414 integer bounds (`0..2^31-1`) on `msg_id`, `msg_max_size`, `engine_boots`, `engine_time`, `request_id`, `specific_trap`; validate 3DES block alignment (`% 8 == 0`) to prevent uncaught `struct.error`/`ValueError` crashes.
-- [ ] Harden BER/ASN.1 codec: reject X.690-reserved `0xFF` length, non-minimal base-128 OID arcs & >128 arcs, non-minimal signed integers & out-of-range `Integer32`, and enforce byte-length ceilings before `int.from_bytes`/shifts.
-- [ ] Enforce version-vs-PDU validation in `wire/message.py` (check version before parsing community/PDU) and wrap `_msg_id_counter` modulo `2^31 - 1`.
-- [ ] Bound `V2cResponder` with `max_bulk_varbinds`, cap default `max_response_bytes <= 65507` (default `4096`), and enforce `ErrorStatus.TOO_BIG` on `GET`/`GETNEXT`/`SET`.
-- [ ] Add `repr=False` to `UsmUser.auth_key` / `priv_key`, use `hmac.compare_digest` in `CommunityModel`, and add Hypothesis fuzz tests for SNMPv3 (`decode_v3_message`, `decode_scoped_pdu`, `decode_notification(..., user=...)`).
+- [x] Add `PduType.REPORT = 0xA8` (`wire/pdu.py`) and remove duplicated ScopedPDU/REPORT decoders in `security/usm.py` and `notify/v3.py`.
+- [x] Fix `authPriv` `usmStatsNotInTimeWindows` REPORT decryption in `UsmModel.unwrap_message` (branch on `view.msg_flags[0] & MSG_FLAG_PRIV`, allow cleartext only for authenticated `REPORT`).
+- [x] Implement RFC 3414 §3.2.7 timeliness (`±150s`), boot-latch (`2147483647`), and replay/monotonic-advance checks in `UsmModel.unwrap_message` and `_handle_inbound_report`.
+- [x] Reject forbidden `noAuthPriv` (`priv=1, auth=0`) in `wire/v3message.py` and `UsmUser.__post_init__`; reject unimplemented `PrivProtocol.DES` at construction; enforce exact `len(received_tag) == tag_len` in `_verify_auth` and `MSG_FLAG_AUTH` parity in `unwrap_message`.
+- [x] Fix `V3NotificationListener` `INFORM_REQUEST` authoritative-engine rules (enforce local `engine_id`, local `(boots, time) ± 150s`, emit `usmStatsUnknownEngineIDs` / `usmStatsNotInTimeWindows` REPORTs).
+- [x] Fix `V3ReplayGuard` (`noAuthNoPriv` timeliness exemption, `authNoPriv` replay dedup, latched boot rejection, monotonic drift update) and bound `_baselines`/`_salt_caches` with LRU eviction.
+- [x] Fix `is_discovery_probe()` / `encode_discovery_report()` to accept standard RFC 3414 empty-varbind discovery probes, set `contextEngineID = local_engine.engine_id`, and maintain a real counter.
+- [x] Enforce RFC 3412/3414 integer bounds (`0..2^31-1`) on `msg_id`, `msg_max_size`, `engine_boots`, `engine_time`, `request_id`, `specific_trap`; validate 3DES block alignment (`% 8 == 0`) to prevent uncaught `struct.error`/`ValueError` crashes.
+- [x] Harden BER/ASN.1 codec: reject X.690-reserved `0xFF` length, non-minimal base-128 OID arcs & >128 arcs, non-minimal signed integers & out-of-range `Integer32`, and enforce byte-length ceilings before `int.from_bytes`/shifts.
+- [x] Enforce version-vs-PDU validation in `wire/message.py` (check version before parsing community/PDU) and wrap `_msg_id_counter` modulo `2^31 - 1`.
+- [x] Bound `V2cResponder` with `max_bulk_varbinds`, cap default `max_response_bytes <= 65507` (default `4096`), and enforce `ErrorStatus.TOO_BIG` on `GET`/`GETNEXT`/`SET`.
+- [x] Add `repr=False` to `UsmUser.auth_key` / `priv_key`, use `hmac.compare_digest` in `CommunityModel`, and add Hypothesis fuzz tests for SNMPv3 (`decode_v3_message`, `decode_scoped_pdu`, `decode_notification(..., user=...)`).
 
 ## PR 2 — `pr2/p1-transport-perf-packaging` (Transport Rewrite, Hot-Path Perf & CI/Packaging)
 

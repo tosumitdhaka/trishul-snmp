@@ -31,7 +31,10 @@ from trishul_snmp.wire.message import (
 from trishul_snmp.wire.pdu import Pdu, PduType, RawVarBind
 
 _DEFAULT_MAX_BULK_REPETITIONS = 1000
-_DEFAULT_MAX_RESPONSE_BYTES = 65535
+_DEFAULT_MAX_BULK_VARBINDS = 256
+_DEFAULT_MAX_RESPONSE_BYTES = 4096
+_MIN_RESPONSE_BYTES = 484
+_MAX_RESPONSE_BYTES = 65507
 
 
 class V2cResponder:
@@ -39,9 +42,10 @@ class V2cResponder:
 
     The responder speaks SNMPv2c only: SNMPv1 requests are dropped at the
     receive boundary rather than answered with v2-only exception values.
-    GETBULK work is bounded by *max_bulk_repetitions* and response
-    varbinds are truncated (RFC 3416 section 4.2.3) so the encoded
-    response stays within *max_response_bytes*.
+    GETBULK work is bounded by *max_bulk_repetitions* and *max_bulk_varbinds*,
+    and response varbinds are truncated (RFC 3416 section 4.2.3) so the encoded
+    response stays within *max_response_bytes*. Oversized GET/GETNEXT/SET
+    responses return ``ErrorStatus.TOO_BIG``.
     """
 
     def __init__(
@@ -54,18 +58,25 @@ class V2cResponder:
         objects: Iterable[ObjectInput] = (),
         bundle: MibBundle | None = None,
         max_bulk_repetitions: int = _DEFAULT_MAX_BULK_REPETITIONS,
+        max_bulk_varbinds: int = _DEFAULT_MAX_BULK_VARBINDS,
         max_response_bytes: int = _DEFAULT_MAX_RESPONSE_BYTES,
     ) -> None:
         if source is not None and tuple(objects):
             raise ValueError("objects cannot be used when source is provided")
         if max_bulk_repetitions < 0:
             raise ValueError("max_bulk_repetitions cannot be negative")
-        if max_response_bytes < 1:
-            raise ValueError("max_response_bytes must be at least 1")
+        if max_bulk_varbinds < 0:
+            raise ValueError("max_bulk_varbinds cannot be negative")
+        if max_response_bytes < _MIN_RESPONSE_BYTES or max_response_bytes > _MAX_RESPONSE_BYTES:
+            raise ValueError(
+                f"max_response_bytes must be between {_MIN_RESPONSE_BYTES} "
+                f"and {_MAX_RESPONSE_BYTES}"
+            )
 
         self._server = UdpServer(host, port)
         self._communities = _normalize_communities(communities)
         self._max_bulk_repetitions = max_bulk_repetitions
+        self._max_bulk_varbinds = max_bulk_varbinds
         self._max_response_bytes = max_response_bytes
         self._closed = False
         self._source: ResponderSource
@@ -182,6 +193,18 @@ class V2cResponder:
         )
         if message.pdu.pdu_type is PduType.GET_BULK:
             return self._truncate_bulk_response(response)
+        if len(encode_message(response)) > self._max_response_bytes:
+            return SnmpMessage(
+                version=response.version,
+                community=response.community,
+                pdu=Pdu(
+                    pdu_type=PduType.RESPONSE,
+                    request_id=response.pdu.request_id,
+                    error_status=int(ErrorStatus.TOO_BIG),
+                    error_index=0,
+                    varbinds=(),
+                ),
+            )
         return response
 
     def _truncate_bulk_response(self, response: SnmpMessage) -> SnmpMessage:
@@ -275,23 +298,30 @@ class V2cResponder:
             max_repetitions = 0
         if non_repeaters < 0:
             non_repeaters = 0
+        if self._max_bulk_varbinds == 0:
+            return ()
         # Bound the response work: the wire value never drives more than
-        # the configured repetition cap regardless of what was requested.
+        # the configured repetition or varbind caps regardless of what was requested.
         max_repetitions = min(max_repetitions, self._max_bulk_repetitions)
 
         request_oids = [varbind.oid for varbind in request_varbinds]
         split = min(non_repeaters, len(request_oids))
-        response_varbinds = [self._lookup_next_varbind(oid) for oid in request_oids[:split]]
+        response_varbinds: list[RawVarBind] = []
+        for oid in request_oids[:split]:
+            if len(response_varbinds) >= self._max_bulk_varbinds:
+                return tuple(response_varbinds)
+            response_varbinds.append(self._lookup_next_varbind(oid))
 
         repeaters = request_oids[split:]
         exhausted = [False] * len(repeaters)
         current_oids = repeaters.copy()
         for _ in range(max_repetitions):
-            if all(exhausted):
-                # Every repeater column reached endOfMibView: no further
-                # repetition can add information, so stop early.
+            if all(exhausted) or len(response_varbinds) >= self._max_bulk_varbinds:
+                # Every repeater column reached endOfMibView or varbind cap reached.
                 break
             for index, current_oid in enumerate(current_oids):
+                if len(response_varbinds) >= self._max_bulk_varbinds:
+                    break
                 if exhausted[index]:
                     # Frozen column: endOfMibView was already emitted once
                     # for this repeater, so it must not be repeated.
