@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from bisect import bisect_right, insort
+from bisect import bisect_left, bisect_right, insort
 from collections.abc import Callable, Iterable, Sequence
 from typing import Protocol, TypeAlias
 
@@ -64,6 +64,29 @@ class InMemoryObjectSource:
         if isinstance(stored, SnmpValue):
             return stored
         return stored.get_value()
+
+    def has_object_prefix(self, oid: OID) -> bool:
+        """Return True when *oid* is a missing instance under a known object prefix.
+
+        Checks whether *oid* itself is a prefix of a stored OID (e.g. scalar
+        requested without ``.0``) or shares its immediate parent prefix
+        ``oid[:-1]`` with a stored OID (e.g. ``sysDescr.1`` when ``sysDescr.0``
+        exists, or ``ifInOctets.99`` when ``ifInOctets.1`` exists).
+        """
+        if not self._sorted_oids or not oid:
+            return False
+
+        idx = bisect_left(self._sorted_oids, oid)
+        if idx < len(self._sorted_oids) and self._sorted_oids[idx][: len(oid)] == oid:
+            return True
+
+        if len(oid) >= 2:
+            parent = oid[:-1]
+            pidx = bisect_left(self._sorted_oids, parent)
+            if pidx < len(self._sorted_oids) and self._sorted_oids[pidx][: len(parent)] == parent:
+                return True
+
+        return False
 
     def lookup_next(self, oid: OID) -> NextLookupResult:
         """Return the next lexicographic OID/value pair after *oid*."""

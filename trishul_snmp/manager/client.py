@@ -6,7 +6,6 @@ from collections.abc import Sequence
 from types import TracebackType
 from typing import TypeVar
 
-from trishul_snmp.errors import EngineRecoveryReportError, RequestTimeoutError
 from trishul_snmp.manager.operations import (
     build_request_varbinds,
     normalize_targets,
@@ -14,11 +13,19 @@ from trishul_snmp.manager.operations import (
 )
 from trishul_snmp.manager.walk import walk_subtree
 from trishul_snmp.mib.bundle import MibBundle
+from trishul_snmp.mib.render import enrich_varbinds
 from trishul_snmp.security.community import CommunityModel
 from trishul_snmp.security.model import SecurityModel
 from trishul_snmp.security.usm import UsmUser
 from trishul_snmp.session import SnmpSession
-from trishul_snmp.types import OID, EndOfMibViewValue, ErrorStatus, Response, VarBind
+from trishul_snmp.types import (
+    END_OF_MIB_VIEW_VALUE,
+    OID,
+    EndOfMibViewValue,
+    ErrorStatus,
+    Response,
+    VarBind,
+)
 from trishul_snmp.wire.pdu import PduType
 
 _TManager = TypeVar("_TManager", bound="SnmpManager")
@@ -84,6 +91,10 @@ class SnmpManager:
         max_repetitions: int = 10,
     ) -> Response:
         """Perform an SNMP GETBULK request."""
+        if non_repeaters < 0:
+            raise ValueError("non_repeaters cannot be negative")
+        if max_repetitions < 0:
+            raise ValueError("max_repetitions cannot be negative")
         return await self._request(
             PduType.GET_BULK,
             targets,
@@ -139,37 +150,12 @@ class SnmpManager:
     ) -> Response:
         oids = normalize_targets(targets, bundle=self._session.bundle)
         raw_varbinds = build_request_varbinds(oids)
-        epoch = self._session.engine_recovery_epoch
-        try:
-            pdu = await self._session.dispatcher.send_pdu(
-                pdu_type,
-                raw_varbinds,
-                error_status=error_status,
-                error_index=error_index,
-            )
-        except (RequestTimeoutError, EngineRecoveryReportError):
-            # A usmStatsNotInTimeWindows REPORT means the peer's engine
-            # clock moved past our cached state; the model adopted the
-            # authoritative state from the report and advanced its recovery
-            # epoch. Allow every sibling request from the old epoch to retry
-            # once under the new epoch, serialized under the session lock.
-            async with self._session.lock:
-                recovered_epoch = self._session.engine_recovery_epoch
-                consumed_flag = self._session.consume_engine_recovery()
-                if not (recovered_epoch > epoch or consumed_flag):
-                    raise
-                try:
-                    pdu = await self._session.dispatcher.send_pdu(
-                        pdu_type,
-                        raw_varbinds,
-                        error_status=error_status,
-                        error_index=error_index,
-                    )
-                except EngineRecoveryReportError:
-                    # The retry also drew a REPORT; clear the flag so a later
-                    # stray datagram cannot trigger a spurious recovery.
-                    self._session.consume_engine_recovery()
-                    raise
+        pdu = await self._session.send_with_engine_recovery(
+            pdu_type,
+            raw_varbinds,
+            error_status=error_status,
+            error_index=error_index,
+        )
         return response_from_pdu(pdu, bundle=self._session.bundle)
 
 
@@ -237,72 +223,127 @@ class V1Manager(SnmpManager):
     ) -> Response:
         """Perform a GETBULK-equivalent request using GETNEXT loops.
 
-        SNMPv1 has no GETBULK PDU, so this downgrades to a chain of GETNEXT
-        requests shaped to RFC 3416 GETBULK response semantics: each of the
-        first *non_repeaters* targets yields a single successor ahead of the
-        repeater rows, and the remaining targets are interleaved
-        repetition-major (x1, y1, x2, y2, ...) up to *max_repetitions* rows.
-        A noSuchName GETNEXT response is the SNMPv1 signal that a column has
-        no successor; it is reported as an endOfMibView slot and stops that
-        column's repetitions rather than failing the request, while any other
-        error-status aborts the request and is surfaced with the agent's
-        error-index. The combined varbinds are returned in one
-        :class:`Response` whose ``request_id`` is that of the final GETNEXT
-        request.
+        SNMPv1 has no GETBULK PDU, so this downgrades to batched multi-OID
+        GETNEXT requests shaped to RFC 3416 GETBULK response semantics: each
+        of the first *non_repeaters* targets yields a single successor ahead
+        of the repeater rows, and the remaining active repeater columns are
+        batched per row (falling back to per-column GETNEXT on ``noSuchName``)
+        up to *max_repetitions* rows. A ``noSuchName`` response is reported as
+        an enriched ``endOfMibView`` slot and stops that column's repetitions,
+        while any other error-status aborts the request with ``error_index``
+        mapped to the 1-based caller target index.
         """
+        if non_repeaters < 0:
+            raise ValueError("non_repeaters cannot be negative")
+        if max_repetitions < 0:
+            raise ValueError("max_repetitions cannot be negative")
+
         oids = normalize_targets(targets, bundle=self._session.bundle)
         split = min(non_repeaters, len(oids))
         collected: list[VarBind] = []
         last_request_id = 0
 
-        def error_response(response: Response) -> Response:
+        def synthetic_eomv(oid: OID) -> VarBind:
+            return enrich_varbinds(
+                self._session.bundle,
+                (VarBind(oid=oid, value=END_OF_MIB_VIEW_VALUE),),
+            )[0]
+
+        def error_response(response: Response, *, caller_index: int) -> Response:
             return Response(
                 request_id=last_request_id,
                 error_status=response.error_status,
-                error_index=response.error_index,
+                error_index=caller_index,
                 varbinds=tuple(collected),
             )
 
         # Non-repeaters: a single successor each, ahead of the repeater rows.
-        for oid in oids[:split]:
+        for target_idx, oid in enumerate(oids[:split]):
             response = await self.get_next(oid)
             last_request_id = response.request_id
             if response.error_status is not ErrorStatus.NO_ERROR:
                 if response.error_status is ErrorStatus.NO_SUCH_NAME:
-                    collected.append(VarBind(oid=oid, value=EndOfMibViewValue()))
+                    collected.append(synthetic_eomv(oid))
                     continue
-                return error_response(response)
+                return error_response(response, caller_index=target_idx + 1)
             if not response.varbinds:
                 continue
             varbind = response.varbinds[0]
-            collected.append(varbind)
-            if isinstance(varbind.value, EndOfMibViewValue):
+            if not isinstance(varbind.value, EndOfMibViewValue) and varbind.oid <= oid:
+                collected.append(synthetic_eomv(oid))
                 continue
+            collected.append(varbind)
 
-        # Repeaters: repetition-major interleaving (x1, y1, x2, y2, ...). A
-        # ``None`` entry marks a column exhausted in an earlier iteration.
+        # Repeaters: batch active columns into multi-OID GETNEXT per row.
         current: list[OID | None] = [target for target in oids[split:]]
         for _ in range(max_repetitions):
-            for index, column in enumerate(current):
-                if column is None:
-                    continue
-                response = await self.get_next(column)
-                last_request_id = response.request_id
-                if response.error_status is not ErrorStatus.NO_ERROR:
-                    if response.error_status is ErrorStatus.NO_SUCH_NAME:
-                        collected.append(VarBind(oid=column, value=EndOfMibViewValue()))
-                        current[index] = None
-                        continue
-                    return error_response(response)
-                if not response.varbinds:
-                    current[index] = None
-                    continue
-                varbind = response.varbinds[0]
-                collected.append(varbind)
-                if isinstance(varbind.value, EndOfMibViewValue):
-                    current[index] = None
+            active = [
+                (col_idx, col_oid) for col_idx, col_oid in enumerate(current) if col_oid is not None
+            ]
+            if not active:
+                break
+
+            batch_oids = tuple(col_oid for _, col_oid in active)
+            response = await self.get_next(*batch_oids)
+            last_request_id = response.request_id
+
+            if response.error_status is ErrorStatus.NO_ERROR and len(response.varbinds) == len(
+                active
+            ):
+                for (col_idx, col_oid), varbind in zip(active, response.varbinds, strict=True):
+                    if isinstance(varbind.value, EndOfMibViewValue):
+                        collected.append(varbind)
+                        current[col_idx] = None
+                    elif varbind.oid <= col_oid:
+                        collected.append(synthetic_eomv(col_oid))
+                        current[col_idx] = None
+                    else:
+                        collected.append(varbind)
+                        current[col_idx] = varbind.oid
+                continue
+
+            if response.error_status is not ErrorStatus.NO_SUCH_NAME and (
+                response.error_status is not ErrorStatus.NO_ERROR
+            ):
+                if 1 <= response.error_index <= len(active):
+                    failed_col_idx = active[response.error_index - 1][0]
+                    caller_index = split + failed_col_idx + 1
                 else:
-                    current[index] = varbind.oid
+                    caller_index = 0
+                return error_response(response, caller_index=caller_index)
+
+            # Single active column hit noSuchName or returned no varbinds: no need to re-query.
+            if len(active) == 1:
+                col_idx, col_oid = active[0]
+                if response.error_status is ErrorStatus.NO_SUCH_NAME:
+                    collected.append(synthetic_eomv(col_oid))
+                current[col_idx] = None
+                continue
+
+            # Multi-column noSuchName (or short varbind list): fall back per column.
+            for col_idx, col_oid in active:
+                single = await self.get_next(col_oid)
+                last_request_id = single.request_id
+                if single.error_status is not ErrorStatus.NO_ERROR:
+                    if single.error_status is ErrorStatus.NO_SUCH_NAME:
+                        collected.append(synthetic_eomv(col_oid))
+                        current[col_idx] = None
+                        continue
+                    return error_response(single, caller_index=split + col_idx + 1)
+                if not single.varbinds:
+                    current[col_idx] = None
+                    continue
+                varbind = single.varbinds[0]
+                if isinstance(varbind.value, EndOfMibViewValue):
+                    collected.append(varbind)
+                    current[col_idx] = None
+                elif varbind.oid <= col_oid:
+                    collected.append(synthetic_eomv(col_oid))
+                    current[col_idx] = None
+                else:
+                    collected.append(varbind)
+                    current[col_idx] = varbind.oid
+
         return Response(
             request_id=last_request_id,
             error_status=ErrorStatus.NO_ERROR,
@@ -339,7 +380,7 @@ class V1Manager(SnmpManager):
         *,
         max_repetitions: int = 10,
     ) -> tuple[VarBind, ...]:
-        """Walk a subtree rooted at *root* using GETNEXT requests.
+        """Walk a subtree using GETNEXT requests.
 
         SNMPv1 has no GETBULK PDU, so this downgrades to the GETNEXT walk
         machinery with equivalent results.
