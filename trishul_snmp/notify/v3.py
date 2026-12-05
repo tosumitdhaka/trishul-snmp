@@ -160,7 +160,7 @@ class _SaltCache:
     once either boots or time advances.
     """
 
-    __slots__ = ("_entries", "_capacity")
+    __slots__ = ("_capacity", "_entries")
 
     def __init__(self, capacity: int) -> None:
         self._entries: OrderedDict[tuple[int, int, bytes], None] = OrderedDict()
@@ -198,11 +198,11 @@ class V3ReplayGuard:
 
     __slots__ = (
         "_baselines",
+        "_clock",
+        "_max_engines",
+        "_salt_cache_size",
         "_salt_caches",
         "_time_window",
-        "_salt_cache_size",
-        "_max_engines",
-        "_clock",
     )
 
     def __init__(

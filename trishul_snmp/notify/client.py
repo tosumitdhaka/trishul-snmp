@@ -184,7 +184,7 @@ class V1Notifier(SnmpNotifier):
         self,
         enterprise: str | Sequence[int],
         *,
-        agent_addr: str = "0.0.0.0",
+        agent_addr: str = "0.0.0.0",  # noqa: S104 - RFC 1157 unspecified agent_addr
         generic_trap: int = 6,
         specific_trap: int = 0,
         timestamp: int = 0,
@@ -269,7 +269,8 @@ class V3Notifier(SnmpNotifier):
 
     def _usm_model(self) -> UsmModel:
         model = self._session._security
-        assert isinstance(model, UsmModel)
+        if not isinstance(model, UsmModel):
+            raise RuntimeError("V3Notifier requires a UsmModel security model")
         return model
 
     async def open(self) -> None:

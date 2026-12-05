@@ -186,7 +186,7 @@ class SnmpNotificationListener(_BaseNotificationListener):
     def __init__(
         self,
         *,
-        host: str = "0.0.0.0",
+        host: str = "0.0.0.0",  # noqa: S104 - intentional wildcard bind default
         port: int = 162,
         communities: Sequence[str] | None = None,
         bundle: MibBundle | None = None,
@@ -258,7 +258,7 @@ class V3NotificationListener(_BaseNotificationListener):
     def __init__(
         self,
         *,
-        host: str = "0.0.0.0",
+        host: str = "0.0.0.0",  # noqa: S104 - intentional wildcard bind default
         port: int = 162,
         user: UsmUser,
         local_engine: UsmLocalEngine,
