@@ -56,7 +56,7 @@ class V2cResponder:
     def __init__(
         self,
         *,
-        host: str = "0.0.0.0",
+        host: str = "0.0.0.0",  # noqa: S104 - intentional wildcard bind default
         port: int = 161,
         communities: Sequence[str] | None = None,
         source: ResponderSource | None = None,

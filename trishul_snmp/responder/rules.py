@@ -129,7 +129,7 @@ class RandomNumericRule:
     def get_value(self) -> SnmpValueType:
         if self._rng is not None:
             return self._value_type(self._rng.randint(self._min, self._max))
-        return self._value_type(random.randint(self._min, self._max))
+        return self._value_type(random.randint(self._min, self._max))  # noqa: S311
 
 
 class UptimeRule:

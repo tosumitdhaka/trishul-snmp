@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import errno
 import logging
 import socket
@@ -158,12 +159,10 @@ class _ClientDatagramProtocol(asyncio.DatagramProtocol):
         while True:
             try:
                 self._queue.get_nowait()
-            except asyncio.QueueEmpty:
+            except asyncio.QueueEmpty:  # noqa: PERF203
                 break
-        try:
+        with contextlib.suppress(asyncio.QueueFull):
             self._queue.put_nowait(_ClientClosed(exc))
-        except asyncio.QueueFull:  # pragma: no cover - queue drained above
-            pass
         if self._on_transport_lost is not None:
             self._on_transport_lost(self, exc)
         if self.on_close is not None:
@@ -265,10 +264,8 @@ class UdpClient:
             except asyncio.QueueEmpty:
                 break
             if isinstance(item, _ClientClosed):
-                try:
+                with contextlib.suppress(asyncio.QueueFull):
                     queue.put_nowait(item)
-                except asyncio.QueueFull:  # pragma: no cover - item just dequeued
-                    pass
                 break
             drained += 1
         return drained
@@ -302,7 +299,7 @@ class UdpClient:
                     sock.setblocking(False)
                     _apply_socket_buffers(sock, rcvbuf=self._rcvbuf, sndbuf=self._sndbuf)
                     if family == socket.AF_INET:
-                        sock.bind(("0.0.0.0", 0))
+                        sock.bind(("0.0.0.0", 0))  # noqa: S104 - ephemeral outbound UDP bind
                     elif family == socket.AF_INET6:
                         sock.bind(("::", 0))
                     if isinstance(sock, _SOCKET_CLS):
@@ -411,10 +408,8 @@ class UdpClient:
             raise RequestTimeoutError("SNMP request timed out waiting for a response") from exc
         if isinstance(item, _ClientClosed):
             # Re-enqueue sentinel so any other concurrent waiters also wake up.
-            try:
+            with contextlib.suppress(asyncio.QueueFull):
                 queue.put_nowait(item)
-            except asyncio.QueueFull:  # pragma: no cover - queue was drained on close
-                pass
             raise TransportError("UDP client is closed") from item.cause
         if isinstance(item, _ClientError):
             raise TransportError("UDP transport error") from item.cause
@@ -474,12 +469,10 @@ class _QueueingDatagramProtocol(asyncio.DatagramProtocol):
         while True:
             try:
                 self._queue.get_nowait()
-            except asyncio.QueueEmpty:
+            except asyncio.QueueEmpty:  # noqa: PERF203
                 break
-        try:
+        with contextlib.suppress(asyncio.QueueFull):
             self._queue.put_nowait(_ServerClosed(exc))
-        except asyncio.QueueFull:  # pragma: no cover - queue drained above
-            pass
         if not self._closed.done():
             if exc is None:
                 self._closed.set_result(None)
@@ -625,9 +618,7 @@ class UdpServer:
         item = await queue.get()
         if isinstance(item, _ServerClosed):
             # Re-enqueue the close sentinel so every concurrent waiter wakes up.
-            try:
+            with contextlib.suppress(asyncio.QueueFull):
                 queue.put_nowait(item)
-            except asyncio.QueueFull:  # pragma: no cover - queue was drained on close
-                pass
             raise TransportError("UDP server is closed") from item.cause
         return item
