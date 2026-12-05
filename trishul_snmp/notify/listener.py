@@ -15,6 +15,8 @@ from trishul_snmp.notify.events import (
     notification_event_from_v3_envelope,
 )
 from trishul_snmp.notify.v3 import (
+    _MAX_ENGINE_BOOTS,
+    _TIME_WINDOW_SECONDS,
     DropReason,
     V3DecodedDatagram,
     V3NotificationEnvelope,
@@ -25,6 +27,8 @@ from trishul_snmp.notify.v3 import (
     drop_reason_from_verdict,
     encode_discovery_report,
     encode_inform_response,
+    encode_not_in_time_windows_report,
+    encode_unknown_engine_id_report,
     is_discovery_probe,
 )
 from trishul_snmp.security.usm import (
@@ -35,6 +39,7 @@ from trishul_snmp.security.usm import (
 )
 from trishul_snmp.transport.udp import UdpServer
 from trishul_snmp.types import SocketAddress
+from trishul_snmp.wire.asn1 import _decode_signed_integer
 from trishul_snmp.wire.ber import decode_tlv
 from trishul_snmp.wire.message import (
     SNMP_V1_VERSION,
@@ -44,6 +49,7 @@ from trishul_snmp.wire.message import (
     encode_message,
 )
 from trishul_snmp.wire.pdu import Pdu, PduType
+from trishul_snmp.wire.v3message import MSG_FLAG_AUTH, MSG_FLAG_REPORTABLE
 
 logger = logging.getLogger(__name__)
 
@@ -286,6 +292,8 @@ class V3NotificationListener(_BaseNotificationListener):
         # the elapsed monotonic time so they stay inside the receiver's
         # ±150 s acceptance window.
         self._local_engine_anchor: float = self._clock()
+        self._unknown_engine_ids_count: int = 0
+        self._not_in_time_windows_count: int = 0
 
     def _current_engine_time(self) -> int:
         """Advance the configured local engine time with the monotonic clock.
@@ -299,6 +307,14 @@ class V3NotificationListener(_BaseNotificationListener):
         """
         elapsed = int(self._clock() - self._local_engine_anchor)
         return _clamp_engine_time(self._local_engine.engine_time + elapsed)
+
+    def _next_unknown_engine_ids_count(self) -> int:
+        self._unknown_engine_ids_count = (self._unknown_engine_ids_count + 1) & 0xFFFFFFFF
+        return self._unknown_engine_ids_count
+
+    def _next_not_in_time_windows_count(self) -> int:
+        self._not_in_time_windows_count = (self._not_in_time_windows_count + 1) & 0xFFFFFFFF
+        return self._not_in_time_windows_count
 
     async def receive(self) -> NotificationEvent:
         """Wait for the next matching SNMPv3 trap or inform event."""
@@ -319,6 +335,7 @@ class V3NotificationListener(_BaseNotificationListener):
                         decoded,
                         local_engine=self._local_engine,
                         engine_time=self._current_engine_time(),
+                        unknown_engine_ids_count=self._next_unknown_engine_ids_count(),
                     )
                 except ProtocolError:
                     self._handle_drop(
@@ -337,6 +354,26 @@ class V3NotificationListener(_BaseNotificationListener):
                     codec=self._codec,
                 )
             except AuthenticationError:
+                view = decoded.view
+                if (
+                    (view.msg_flags[0] & MSG_FLAG_REPORTABLE)
+                    and view.usm_params.username == self._user.username.encode()
+                    and view.usm_params.engine_id != self._local_engine.engine_id
+                ):
+                    report = encode_unknown_engine_id_report(
+                        view,
+                        request_id=0,
+                        local_engine=self._local_engine,
+                        engine_time=self._current_engine_time(),
+                        count=self._next_unknown_engine_ids_count(),
+                    )
+                    await self._server.sendto(report, datagram.source_address)
+                    self._handle_drop(
+                        reason=DropReason.AUTHENTICATION_FAILED,
+                        source_address=datagram.source_address,
+                        data=datagram.data,
+                    )
+                    continue
                 self._handle_drop(
                     reason=DropReason.AUTHENTICATION_FAILED,
                     source_address=datagram.source_address,
@@ -359,23 +396,94 @@ class V3NotificationListener(_BaseNotificationListener):
                 continue
 
             params = envelope.view.usm_params
-            verdict = self._replay_guard.check(
-                engine_id=params.engine_id,
-                engine_boots=params.engine_boots,
-                engine_time=params.engine_time,
-                username=self._user.username,
-                salt=params.priv_params,
-            )
-            if verdict is not V3ReceiveVerdict.ACCEPT:
-                self._handle_drop(
-                    reason=drop_reason_from_verdict(verdict),
-                    source_address=datagram.source_address,
-                    data=datagram.data,
-                )
-                continue
+            flags = envelope.view.msg_flags[0]
 
             if envelope.pdu.pdu_type is PduType.INFORM_REQUEST:
+                # Receiver-authoritative rules (RFC 3414 §3.2.3 & §3.2.7):
+                # INFORM_REQUEST must address our local engine_id and fall within
+                # our local (engine_boots, engine_time) ± 150s window.
+                if params.engine_id != self._local_engine.engine_id:
+                    report = encode_unknown_engine_id_report(
+                        envelope.view,
+                        request_id=envelope.pdu.request_id,
+                        context_name=envelope.context_name,
+                        local_engine=self._local_engine,
+                        engine_time=self._current_engine_time(),
+                        count=self._next_unknown_engine_ids_count(),
+                    )
+                    await self._server.sendto(report, datagram.source_address)
+                    self._handle_drop(
+                        reason=DropReason.ENGINE_BOOTS_REPLAY,
+                        source_address=datagram.source_address,
+                        data=datagram.data,
+                    )
+                    continue
+                if flags & MSG_FLAG_AUTH:
+                    local_boots = self._local_engine.engine_boots
+                    local_time = self._current_engine_time()
+                    if (
+                        local_boots >= _MAX_ENGINE_BOOTS
+                        or params.engine_boots != local_boots
+                        or abs(params.engine_time - local_time) > _TIME_WINDOW_SECONDS
+                    ):
+                        report = encode_not_in_time_windows_report(
+                            envelope,
+                            user=self._user,
+                            local_engine=self._local_engine,
+                            codec=self._codec,
+                            engine_time=local_time,
+                            count=self._next_not_in_time_windows_count(),
+                        )
+                        await self._server.sendto(report, datagram.source_address)
+                        drop_reason = (
+                            DropReason.ENGINE_BOOTS_REPLAY
+                            if local_boots >= _MAX_ENGINE_BOOTS
+                            or params.engine_boots != local_boots
+                            else DropReason.OUTSIDE_TIME_WINDOW
+                        )
+                        self._handle_drop(
+                            reason=drop_reason,
+                            source_address=datagram.source_address,
+                            data=datagram.data,
+                        )
+                        continue
+                    replay_verdict = self._replay_guard.check_replay_token(
+                        engine_id=params.engine_id,
+                        engine_boots=params.engine_boots,
+                        engine_time=params.engine_time,
+                        username=self._user.username,
+                        salt=params.priv_params,
+                        msg_id=envelope.view.msg_id,
+                        auth_params=params.auth_params,
+                    )
+                    if replay_verdict is not V3ReceiveVerdict.ACCEPT:
+                        self._handle_drop(
+                            reason=drop_reason_from_verdict(replay_verdict),
+                            source_address=datagram.source_address,
+                            data=datagram.data,
+                        )
+                        continue
                 await self._send_inform_ack(envelope, datagram.source_address)
+            else:
+                # Sender-authoritative rules for SNMPV2_TRAP.
+                verdict = self._replay_guard.check(
+                    engine_id=params.engine_id,
+                    engine_boots=params.engine_boots,
+                    engine_time=params.engine_time,
+                    username=self._user.username,
+                    salt=params.priv_params,
+                    flags=flags,
+                    msg_id=envelope.view.msg_id,
+                    auth_params=params.auth_params,
+                )
+                if verdict is not V3ReceiveVerdict.ACCEPT:
+                    self._handle_drop(
+                        reason=drop_reason_from_verdict(verdict),
+                        source_address=datagram.source_address,
+                        data=datagram.data,
+                    )
+                    continue
+
             return notification_event_from_v3_envelope(
                 envelope,
                 source_address=datagram.source_address,
@@ -435,6 +543,4 @@ def _peek_message_version(data: bytes) -> int:
     tag, raw, _offset = decode_tlv(content, 0)
     if tag != 0x02:
         raise ProtocolError(f"Expected version INTEGER, found 0x{tag:02x}")
-    if not raw:
-        raise ProtocolError("INTEGER content cannot be empty")
-    return int.from_bytes(raw, "big", signed=True)
+    return _decode_signed_integer(raw)
