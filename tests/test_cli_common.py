@@ -184,7 +184,9 @@ def test_parse_cli_security_rejects_v3_with_community() -> None:
 
 
 def test_parse_cli_security_rejects_missing_auth_key() -> None:
-    with pytest.raises(ValueError, match="exactly one of --auth-key or --auth-key-env"):
+    with pytest.raises(
+        ValueError, match="exactly one of --auth-key, --auth-key-env, or --auth-key-file"
+    ):
         parse_cli_security(
             _security_args(
                 snmp_version="3",
@@ -383,7 +385,7 @@ def _trap_args(**overrides: object) -> argparse.Namespace:
     data: dict[str, object] = {
         "snmp_version": "2c",
         "notification": "1.3.6.1.6.3.1.1.5.3",
-        "uptime": 0,
+        "uptime": None,
         "enterprise": None,
         "agent_addr": None,
         "generic_trap": None,
@@ -597,7 +599,7 @@ def test_parse_snmp_value_rejects_invalid_forms(tmp_path: Path) -> None:
         resolve_oid_target("IF-MIB::ifDescr.1", bundle=None)
     with pytest.raises(ValueError, match="Invalid integer value"):
         parse_snmp_value("integer:nope", bundle=None)
-    with pytest.raises(ValueError, match="counter32 cannot be negative"):
+    with pytest.raises(ValueError, match="counter32 value out of range"):
         parse_snmp_value("counter32:-1", bundle=None)
     with pytest.raises(ValueError, match="Invalid hex payload"):
         parse_snmp_value("opaque:zz", bundle=None)

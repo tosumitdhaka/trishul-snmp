@@ -197,10 +197,9 @@ def test_v1_notifier_send_trap_encodes_v1_trap_pdu() -> None:
     assert message.pdu.generic_trap == 1
     assert message.pdu.specific_trap == 0
     assert message.pdu.timestamp == 123456
-    assert message.pdu.varbinds[0].oid == _SYS_UPTIME_OID
-    assert message.pdu.varbinds[0].value == TimeTicksValue(123456)
-    assert message.pdu.varbinds[1].oid == (1, 3, 6, 1, 2, 1, 2, 2, 1, 1, 7)
-    assert message.pdu.varbinds[1].value == IntegerValue(7)
+    assert len(message.pdu.varbinds) == 1
+    assert message.pdu.varbinds[0].oid == (1, 3, 6, 1, 2, 1, 2, 2, 1, 1, 7)
+    assert message.pdu.varbinds[0].value == IntegerValue(7)
 
 
 def test_v1_notifier_defaults_generic_trap_to_enterprise_specific() -> None:
@@ -232,8 +231,9 @@ def test_v1_notifier_explicit_sysuptime_varbind_overrides_header_timestamp() -> 
     timestamp = asyncio.run(scenario())
     message = decode_message(fake_client.sent[0])
 
-    assert timestamp == 555
-    assert message.pdu.timestamp == 555
+    assert timestamp == 10
+    assert message.pdu.timestamp == 10
+    assert message.pdu.varbinds[0].oid == _SYS_UPTIME_OID
     assert message.pdu.varbinds[0].value == TimeTicksValue(555)
 
 
@@ -254,7 +254,8 @@ def test_v1_notifier_supports_symbolic_varbinds_with_bundle(tmp_path: Path) -> N
     assert message.pdu.enterprise == (1, 3, 6, 1, 4, 1, 999)
     assert message.pdu.generic_trap == 6
     assert message.pdu.specific_trap == 1
-    assert message.pdu.varbinds[1].oid == (1, 3, 6, 1, 2, 1, 2, 2, 1, 1, 7)
+    assert len(message.pdu.varbinds) == 1
+    assert message.pdu.varbinds[0].oid == (1, 3, 6, 1, 2, 1, 2, 2, 1, 1, 7)
 
 
 def test_v1_notifier_rejects_negative_timestamp() -> None:
@@ -293,8 +294,7 @@ def test_v1_notification_varbind_builder_uses_sysuptime_without_snmptrapoid() ->
         timestamp=123,
     )
 
-    assert varbinds[0] == (_SYS_UPTIME_OID, TimeTicksValue(123))
-    assert varbinds[1] == ((1, 3, 6, 1, 2, 1, 2, 2, 1, 1, 7), IntegerValue(7))
+    assert varbinds == (((1, 3, 6, 1, 2, 1, 2, 2, 1, 1, 7), IntegerValue(7)),)
     assert all(oid != (1, 3, 6, 1, 6, 3, 1, 1, 4, 1, 0) for oid, _ in varbinds)
 
 
@@ -340,7 +340,9 @@ def test_listener_receives_v1_trap_event() -> None:
         assert event.timestamp == 123456
         assert event.timestamp == timestamp
         assert event.uptime == 123456
-        assert event.varbinds[1].oid == (1, 3, 6, 1, 2, 1, 2, 2, 1, 1, 7)
+        assert event.snmp_version == "1"
+        assert event.notification_oid == (1, 3, 6, 1, 6, 3, 1, 1, 5, 2)
+        assert event.varbinds[0].oid == (1, 3, 6, 1, 2, 1, 2, 2, 1, 1, 7)
 
     asyncio.run(scenario())
 
@@ -498,7 +500,7 @@ def test_v1_event_to_dict_includes_trap_fields_and_is_json_safe() -> None:
     assert d["generic_trap"] == 6
     assert d["specific_trap"] == 3
     assert d["timestamp"] == 777
-    assert "snmp_version" not in d
+    assert d["snmp_version"] == "1"
 
 
 def test_v2c_event_to_dict_has_no_v1_trap_keys() -> None:
