@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 import logging
 import socket
 import time
@@ -17,6 +18,18 @@ logger = logging.getLogger(__name__)
 
 _DROP_LOG_INTERVAL_SECONDS = 5.0
 _DEFAULT_QUEUE_CAPACITY = 1024
+_SOCKET_CLS = socket.socket
+
+# Transient ICMP port-unreachable errors on unconnected UDP sockets that must
+# not abort unrelated in-flight requests.
+_IGNORED_UDP_ERRNOS: frozenset[int] = frozenset(
+    code
+    for code in (
+        errno.ECONNREFUSED,
+        getattr(errno, "WSAECONNRESET", None),
+    )
+    if isinstance(code, int)
+)
 
 
 def _validate_port(port: int) -> None:
@@ -41,33 +54,80 @@ def _apply_socket_buffers(
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, sndbuf)
 
 
+def _is_transport_closing(transport: asyncio.DatagramTransport) -> bool:
+    is_closing = getattr(transport, "is_closing", None)
+    return bool(is_closing()) if callable(is_closing) else False
+
+
+def _probe_udp_route(family: int, socktype: int, proto: int, sockaddr: object) -> None:
+    """Verify kernel route reachability for *sockaddr* with a throwaway UDP socket.
+
+    Calling ``connect()`` on a UDP socket performs a local route lookup without
+    transmitting any datagram, allowing unreachable IPv6 candidates to fail fast
+    and fall back to IPv4 before the unconnected ``DatagramTransport`` is built.
+    """
+    with _SOCKET_CLS(family, socktype, proto) as probe:
+        probe.setblocking(False)
+        probe.connect(sockaddr)  # type: ignore[arg-type]
+
+
 @dataclass(frozen=True, slots=True)
 class _ClientClosed:
     cause: Exception | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class _ClientError:
+    cause: Exception
+
+
 class _ClientDatagramProtocol(asyncio.DatagramProtocol):
     def __init__(
         self,
-        queue: asyncio.Queue[bytes | _ClientClosed],
+        queue: asyncio.Queue[bytes | _ClientClosed | _ClientError],
         closed: asyncio.Future[None],
         *,
         max_datagram_size: int,
+        remote_port: int,
         on_datagram: Callable[[bytes], bool] | None = None,
         on_close: Callable[[Exception | None], None] | None = None,
+        on_error: Callable[[Exception], bool] | None = None,
+        on_transport_lost: Callable[[_ClientDatagramProtocol, Exception | None], None]
+        | None = None,
     ) -> None:
         self._queue = queue
         self._closed = closed
         self._max_datagram_size = max_datagram_size
+        self._remote_port = remote_port
         self.on_datagram = on_datagram
         self.on_close = on_close
+        self.on_error = on_error
+        self._on_transport_lost = on_transport_lost
         self.transport: asyncio.DatagramTransport | None = None
+        self._in_send = False
+        self._send_error: Exception | None = None
+
+    def begin_send(self) -> None:
+        self._in_send = True
+        self._send_error = None
+
+    def end_send(self) -> Exception | None:
+        self._in_send = False
+        err = self._send_error
+        self._send_error = None
+        return err
 
     def connection_made(self, transport: asyncio.BaseTransport) -> None:
         self.transport = cast(asyncio.DatagramTransport, transport)
 
     def datagram_received(self, data: bytes, addr: tuple[object, ...]) -> None:
-        del addr
+        if len(addr) < 2 or addr[1] != self._remote_port:
+            logger.debug(
+                "UDP client dropping datagram from unexpected source %r (expected port %d)",
+                addr,
+                self._remote_port,
+            )
+            return
         if len(data) > self._max_datagram_size:
             data = data[: self._max_datagram_size]
         handler = self.on_datagram
@@ -79,10 +139,20 @@ class _ClientDatagramProtocol(asyncio.DatagramProtocol):
             logger.debug("UDP client receive queue is full; dropping inbound datagram")
 
     def error_received(self, exc: Exception) -> None:
-        # Unconnected UDP sockets may still receive asynchronous ICMP errors
-        # (e.g. ECONNREFUSED); log and ignore so transient errors do not tear
-        # down the transport or abort unrelated in-flight requests.
-        logger.debug("UDP client received socket error (ignored): %s", exc)
+        if isinstance(exc, OSError) and exc.errno in _IGNORED_UDP_ERRNOS:
+            logger.debug("UDP client received transient socket error (ignored): %s", exc)
+            return
+        logger.debug("UDP client received socket error: %s", exc)
+        if self._in_send:
+            self._send_error = exc
+            return
+        error_handler = self.on_error
+        if error_handler is not None and error_handler(exc):
+            return
+        try:
+            self._queue.put_nowait(_ClientError(exc))
+        except asyncio.QueueFull:
+            logger.debug("UDP client receive queue is full; dropping socket error notification")
 
     def connection_lost(self, exc: Exception | None) -> None:
         while True:
@@ -94,13 +164,14 @@ class _ClientDatagramProtocol(asyncio.DatagramProtocol):
             self._queue.put_nowait(_ClientClosed(exc))
         except asyncio.QueueFull:  # pragma: no cover - queue drained above
             pass
+        if self._on_transport_lost is not None:
+            self._on_transport_lost(self, exc)
         if self.on_close is not None:
             self.on_close(exc)
         if not self._closed.done():
-            if exc is None:
-                self._closed.set_result(None)
-            else:
-                self._closed.set_exception(exc)
+            # Always resolve cleanly so an unexpected connection_lost(exc) never
+            # leaves an unretrieved exception on the internal _closed future.
+            self._closed.set_result(None)
 
 
 class UdpClient:
@@ -139,33 +210,73 @@ class UdpClient:
         self._open_lock = asyncio.Lock()
         self._transport: asyncio.DatagramTransport | None = None
         self._protocol: _ClientDatagramProtocol | None = None
-        self._queue: asyncio.Queue[bytes | _ClientClosed] | None = None
+        self._queue: asyncio.Queue[bytes | _ClientClosed | _ClientError] | None = None
         self._closed: asyncio.Future[None] | None = None
         self._remote_addr: SocketAddress | None = None
+        self._connection_lost = False
+        self._connection_lost_cause: Exception | None = None
         self._on_datagram: Callable[[bytes], bool] | None = None
         self._on_close: Callable[[Exception | None], None] | None = None
+        self._on_error: Callable[[Exception], bool] | None = None
 
     @property
     def is_open(self) -> bool:
         """Whether the underlying datagram transport is open."""
-        return self._transport is not None
+        return self._transport is not None and not _is_transport_closing(self._transport)
+
+    def _handle_transport_lost(
+        self,
+        protocol: _ClientDatagramProtocol,
+        exc: Exception | None,
+    ) -> None:
+        if self._protocol is protocol:
+            self._transport = None
+            self._protocol = None
+            self._queue = None
+            self._closed = None
+            self._remote_addr = None
+            self._connection_lost = True
+            self._connection_lost_cause = exc
 
     def set_datagram_handler(
         self,
         on_datagram: Callable[[bytes], bool] | None,
         on_close: Callable[[Exception | None], None] | None = None,
+        on_error: Callable[[Exception], bool] | None = None,
     ) -> None:
         """Register an optional push callback for multiplexed dispatch."""
         self._on_datagram = on_datagram
         self._on_close = on_close
+        self._on_error = on_error
         if self._protocol is not None:
             self._protocol.on_datagram = on_datagram
             self._protocol.on_close = on_close
+            self._protocol.on_error = on_error
+
+    def drain(self) -> int:
+        """Discard any queued stale datagrams and return the count discarded."""
+        queue = self._queue
+        if queue is None:
+            return 0
+        drained = 0
+        while True:
+            try:
+                item = queue.get_nowait()
+            except asyncio.QueueEmpty:
+                break
+            if isinstance(item, _ClientClosed):
+                try:
+                    queue.put_nowait(item)
+                except asyncio.QueueFull:  # pragma: no cover - item just dequeued
+                    pass
+                break
+            drained += 1
+        return drained
 
     async def open(self) -> None:
         """Resolve the target and open the datagram endpoint with address fallback."""
         async with self._open_lock:
-            if self._transport is not None:
+            if self.is_open:
                 return
 
             loop = asyncio.get_running_loop()
@@ -194,8 +305,10 @@ class UdpClient:
                         sock.bind(("0.0.0.0", 0))
                     elif family == socket.AF_INET6:
                         sock.bind(("::", 0))
+                    if isinstance(sock, _SOCKET_CLS):
+                        _probe_udp_route(family, socktype, proto, sockaddr)
 
-                    queue: asyncio.Queue[bytes | _ClientClosed] = asyncio.Queue(
+                    queue: asyncio.Queue[bytes | _ClientClosed | _ClientError] = asyncio.Queue(
                         maxsize=self._queue_capacity
                     )
                     closed = loop.create_future()
@@ -203,8 +316,11 @@ class UdpClient:
                         queue,
                         closed,
                         max_datagram_size=self._max_datagram_size,
+                        remote_port=self._port,
                         on_datagram=self._on_datagram,
                         on_close=self._on_close,
+                        on_error=self._on_error,
+                        on_transport_lost=self._handle_transport_lost,
                     )
 
                     def _make_protocol(
@@ -231,6 +347,8 @@ class UdpClient:
                 self._queue = queue
                 self._closed = closed
                 self._remote_addr = cast(SocketAddress, sockaddr)
+                self._connection_lost = False
+                self._connection_lost_cause = None
                 return
 
             raise TransportError(
@@ -247,6 +365,8 @@ class UdpClient:
             self._queue = None
             self._closed = None
             self._remote_addr = None
+            self._connection_lost = False
+            self._connection_lost_cause = None
 
             if transport is None:
                 return
@@ -260,17 +380,30 @@ class UdpClient:
 
     async def send(self, data: bytes) -> None:
         """Send a datagram to the resolved remote target."""
-        if self._transport is None or self._remote_addr is None:
+        if (
+            self._transport is None
+            or self._protocol is None
+            or self._remote_addr is None
+            or _is_transport_closing(self._transport)
+        ):
             raise TransportError("UDP client is not open")
+        protocol = self._protocol
+        protocol.begin_send()
         try:
             self._transport.sendto(data, self._remote_addr)
         except OSError as exc:
             raise TransportError("Failed to send UDP datagram") from exc
+        finally:
+            send_error = protocol.end_send()
+        if send_error is not None:
+            raise TransportError("Failed to send UDP datagram") from send_error
 
     async def receive(self, timeout: float) -> bytes:
         """Receive the next queued datagram with a timeout."""
         queue = self._queue
         if queue is None:
+            if self._connection_lost:
+                raise TransportError("UDP client is closed") from self._connection_lost_cause
             raise TransportError("UDP client is not open")
         try:
             item = await asyncio.wait_for(queue.get(), timeout=timeout)
@@ -283,6 +416,8 @@ class UdpClient:
             except asyncio.QueueFull:  # pragma: no cover - queue was drained on close
                 pass
             raise TransportError("UDP client is closed") from item.cause
+        if isinstance(item, _ClientError):
+            raise TransportError("UDP transport error") from item.cause
         return item
 
 
@@ -430,18 +565,25 @@ class UdpServer:
             maxsize=self._queue_capacity
         )
         closed = loop.create_future()
+        transport: asyncio.DatagramTransport | None = None
         try:
             transport, _ = await loop.create_datagram_endpoint(
                 lambda: _QueueingDatagramProtocol(queue, closed, on_drop=self._note_drop),
                 local_addr=(self._host, self._port),
             )
             sock = transport.get_extra_info("socket")
-            if isinstance(sock, socket.socket):
+            if sock is not None and hasattr(sock, "setsockopt"):
                 _apply_socket_buffers(sock, rcvbuf=self._rcvbuf, sndbuf=self._sndbuf)
         except OSError as exc:
+            if transport is not None:
+                transport.close()
             raise TransportError(
                 f"Unable to bind UDP server socket on {self._host}:{self._port}"
             ) from exc
+        except BaseException:
+            if transport is not None:
+                transport.close()
+            raise
 
         self._transport = transport
         self._queue = queue

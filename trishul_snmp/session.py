@@ -76,6 +76,16 @@ class SnmpSession:
     def lock(self) -> asyncio.Lock:
         return self._lock
 
+    @property
+    def engine_recovery_epoch(self) -> int:
+        """Monotonic USM engine-recovery epoch (0 for non-USM security models)."""
+        from trishul_snmp.security.usm import UsmModel
+
+        security = self._security
+        if isinstance(security, UsmModel):
+            return security.engine_recovery_epoch
+        return 0
+
     def consume_engine_recovery(self) -> bool:
         """Return True once when the USM model requests a post-REPORT retry.
 

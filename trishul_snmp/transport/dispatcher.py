@@ -49,6 +49,7 @@ class RequestDispatcher:
             client.set_datagram_handler(
                 self._handle_inbound_datagram,
                 self._handle_transport_closed,
+                self._handle_transport_error,
             )
 
     def _new_request_id(self) -> int:
@@ -183,6 +184,9 @@ class RequestDispatcher:
         Used exclusively by UsmModel.prepare() for engine-discovery probes.
         The caller owns parsing; the REPORT PDU never enters the normal flow.
         """
+        drain = getattr(self._client, "drain", None)
+        if callable(drain):
+            drain()
         attempts = self._retries + 1
         last_timeout: RequestTimeoutError | None = None
         for _ in range(attempts):
@@ -222,9 +226,15 @@ class RequestDispatcher:
             if not future.done():
                 future.set_exception(exc)
 
+    def _engine_recovery_triggered(self, epoch_before: int | None) -> bool:
+        if isinstance(epoch_before, int):
+            return int(getattr(self._security, "engine_recovery_epoch", 0)) > epoch_before
+        return bool(getattr(self._security, "engine_recovery_needed", False))
+
     def _handle_inbound_datagram(self, data: bytes) -> bool:
         if not self._pending:
             return False
+        epoch_before = getattr(self._security, "engine_recovery_epoch", None)
         try:
             pdu = self._security.unwrap_message(data)
         except AuthenticationError as exc:
@@ -233,7 +243,7 @@ class RequestDispatcher:
         except ProtocolError:
             return True
         if pdu is None:
-            if getattr(self._security, "engine_recovery_needed", False):
+            if self._engine_recovery_triggered(epoch_before):
                 self._fail_all_pending(
                     EngineRecoveryReportError(
                         "SNMPv3 engine-recovery REPORT received; retry the request "
@@ -263,6 +273,14 @@ class RequestDispatcher:
             err.__cause__ = exc
         self._fail_all_pending(err)
 
+    def _handle_transport_error(self, exc: Exception) -> bool:
+        if not self._pending:
+            return False
+        err = TransportError("UDP transport error")
+        err.__cause__ = exc
+        self._fail_all_pending(err)
+        return True
+
     async def _receive_matching_response(self, request_id: int) -> Pdu:
         loop = asyncio.get_running_loop()
         deadline = loop.time() + self._timeout
@@ -271,6 +289,7 @@ class RequestDispatcher:
             if remaining <= 0:
                 raise RequestTimeoutError("SNMP request timed out waiting for a response")
             data = await self._client.receive(remaining)
+            epoch_before = getattr(self._security, "engine_recovery_epoch", None)
             try:
                 pdu = self._security.unwrap_message(data)
             except AuthenticationError:
@@ -282,7 +301,7 @@ class RequestDispatcher:
                 # which adopts the peer's authoritative engine state and returns
                 # None. Surface it so the caller can retry immediately instead of
                 # waiting out the full timeout.
-                if getattr(self._security, "engine_recovery_needed", False):
+                if self._engine_recovery_triggered(epoch_before):
                     raise EngineRecoveryReportError(
                         "SNMPv3 engine-recovery REPORT received; retry the request "
                         "after adopting the peer's engine state",

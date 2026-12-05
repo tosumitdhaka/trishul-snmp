@@ -84,11 +84,13 @@ class InMemoryObjectSource:
         return oid
 
     def set_objects(self, objects: Iterable[ObjectInput]) -> tuple[OID, ...]:
-        """Insert or replace multiple object values or rules in O(N log N)."""
+        """Insert or replace multiple object values or rules atomically in O(N log N)."""
+        normalized: list[tuple[OID, ObjectValue]] = [
+            (self._normalize_target(target), value) for target, value in objects
+        ]
         inserted_oids: list[OID] = []
         added_new = False
-        for target, value in objects:
-            oid = self._normalize_target(target)
+        for oid, value in normalized:
             if oid not in self._values:
                 self._sorted_oids.append(oid)
                 added_new = True
