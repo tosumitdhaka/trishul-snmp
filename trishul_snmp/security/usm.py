@@ -892,7 +892,8 @@ class UsmModel:
             )
         if not ciphertext or len(ciphertext) % 8 != 0:
             raise ProtocolError(
-                f"3DES-EDE ciphertext length must be a positive multiple of 8, got {len(ciphertext)}"
+                f"3DES-EDE ciphertext length must be a positive multiple of 8, "
+                f"got {len(ciphertext)}"
             )
         key_material = self._priv_key(engine_id)
         des_key = key_material[:24]
