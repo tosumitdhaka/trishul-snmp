@@ -27,12 +27,23 @@ class _ResolveFailLoop:
 
 
 class _FakeSocket:
-    def __init__(self) -> None:
+    def __init__(self, *, bind_error: OSError | None = None) -> None:
         self.blocking: bool | None = None
+        self.bound_addr: tuple[str, int] | None = None
+        self.sockopts: list[tuple[int, int, int]] = []
         self.closed = False
+        self._bind_error = bind_error
 
     def setblocking(self, blocking: bool) -> None:
         self.blocking = blocking
+
+    def setsockopt(self, level: int, optname: int, value: int) -> None:
+        self.sockopts.append((level, optname, value))
+
+    def bind(self, addr: tuple[str, int]) -> None:
+        if self._bind_error is not None:
+            raise self._bind_error
+        self.bound_addr = addr
 
     def close(self) -> None:
         self.closed = True
@@ -66,12 +77,13 @@ class _ExplodingDatagramTransport(_FakeDatagramTransport):
 
 
 class _HappyLoop:
-    def __init__(self, *, recv_data: bytes = b"reply") -> None:
-        self.recv_data = recv_data
+    def __init__(self, *, transport: _FakeDatagramTransport | None = None) -> None:
+        self.transport = transport or _FakeDatagramTransport()
         self.getaddrinfo_calls: list[tuple[str, int, int, int]] = []
-        self.sock_connect_calls: list[tuple[_FakeSocket, tuple[str, int]]] = []
-        self.sock_sendall_calls: list[tuple[_FakeSocket, bytes]] = []
-        self.sock_recv_calls: list[tuple[_FakeSocket, int]] = []
+        self.endpoint_socks: list[object] = []
+
+    def create_future(self):
+        return asyncio.Future()
 
     async def getaddrinfo(
         self,
@@ -86,15 +98,12 @@ class _HappyLoop:
             (socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP, "", ("127.0.0.1", port)),
         ]
 
-    async def sock_connect(self, sock: _FakeSocket, sockaddr: tuple[str, int]) -> None:
-        self.sock_connect_calls.append((sock, sockaddr))
-
-    async def sock_sendall(self, sock: _FakeSocket, data: bytes) -> None:
-        self.sock_sendall_calls.append((sock, data))
-
-    async def sock_recv(self, sock: _FakeSocket, size: int) -> bytes:
-        self.sock_recv_calls.append((sock, size))
-        return self.recv_data
+    async def create_datagram_endpoint(self, factory, *, sock=None):
+        self.endpoint_socks.append(sock)
+        protocol = factory()
+        self.transport.protocol = cast(asyncio.DatagramProtocol, protocol)
+        self.transport.protocol.connection_made(self.transport)
+        return self.transport, protocol
 
 
 class _NoInfoLoop:
@@ -103,22 +112,10 @@ class _NoInfoLoop:
         return []
 
 
-class _ConnectFailLoop(_HappyLoop):
-    async def sock_connect(self, sock: _FakeSocket, sockaddr: tuple[str, int]) -> None:
-        del sock, sockaddr
-        raise OSError("connect failed")
-
-
-class _SendFailLoop(_HappyLoop):
-    async def sock_sendall(self, sock: _FakeSocket, data: bytes) -> None:
-        del sock, data
-        raise OSError("send failed")
-
-
-class _ReceiveFailLoop(_HappyLoop):
-    async def sock_recv(self, sock: _FakeSocket, size: int) -> bytes:
-        del sock, size
-        raise OSError("recv failed")
+class _EndpointFailLoop(_HappyLoop):
+    async def create_datagram_endpoint(self, factory, *, sock=None):
+        del factory, sock
+        raise OSError("endpoint failed")
 
 
 class _BindLoop:
@@ -195,11 +192,12 @@ def test_udp_client_send_and_receive_require_open_socket() -> None:
 
 
 def test_udp_client_open_send_receive_and_close_success(monkeypatch) -> None:
-    loop = _HappyLoop(recv_data=b"response-bytes")
+    transport = _FakeDatagramTransport()
+    loop = _HappyLoop(transport=transport)
     fake_socket = _FakeSocket()
     monkeypatch.setattr(asyncio, "get_running_loop", lambda: loop)
 
-    client = UdpClient("127.0.0.1", 161, max_datagram_size=2048)
+    client = UdpClient("127.0.0.1", 161, max_datagram_size=2048, rcvbuf=65536, sndbuf=32768)
 
     async def scenario() -> None:
         with monkeypatch.context() as context:
@@ -211,6 +209,8 @@ def test_udp_client_open_send_receive_and_close_success(monkeypatch) -> None:
             await client.open()
             await client.open()
         await client.send(b"payload")
+        assert transport.protocol is not None
+        transport.protocol.datagram_received(b"response-bytes", ("127.0.0.1", 161))
         data = await client.receive(timeout=0.25)
         assert data == b"response-bytes"
         await client.close()
@@ -220,10 +220,12 @@ def test_udp_client_open_send_receive_and_close_success(monkeypatch) -> None:
 
     assert loop.getaddrinfo_calls == [("127.0.0.1", 161, socket.SOCK_DGRAM, socket.IPPROTO_UDP)]
     assert fake_socket.blocking is False
-    assert loop.sock_connect_calls == [(fake_socket, ("127.0.0.1", 161))]
-    assert loop.sock_sendall_calls == [(fake_socket, b"payload")]
-    assert loop.sock_recv_calls == [(fake_socket, 2048)]
-    assert fake_socket.closed is True
+    assert fake_socket.bound_addr == ("0.0.0.0", 0)
+    assert (socket.SOL_SOCKET, socket.SO_RCVBUF, 65536) in fake_socket.sockopts
+    assert (socket.SOL_SOCKET, socket.SO_SNDBUF, 32768) in fake_socket.sockopts
+    assert loop.endpoint_socks == [fake_socket]
+    assert transport.sendto_calls == [(b"payload", ("127.0.0.1", 161))]
+    assert transport.closed is True
 
 
 def test_udp_client_open_wraps_empty_resolution_result(monkeypatch) -> None:
@@ -250,14 +252,14 @@ def test_udp_client_open_wraps_socket_creation_failure(monkeypatch) -> None:
     async def scenario() -> None:
         with monkeypatch.context() as context:
             context.setattr(socket, "socket", _raise_socket_error)
-            with pytest.raises(TransportError, match="Unable to create UDP socket"):
+            with pytest.raises(TransportError, match="Unable to open UDP socket"):
                 await client.open()
 
     asyncio.run(scenario())
 
 
-def test_udp_client_open_wraps_connect_failure_and_closes_socket(monkeypatch) -> None:
-    loop = _ConnectFailLoop()
+def test_udp_client_open_wraps_endpoint_failure_and_closes_socket(monkeypatch) -> None:
+    loop = _EndpointFailLoop()
     fake_socket = _FakeSocket()
     monkeypatch.setattr(asyncio, "get_running_loop", lambda: loop)
     client = UdpClient("127.0.0.1", 161)
@@ -269,7 +271,7 @@ def test_udp_client_open_wraps_connect_failure_and_closes_socket(monkeypatch) ->
                 "socket",
                 lambda family, socktype, proto, fileno=None: fake_socket,
             )
-            with pytest.raises(TransportError, match="Unable to connect UDP socket"):
+            with pytest.raises(TransportError, match="Unable to open UDP socket"):
                 await client.open()
 
     asyncio.run(scenario())
@@ -278,12 +280,20 @@ def test_udp_client_open_wraps_connect_failure_and_closes_socket(monkeypatch) ->
 
 
 def test_udp_client_send_wraps_socket_oserror(monkeypatch) -> None:
-    loop = _SendFailLoop()
+    transport = _ExplodingDatagramTransport()
+    loop = _HappyLoop(transport=transport)
+    fake_socket = _FakeSocket()
     monkeypatch.setattr(asyncio, "get_running_loop", lambda: loop)
     client = UdpClient("127.0.0.1", 161)
-    client._socket = _FakeSocket()
 
     async def scenario() -> None:
+        with monkeypatch.context() as context:
+            context.setattr(
+                socket,
+                "socket",
+                lambda family, socktype, proto, fileno=None: fake_socket,
+            )
+            await client.open()
         with pytest.raises(TransportError, match="Failed to send UDP datagram"):
             await client.send(b"payload")
 
@@ -291,9 +301,6 @@ def test_udp_client_send_wraps_socket_oserror(monkeypatch) -> None:
 
 
 def test_udp_client_receive_wraps_timeout(monkeypatch) -> None:
-    loop = _HappyLoop()
-    monkeypatch.setattr(asyncio, "get_running_loop", lambda: loop)
-
     async def _raise_timeout(awaitable, *, timeout: float):
         del timeout
         close = getattr(awaitable, "close", None)
@@ -303,7 +310,7 @@ def test_udp_client_receive_wraps_timeout(monkeypatch) -> None:
 
     monkeypatch.setattr(asyncio, "wait_for", _raise_timeout)
     client = UdpClient("127.0.0.1", 161)
-    client._socket = _FakeSocket()
+    client._queue = asyncio.Queue()
 
     async def scenario() -> None:
         with pytest.raises(RequestTimeoutError, match="timed out waiting for a response"):
@@ -316,8 +323,6 @@ def test_udp_client_receive_wraps_distinct_asyncio_timeout(monkeypatch) -> None:
     class _AsyncTimeoutError(Exception):
         pass
 
-    loop = _HappyLoop()
-    monkeypatch.setattr(asyncio, "get_running_loop", lambda: loop)
     monkeypatch.setattr(asyncio, "TimeoutError", _AsyncTimeoutError)
 
     async def _raise_timeout(awaitable, *, timeout: float):
@@ -329,7 +334,7 @@ def test_udp_client_receive_wraps_distinct_asyncio_timeout(monkeypatch) -> None:
 
     monkeypatch.setattr(asyncio, "wait_for", _raise_timeout)
     client = UdpClient("127.0.0.1", 161)
-    client._socket = _FakeSocket()
+    client._queue = asyncio.Queue()
 
     async def scenario() -> None:
         with pytest.raises(RequestTimeoutError, match="timed out waiting for a response"):
@@ -338,14 +343,24 @@ def test_udp_client_receive_wraps_distinct_asyncio_timeout(monkeypatch) -> None:
     asyncio.run(scenario())
 
 
-def test_udp_client_receive_wraps_socket_oserror(monkeypatch) -> None:
-    loop = _ReceiveFailLoop()
+def test_udp_client_receive_raises_transport_error_on_close(monkeypatch) -> None:
+    transport = _FakeDatagramTransport()
+    loop = _HappyLoop(transport=transport)
+    fake_socket = _FakeSocket()
     monkeypatch.setattr(asyncio, "get_running_loop", lambda: loop)
     client = UdpClient("127.0.0.1", 161)
-    client._socket = _FakeSocket()
 
     async def scenario() -> None:
-        with pytest.raises(TransportError, match="Failed to receive UDP datagram"):
+        with monkeypatch.context() as context:
+            context.setattr(
+                socket,
+                "socket",
+                lambda family, socktype, proto, fileno=None: fake_socket,
+            )
+            await client.open()
+        assert transport.protocol is not None
+        transport.protocol.connection_lost(OSError("recv failed"))
+        with pytest.raises(TransportError, match="UDP client is closed"):
             await client.receive(timeout=0.1)
 
     asyncio.run(scenario())
