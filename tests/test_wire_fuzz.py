@@ -18,7 +18,9 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from trishul_snmp.errors import ProtocolError
+from trishul_snmp.errors import AuthenticationError, ProtocolError
+from trishul_snmp.notify.events import decode_notification
+from trishul_snmp.security.usm import AuthProtocol, PrivProtocol, UsmUser
 from trishul_snmp.types import (
     Counter32Value,
     Counter64Value,
@@ -35,6 +37,7 @@ from trishul_snmp.wire.asn1 import _decode_oid, decode_value, encode_value
 from trishul_snmp.wire.ber import decode_length, decode_tlv
 from trishul_snmp.wire.message import decode_message
 from trishul_snmp.wire.pdu import decode_pdu
+from trishul_snmp.wire.v3message import decode_scoped_pdu, decode_v3_message
 
 _INT_MIN = -(1 << 31)
 _INT_MAX = (1 << 31) - 1
@@ -234,11 +237,6 @@ def test_decode_tlv_accepts_minimal_long_form_length() -> None:
 # --------------------------------------------------------------------------- #
 # SNMPv3 fuzz properties: decode_v3_message, decode_scoped_pdu, decode_notification.
 # --------------------------------------------------------------------------- #
-
-from trishul_snmp.errors import AuthenticationError  # noqa: E402
-from trishul_snmp.notify.events import decode_notification  # noqa: E402
-from trishul_snmp.security.usm import AuthProtocol, PrivProtocol, UsmUser  # noqa: E402
-from trishul_snmp.wire.v3message import decode_scoped_pdu, decode_v3_message  # noqa: E402
 
 _FUZZ_V3_USERS = (
     UsmUser(username="fuzz"),

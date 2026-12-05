@@ -261,13 +261,6 @@ def test_unwrap_enforces_timeliness_boot_latch_and_monotonic_advance() -> None:
     with pytest.raises(ProtocolError, match="window"):
         model.unwrap_message(stale)
 
-    # Too far ahead (>150s ahead)
-    future = _build_signed_v3_message(
-        model, resp, flags=MSG_FLAG_AUTH, engine_boots=5, engine_time=1151
-    )
-    with pytest.raises(ProtocolError, match="window"):
-        model.unwrap_message(future)
-
     # Lower boots
     lower_boots = _build_signed_v3_message(
         model, resp, flags=MSG_FLAG_AUTH, engine_boots=4, engine_time=1000
@@ -282,12 +275,26 @@ def test_unwrap_enforces_timeliness_boot_latch_and_monotonic_advance() -> None:
     with pytest.raises(ProtocolError, match="latched"):
         model.unwrap_message(latched)
 
-    # In-window forward drift advances engine_time monotonically
-    drift = _build_signed_v3_message(
-        model, resp, flags=MSG_FLAG_AUTH, engine_boots=5, engine_time=1025
+    # RFC 3414 §3.2.7(b): authenticated forward jump >150s is accepted & latched
+    forward_jump = _build_signed_v3_message(
+        model, resp, flags=MSG_FLAG_AUTH, engine_boots=5, engine_time=1250
     )
-    assert model.unwrap_message(drift) == resp
-    assert model._engine_time == 1025
+    assert model.unwrap_message(forward_jump) == resp
+    assert model._engine_time == 1250
+
+    # After latching to 1250, a message >150s behind (1099) is rejected as stale
+    stale_after_jump = _build_signed_v3_message(
+        model, resp, flags=MSG_FLAG_AUTH, engine_boots=5, engine_time=1099
+    )
+    with pytest.raises(ProtocolError, match="window"):
+        model.unwrap_message(stale_after_jump)
+
+    # Within 150s behind the latched time (1100) is still accepted without rollback
+    in_window_behind = _build_signed_v3_message(
+        model, resp, flags=MSG_FLAG_AUTH, engine_boots=5, engine_time=1100
+    )
+    assert model.unwrap_message(in_window_behind) == resp
+    assert model._engine_time == 1250
 
     # Higher boots (reboot) advances monotonically
     reboot = _build_signed_v3_message(
@@ -445,6 +452,7 @@ def test_v3_listener_inform_wrong_engine_id_sends_unknown_engine_report() -> Non
         listener._server = server  # type: ignore[attr-defined]
         event = await listener.receive()
         assert event.request_id == 78
+        assert listener.drop_counts == {DropReason.UNKNOWN_ENGINE_ID: 1}
 
     asyncio.run(scenario())
 
@@ -933,3 +941,178 @@ def test_decode_v3_notification_rejects_stray_auth_or_priv_params() -> None:
     )
     with pytest.raises(ProtocolError, match="priv_params"):
         decode_v3_notification_message(with_priv_params, user=user)
+
+
+def test_v3_listener_unknown_engine_id_reportable_wrong_username_no_enumeration() -> None:
+    """Blocker #1: unknown engine_id reportable packet with wrong username still returns REPORT."""
+    configured_user = _make_authnopriv_user()
+    wrong_user = UsmUser(
+        username="nonexistent",
+        auth_protocol=AuthProtocol.SHA1,
+        auth_key=b"wrongpass1234",
+    )
+    local_engine = UsmLocalEngine(_ENGINE_ID, engine_boots=10, engine_time=500)
+    wrong_user_model = _make_model(
+        wrong_user, engine_id=_OTHER_ENGINE_ID, boots=10, engine_time=500
+    )
+    right_model = _make_model(configured_user, engine_id=_ENGINE_ID, boots=10, engine_time=500)
+
+    varbinds = (RawVarBind(oid=(1, 3, 6, 1, 2, 1, 1, 3, 0), value=NullValue()),)
+    wrong_user_inform = wrong_user_model.wrap_pdu(
+        Pdu(
+            pdu_type=PduType.INFORM_REQUEST,
+            request_id=91,
+            error_status=0,
+            error_index=0,
+            varbinds=varbinds,
+        )
+    )
+    good_inform = right_model.wrap_pdu(
+        Pdu(
+            pdu_type=PduType.INFORM_REQUEST,
+            request_id=92,
+            error_status=0,
+            error_index=0,
+            varbinds=varbinds,
+        )
+    )
+
+    server = _FakeServer(
+        [
+            _FakeDatagram(wrong_user_inform, ("127.0.0.1", 50021)),
+            _FakeDatagram(good_inform, ("127.0.0.1", 50022)),
+        ]
+    )
+
+    async def scenario() -> None:
+        listener = V3NotificationListener(user=configured_user, local_engine=local_engine)
+        listener._server = server  # type: ignore[attr-defined]
+        event = await listener.receive()
+        assert event.request_id == 92
+        assert listener.drop_counts == {DropReason.UNKNOWN_ENGINE_ID: 1}
+
+    asyncio.run(scenario())
+
+    assert len(server.sent) == 2
+    report_view = decode_v3_message(server.sent[0][0])
+    ctx_eid, _ctx, report_pdu = decode_scoped_pdu(report_view.msg_data_bytes)
+    assert report_pdu.pdu_type is PduType.REPORT
+    assert report_pdu.request_id == 0
+    assert ctx_eid == local_engine.engine_id
+    assert report_pdu.varbinds[0].oid == _UNKNOWN_ENGINE_IDS_OID
+    assert report_pdu.varbinds[0].value == Counter32Value(1)
+
+
+def test_responder_oversized_community_drops_cleanly() -> None:
+    """Minor #4: unsendable fallback (oversized community) returns None and is dropped."""
+    oversized_community = "c" * 500
+    responder = V2cResponder(
+        objects=[((1, 3, 6, 1, 2, 1, 1, 1, 0), IntegerValue(1))],
+        max_response_bytes=484,
+    )
+
+    get_req = SnmpMessage(
+        SNMP_V2C_VERSION,
+        oversized_community,
+        Pdu(PduType.GET, 1, 0, 0, (RawVarBind((1, 3, 6, 1, 2, 1, 1, 1, 0), NullValue()),)),
+    )
+    assert responder._build_response_message(get_req) is None
+
+    bulk_req = SnmpMessage(
+        SNMP_V2C_VERSION,
+        oversized_community,
+        Pdu(PduType.GET_BULK, 2, 0, 5, (RawVarBind((1, 3, 6, 1), NullValue()),)),
+    )
+    assert responder._build_response_message(bulk_req) is None
+
+    # End-to-end handle_request drops oversized community and serves the next valid request
+    valid_req = SnmpMessage(
+        SNMP_V2C_VERSION,
+        "public",
+        Pdu(PduType.GET, 3, 0, 0, (RawVarBind((1, 3, 6, 1, 2, 1, 1, 1, 0), NullValue()),)),
+    )
+    server = _FakeServer(
+        [
+            _FakeDatagram(encode_message(get_req), ("127.0.0.1", 51001)),
+            _FakeDatagram(encode_message(bulk_req), ("127.0.0.1", 51002)),
+            _FakeDatagram(encode_message(valid_req), ("127.0.0.1", 51003)),
+        ]
+    )
+
+    async def scenario() -> None:
+        responder._server = server  # type: ignore[attr-defined]
+        await responder.handle_request()
+
+    asyncio.run(scenario())
+    assert len(server.sent) == 1
+    sent_msg = decode_message(server.sent[0][0])
+    assert sent_msg.pdu.request_id == 3
+
+
+def test_replay_guard_rejects_noauthpriv_and_invalid_msg_id() -> None:
+    """Minor #5: direct V3ReplayGuard.check rejects noAuthPriv and out-of-range msg_id."""
+    guard = V3ReplayGuard()
+    with pytest.raises(ProtocolError, match="noAuthPriv"):
+        guard.check(
+            engine_id=_ENGINE_ID,
+            engine_boots=1,
+            engine_time=10,
+            username="u",
+            salt=b"\x01" * 8,
+            flags=MSG_FLAG_PRIV,
+        )
+
+    for bad_msg_id in (-1, 1 << 31):
+        with pytest.raises(ProtocolError, match="msgID"):
+            guard.check(
+                engine_id=_ENGINE_ID,
+                engine_boots=1,
+                engine_time=10,
+                username="u",
+                salt=b"",
+                flags=MSG_FLAG_AUTH,
+                msg_id=bad_msg_id,
+                auth_params=b"\xaa" * 12,
+            )
+
+
+def test_scoped_pdu_rejects_v1_trap_and_unwrap_rejects_stray_params() -> None:
+    """Nits: v3 ScopedPDU rejects SNMPv1 TRAP; unwrap_message rejects stray auth/priv params."""
+    v1_trap = build_trap_pdu(
+        enterprise=(1, 3, 6, 1),
+        agent_addr="127.0.0.1",
+        generic_trap=0,
+        specific_trap=0,
+        timestamp=0,
+    )
+    with pytest.raises(ProtocolError, match="Trap-PDU"):
+        encode_scoped_pdu(_ENGINE_ID, b"", v1_trap)
+
+    raw_scoped_trap = encode_tlv(
+        0x30,
+        encode_tlv(0x04, _ENGINE_ID) + encode_tlv(0x04, b"") + encode_pdu(v1_trap),
+    )
+    with pytest.raises(ProtocolError, match="Trap-PDU"):
+        decode_scoped_pdu(raw_scoped_trap)
+
+    # UsmModel.unwrap_message rejects non-empty auth_params with MSG_FLAG_AUTH clear
+    noauth_model = _make_model(UsmUser(username="plain"), boots=5, engine_time=1000)
+    resp = Pdu(pdu_type=PduType.RESPONSE, request_id=1, error_status=0, error_index=0, varbinds=())
+    scoped = encode_scoped_pdu(_ENGINE_ID, b"", resp)
+    stray_auth = encode_v3_message(
+        1, 65507, 0, UsmParams(_ENGINE_ID, 5, 1000, b"plain", b"\x01", b""), scoped
+    )
+    with pytest.raises(ProtocolError, match="auth_params"):
+        noauth_model.unwrap_message(stray_auth)
+
+    # UsmModel.unwrap_message rejects non-empty priv_params with MSG_FLAG_PRIV clear
+    auth_model = _make_model(_make_authnopriv_user(), boots=5, engine_time=1000)
+    stray_priv = encode_v3_message(
+        1,
+        65507,
+        MSG_FLAG_AUTH,
+        UsmParams(_ENGINE_ID, 5, 1000, b"authuser", b"\x00" * 12, b"\x02"),
+        scoped,
+    )
+    with pytest.raises(ProtocolError, match="priv_params"):
+        auth_model.unwrap_message(stray_priv)
