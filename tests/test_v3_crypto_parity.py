@@ -355,17 +355,14 @@ def test_priv_key_mismatch_fails_to_decode() -> None:
 
 @pytest.mark.parametrize("priv", _EXTENDED_PRIVS)
 def test_extended_priv_key_requires_auth_protocol(priv: PrivProtocol) -> None:
-    """Every long-key priv derivation refuses to run without an auth protocol."""
-    user = UsmUser(
-        username="noauth",
-        auth_protocol=AuthProtocol.NONE,
-        priv_protocol=priv,
-        priv_key=_PRIV_PASSWORD,
-    )
-    model = UsmModel(user=user)
-    model._engine_id = _ENGINE_ID
-    with pytest.raises(ProtocolError, match="without an auth protocol"):
-        model._priv_key(_ENGINE_ID)
+    """noAuthPriv is rejected at UsmUser construction per RFC 3412/3414."""
+    with pytest.raises(ProtocolError, match="noAuthPriv"):
+        UsmUser(
+            username="noauth",
+            auth_protocol=AuthProtocol.NONE,
+            priv_protocol=priv,
+            priv_key=_PRIV_PASSWORD,
+        )
 
 
 # ── 3DES-EDE-CBC (draft-reeder usm3DESEDEPrivProtocol) ───────────────────────
@@ -637,10 +634,6 @@ def test_priv_protocol_enum_surface() -> None:
 
 
 def test_des_cbc_still_unsupported_with_installed_cryptography() -> None:
-    """#11 DES-CBC: the installed cryptography exposes no single-DES primitive,
-    so PrivProtocol.DES keeps raising ProtocolError instead of vendoring crypto."""
-    model = _make_model(priv=PrivProtocol.DES)
+    """#11 DES-CBC: PrivProtocol.DES is rejected at UsmUser construction."""
     with pytest.raises(ProtocolError, match="DES"):
-        model.wrap_pdu(_get_pdu(38))
-    with pytest.raises(ProtocolError, match="DES"):
-        model._decrypt_des(b"\x04\x04data", b"\x00" * 8)
+        _make_model(priv=PrivProtocol.DES)
