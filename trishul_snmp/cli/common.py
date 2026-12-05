@@ -621,6 +621,55 @@ def _parse_v3_user(args: argparse.Namespace) -> UsmUser:
             "DES-CBC privacy is unavailable: the installed cryptography package no longer "
             "exposes a single-DES primitive; use aes128, aes192, aes256, or 3des-ede"
         )
+    auth_supplied = _supplied_secret_flags(
+        args,
+        inline_name="auth_key",
+        env_name="auth_key_env",
+        file_name="auth_key_file",
+    )
+    priv_supplied = _supplied_secret_flags(
+        args,
+        inline_name="priv_key",
+        env_name="priv_key_env",
+        file_name="priv_key_file",
+    )
+
+    if auth_protocol is AuthProtocol.NONE:
+        if auth_supplied:
+            raise ValueError(
+                "--auth-key, --auth-key-env, and --auth-key-file require --auth-protocol to be "
+                "md5, sha1, sha224, sha256, sha384, or sha512"
+            )
+    elif not auth_supplied:
+        raise ValueError(
+            "SNMPv3 auth requires exactly one of --auth-key, --auth-key-env, or --auth-key-file"
+        )
+
+    if priv_protocol is PrivProtocol.NONE:
+        if priv_supplied:
+            raise ValueError(
+                "--priv-key, --priv-key-env, and --priv-key-file require --priv-protocol to be "
+                "aes128, aes192, aes256, or 3des-ede"
+            )
+    else:
+        if auth_protocol is AuthProtocol.NONE:
+            raise ValueError("--priv-protocol requires --auth-protocol to be enabled")
+        if not priv_supplied:
+            raise ValueError(
+                "SNMPv3 privacy requires exactly one of --priv-key, "
+                "--priv-key-env, or --priv-key-file"
+            )
+
+    auth_key_file = getattr(args, "auth_key_file", None)
+    priv_key_file = getattr(args, "priv_key_file", None)
+    if (
+        auth_key_file is not None
+        and priv_key_file is not None
+        and str(auth_key_file) == "-"
+        and str(priv_key_file) == "-"
+    ):
+        raise ValueError("--auth-key-file and --priv-key-file cannot both read from stdin ('-')")
+
     auth_key = _resolve_secret(
         args,
         inline_name="auth_key",
@@ -636,32 +685,6 @@ def _parse_v3_user(args: argparse.Namespace) -> UsmUser:
         label="priv",
     )
 
-    if auth_protocol is AuthProtocol.NONE:
-        if auth_key is not None:
-            raise ValueError(
-                "--auth-key, --auth-key-env, and --auth-key-file require --auth-protocol to be "
-                "md5, sha1, sha224, sha256, sha384, or sha512"
-            )
-    elif auth_key is None:
-        raise ValueError(
-            "SNMPv3 auth requires exactly one of --auth-key, --auth-key-env, or --auth-key-file"
-        )
-
-    if priv_protocol is PrivProtocol.NONE:
-        if priv_key is not None:
-            raise ValueError(
-                "--priv-key, --priv-key-env, and --priv-key-file require --priv-protocol to be "
-                "aes128, aes192, aes256, or 3des-ede"
-            )
-    else:
-        if auth_protocol is AuthProtocol.NONE:
-            raise ValueError("--priv-protocol requires --auth-protocol to be enabled")
-        if priv_key is None:
-            raise ValueError(
-                "SNMPv3 privacy requires exactly one of --priv-key, "
-                "--priv-key-env, or --priv-key-file"
-            )
-
     return UsmUser(
         username=username,
         auth_protocol=auth_protocol,
@@ -669,6 +692,30 @@ def _parse_v3_user(args: argparse.Namespace) -> UsmUser:
         priv_protocol=priv_protocol,
         priv_key=priv_key or b"",
     )
+
+
+def _supplied_secret_flags(
+    args: argparse.Namespace,
+    *,
+    inline_name: str,
+    env_name: str,
+    file_name: str,
+) -> list[str]:
+    return [
+        flag
+        for flag, val in (
+            (f"--{inline_name.replace('_', '-')}", getattr(args, inline_name, None)),
+            (f"--{env_name.replace('_', '-')}", getattr(args, env_name, None)),
+            (f"--{file_name.replace('_', '-')}", getattr(args, file_name, None)),
+        )
+        if val is not None
+    ]
+
+
+def _strip_single_line_ending(text: str) -> str:
+    if text.endswith("\r\n"):
+        return text.removesuffix("\r\n")
+    return text.removesuffix("\n")
 
 
 def _resolve_secret(
@@ -679,22 +726,18 @@ def _resolve_secret(
     file_name: str,
     label: str,
 ) -> bytes | None:
-    inline_value = getattr(args, inline_name, None)
-    env_var = getattr(args, env_name, None)
-    file_path = getattr(args, file_name, None)
-    supplied = [
-        flag
-        for flag, val in (
-            (f"--{inline_name.replace('_', '-')}", inline_value),
-            (f"--{env_name.replace('_', '-')}", env_var),
-            (f"--{file_name.replace('_', '-')}", file_path),
-        )
-        if val is not None
-    ]
+    supplied = _supplied_secret_flags(
+        args,
+        inline_name=inline_name,
+        env_name=env_name,
+        file_name=file_name,
+    )
     if len(supplied) > 1:
         raise ValueError(f"Use only one of {', '.join(supplied)}")
+    inline_value = getattr(args, inline_name, None)
     if inline_value is not None:
         return str(inline_value).encode("utf-8")
+    env_var = getattr(args, env_name, None)
     if env_var is not None:
         env_value = os.environ.get(str(env_var))
         if env_value is None:
@@ -702,10 +745,14 @@ def _resolve_secret(
                 f"Environment variable {env_var} is not set for SNMPv3 {label} credentials"
             )
         return env_value.encode("utf-8")
+    file_path = getattr(args, file_name, None)
     if file_path is not None:
-        if str(file_path) == "-":
-            return sys.stdin.read().rstrip("\r\n").encode("utf-8")
-        return Path(str(file_path)).read_text(encoding="utf-8").rstrip("\r\n").encode("utf-8")
+        raw_text = (
+            sys.stdin.read()
+            if str(file_path) == "-"
+            else Path(str(file_path)).read_bytes().decode("utf-8")
+        )
+        return _strip_single_line_ending(raw_text).encode("utf-8")
     return None
 
 

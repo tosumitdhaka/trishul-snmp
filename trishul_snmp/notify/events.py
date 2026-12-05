@@ -163,6 +163,14 @@ class NotificationEvent:
         return payload
 
 
+def _is_allowed_notification_pdu(version: int, pdu_type: PduType) -> bool:
+    if version == SNMP_V1_VERSION:
+        return pdu_type is PduType.TRAP
+    if version == SNMP_V2C_VERSION:
+        return pdu_type in {PduType.SNMPV2_TRAP, PduType.INFORM_REQUEST}
+    return False
+
+
 def _snmp_version_label(version: int) -> str | None:
     if version == SNMP_V1_VERSION:
         return "1"
@@ -178,6 +186,11 @@ def notification_event_from_message(
     bundle: MibBundle | None,
 ) -> NotificationEvent:
     """Convert a low-level notification message into the public event model."""
+    if not _is_allowed_notification_pdu(message.version, message.pdu.pdu_type):
+        raise ValueError(
+            f"Unsupported notification PDU type {message.pdu.pdu_type!r} "
+            f"for SNMP version {message.version!r}"
+        )
     return _notification_event_from_pdu(
         pdu=message.pdu,
         request_id=message.pdu.request_id,
@@ -400,12 +413,14 @@ def _build_member_bindings(
 
     matched: list[VarBind | None] = [None] * len(declared_members)
     used_indices: set[int] = set()
+    unresolved_slots: set[int] = set()
 
     # First pass: match declared members by OID prefix (exact or instance suffix).
     if bundle is not None:
         for slot, member in enumerate(declared_members):
             member_node = bundle.resolve_node(member.module, member.object)
             if member_node is None:
+                unresolved_slots.add(slot)
                 continue
             member_oid = member_node.oid
             prefix_len = len(member_oid)
@@ -416,11 +431,11 @@ def _build_member_bindings(
                     matched[slot] = vb
                     used_indices.add(idx)
                     break
+    else:
+        unresolved_slots.update(range(len(declared_members)))
 
-    # Second pass: positional fallback for any remaining unmatched member slots.
-    for slot, existing in enumerate(matched):
-        if existing is not None:
-            continue
+    # Second pass: positional fallback only for slots whose member OID could not be resolved.
+    for slot in sorted(unresolved_slots):
         if slot < len(payload_varbinds) and slot not in used_indices:
             matched[slot] = payload_varbinds[slot]
             used_indices.add(slot)

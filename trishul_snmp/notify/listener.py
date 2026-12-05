@@ -11,6 +11,7 @@ from trishul_snmp.errors import AuthenticationError, ProtocolError, TransportErr
 from trishul_snmp.mib.bundle import MibBundle
 from trishul_snmp.notify.events import (
     NotificationEvent,
+    _is_allowed_notification_pdu,
     notification_event_from_message,
     notification_event_from_v3_envelope,
 )
@@ -485,14 +486,6 @@ class V3NotificationListener(_BaseNotificationListener):
 
 
 V2cNotificationListener = SnmpNotificationListener
-
-
-def _is_allowed_notification_pdu(version: int, pdu_type: PduType) -> bool:
-    if version == SNMP_V1_VERSION:
-        return pdu_type is PduType.TRAP
-    if version == SNMP_V2C_VERSION:
-        return pdu_type in {PduType.SNMPV2_TRAP, PduType.INFORM_REQUEST}
-    return False
 
 
 def _normalize_communities(communities: Sequence[str] | None) -> frozenset[str] | None:

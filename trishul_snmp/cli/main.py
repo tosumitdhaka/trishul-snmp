@@ -210,7 +210,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             return result
         return asyncio.run(result)
     except KeyboardInterrupt:
-        return 0 if args.command == "listen" else 130
+        return 0 if args.command == "listen" and args.count == 0 else 130
     except (ImportError, OSError, TsnmpError, ValueError) as exc:
         print(f"tsnmp: {exc}", file=sys.stderr)
         return 1

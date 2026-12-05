@@ -171,12 +171,11 @@ def _varbind_payload(varbind: VarBind) -> dict[str, object]:
 def _notification_payload(event: NotificationEvent) -> dict[str, object]:
     payload: dict[str, object] = {
         "request_id": event.request_id,
+        "community": event.community,
         "pdu_type": event.pdu_type,
         "varbinds": [_varbind_payload(varbind) for varbind in event.varbinds],
         "member_bindings": [_member_binding_payload(binding) for binding in event.member_bindings],
     }
-    if event.community is not None:
-        payload["community"] = event.community
     if event.source_address is not None:
         payload["source_address"] = {
             "host": event.source_host,
@@ -199,10 +198,13 @@ def _notification_payload(event: NotificationEvent) -> dict[str, object]:
     if event.context_engine_id is not None:
         payload["context_engine_id"] = event.context_engine_id.hex()
     if event.context_name is not None:
+        payload["context_name"] = event.context_name.hex()
         try:
-            payload["context_name"] = event.context_name.decode("utf-8")
+            context_name_text = event.context_name.decode("utf-8")
         except UnicodeDecodeError:
-            payload["context_name"] = event.context_name.hex()
+            context_name_text = None
+        if context_name_text is not None and context_name_text.isprintable():
+            payload["context_name_text"] = context_name_text
     if event.authoritative_engine_id is not None:
         payload["authoritative_engine_id"] = event.authoritative_engine_id.hex()
     if event.authoritative_engine_boots is not None:
