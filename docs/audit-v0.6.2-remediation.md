@@ -46,14 +46,14 @@ Parent integration branch: `release/v0.7.0`
 
 ## PR 3 — `pr3/p2-rfc-mib-responder-cli` (RFC Completeness, MIB/Responder/CLI & Public API)
 
-- [ ] Implement RFC 2579 `DISPLAY-HINT` formatting (integer & octet-string) in `mib/render.py`.
-- [ ] Fix `OctetStringValue.to_display_string()` for multiline `\r`/`\n`/`\t` text, fix empty/unlabeled BITS rendering, and apply scalar `.0` resolution in `lookup_metadata()`/`enrich_varbinds()`.
-- [ ] Validate `oid_index.json` entries against `node.oid == oid`, enforce deterministic duplicate-OID precedence, reject `bool` in OID/enum checks, fix schema version tuple comparison, wrap loader I/O/decode errors in `BundleValidationError`, and fix `search(..., limit=0)`.
-- [ ] Fix `V2cResponder` `noSuchInstance` on `GET`, RFC 3416 §4.2.3 fixed-stride `GETBULK` padding, `genErr` handling on callback/rule exceptions, empty community normalization, `RandomNumericRule` validation, and injectable `rng`/`clock` in simulation rules (removing `time.sleep` from `test_simulation_rules.py`).
-- [ ] Fix `V1Notifier.send_trap()` (stop prepending `sysUpTime.0`), implement RFC 3584 v1→`notification_oid`/uptime decoding and version-vs-PDU filtering in `notify/listener.py` & `events.py`.
-- [ ] Fix `V1Manager.get_bulk()` (validate `non_repeaters >= 0`, map `error_index`, enrich synthetic `EndOfMibView`, non-increasing guard, batched multi-OID `GETNEXT`).
-- [ ] Fix CLI `--community ""` security bypass, add `--community-env` and `--*-key-file`/stdin, add `flush=True` + clean Ctrl-C exit on `tsnmp listen`, fix `parse_snmp_value` whitespace/bounds, fix CLI numeric range validation & JSON output schema (`community`, `context_name`, typed `value`).
-- [ ] Export missing public symbols (`TsnmpError`, `WalkError`, `NodeValueMetadata`, `SnmpManager`, `V3Manager`, `UdpServer`, notifier classes) and unify `send_with_engine_recovery()` on `SnmpSession`.
+- [x] Implement RFC 2579 `DISPLAY-HINT` formatting (integer & octet-string) in `mib/render.py`.
+- [x] Fix `OctetStringValue.to_display_string()` for multiline `\r`/`\n`/`\t` text, fix empty/unlabeled BITS rendering, and apply scalar `.0` resolution in `lookup_metadata()`/`enrich_varbinds()`.
+- [x] Validate `oid_index.json` entries against `node.oid == oid`, enforce deterministic duplicate-OID precedence, reject `bool` in OID/enum checks, fix schema version tuple comparison, wrap loader I/O/decode errors in `BundleValidationError`, and fix `search(..., limit=0)`.
+- [x] Fix `V2cResponder` `noSuchInstance` on `GET`, RFC 3416 §4.2.3 fixed-stride `GETBULK` padding, `genErr` handling on callback/rule exceptions, empty community normalization, `RandomNumericRule` validation, and injectable `rng`/`clock` in simulation rules (removing `time.sleep` from `test_simulation_rules.py`).
+- [x] Fix `V1Notifier.send_trap()` (stop prepending `sysUpTime.0`), implement RFC 3584 v1→`notification_oid`/uptime decoding and version-vs-PDU filtering in `notify/listener.py` & `events.py`.
+- [x] Fix `V1Manager.get_bulk()` (validate `non_repeaters >= 0`, map `error_index`, enrich synthetic `EndOfMibView`, non-increasing guard, batched multi-OID `GETNEXT`).
+- [x] Fix CLI `--community ""` security bypass, add `--community-env` and `--*-key-file`/stdin, add `flush=True` + clean Ctrl-C exit on `tsnmp listen`, fix `parse_snmp_value` whitespace/bounds, fix CLI numeric range validation & JSON output schema (`community`, `context_name`, typed `value`).
+- [x] Export missing public symbols (`TsnmpError`, `WalkError`, `NodeValueMetadata`, `SnmpManager`, `V3Manager`, `UdpServer`, notifier classes) and unify `send_with_engine_recovery()` on `SnmpSession`.
 
 ## PR 4 — `pr4/p3-modularization-api-docs` (Modularization, New APIs, Strict Linting & Docs)
 

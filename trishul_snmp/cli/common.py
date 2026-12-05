@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import argparse
+import ipaddress
+import math
 import os
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -24,6 +27,11 @@ from trishul_snmp.types import (
     SnmpValueType,
     TimeTicksValue,
 )
+
+_INT32_MIN = -(2**31)
+_INT32_MAX = 2**31 - 1
+_UINT32_MAX = 2**32 - 1
+_UINT64_MAX = 2**64 - 1
 
 
 @dataclass(frozen=True, slots=True)
@@ -151,6 +159,13 @@ def add_listener_options(parser: argparse.ArgumentParser) -> None:
         default=None,
         help="Allowed SNMPv1/v2c community string; repeat to allow multiple values",
     )
+    parser.add_argument(
+        "--community-env",
+        dest="community_envs",
+        action="append",
+        default=None,
+        help="Environment variable holding an allowed SNMPv1/v2c community string",
+    )
     _add_v3_usm_options(parser, include_context_name=False)
     add_local_engine_options(parser)
     add_bundle_option(parser, required=False)
@@ -184,6 +199,24 @@ def load_bundle_from_args(args: argparse.Namespace) -> MibBundle | None:
     return load_bundle(bundle_path)
 
 
+def validate_network_options(
+    args: argparse.Namespace, *, allow_ephemeral_port: bool = False
+) -> None:
+    """Validate numeric bounds on common network CLI flags."""
+    port = getattr(args, "port", None)
+    if port is not None:
+        min_port = 0 if allow_ephemeral_port else 1
+        if port < min_port or port > 65535:
+            raise ValueError(f"--port must be between {min_port} and 65535")
+    timeout = getattr(args, "timeout", None)
+    if timeout is not None:
+        if not math.isfinite(timeout) or timeout <= 0:
+            raise ValueError("--timeout must be a finite positive number")
+    retries = getattr(args, "retries", None)
+    if retries is not None and retries < 0:
+        raise ValueError("--retries cannot be negative")
+
+
 def parse_cli_security(
     args: argparse.Namespace,
     *,
@@ -204,9 +237,13 @@ def parse_cli_security(
 def parse_listener_cli_security(args: argparse.Namespace) -> ListenerCliSecurity:
     """Build validated v1/v2c/v3 listener security configuration from CLI arguments."""
     version = getattr(args, "snmp_version", "2c")
+    communities = getattr(args, "communities", None)
+    community_envs = getattr(args, "community_envs", None)
     if version == "3":
-        if getattr(args, "communities", None):
+        if communities is not None:
             raise ValueError("--community is invalid with --snmp-version 3")
+        if community_envs is not None:
+            raise ValueError("--community-env is invalid with --snmp-version 3")
         return V3CliSecurity(
             user=_parse_v3_user(args),
             context_name=b"",
@@ -218,22 +255,20 @@ def parse_listener_cli_security(args: argparse.Namespace) -> ListenerCliSecurity
             ),
         )
 
-    if getattr(args, "username", None):
-        raise ValueError(f"--username is invalid with --snmp-version {version}")
-    if getattr(args, "auth_protocol", "none") != "none":
-        raise ValueError(f"--auth-protocol is invalid with --snmp-version {version}")
-    if getattr(args, "auth_key", None) or getattr(args, "auth_key_env", None):
-        raise ValueError(f"--auth-key and --auth-key-env are invalid with --snmp-version {version}")
-    if getattr(args, "priv_protocol", "none") != "none":
-        raise ValueError(f"--priv-protocol is invalid with --snmp-version {version}")
-    if getattr(args, "priv_key", None) or getattr(args, "priv_key_env", None):
-        raise ValueError(f"--priv-key and --priv-key-env are invalid with --snmp-version {version}")
-    if _local_engine_supplied(args):
-        raise ValueError(f"--local-engine-* options are invalid with --snmp-version {version}")
+    _reject_v3_flags_for_community(args, version=version, include_local_engine=True)
 
-    communities = getattr(args, "communities", None)
-    normalized = tuple(value for value in communities if value) if communities is not None else ()
-    return V2cListenerCliSecurity(communities=normalized or None)
+    resolved: list[str] = []
+    if communities is not None:
+        resolved.extend(communities)
+    if community_envs is not None:
+        for env_var in community_envs:
+            env_value = os.environ.get(str(env_var))
+            if env_value is None:
+                raise ValueError(f"Environment variable {env_var} is not set for SNMP community")
+            resolved.append(env_value)
+    if communities is not None or community_envs is not None:
+        return V2cListenerCliSecurity(communities=tuple(resolved))
+    return V2cListenerCliSecurity(communities=None)
 
 
 def parse_decode_notification_user(args: argparse.Namespace) -> UsmUser | None:
@@ -242,16 +277,7 @@ def parse_decode_notification_user(args: argparse.Namespace) -> UsmUser | None:
     if version == "3":
         return _parse_v3_user(args)
 
-    if getattr(args, "username", None):
-        raise ValueError(f"--username is invalid with --snmp-version {version}")
-    if getattr(args, "auth_protocol", "none") != "none":
-        raise ValueError(f"--auth-protocol is invalid with --snmp-version {version}")
-    if getattr(args, "auth_key", None) or getattr(args, "auth_key_env", None):
-        raise ValueError(f"--auth-key and --auth-key-env are invalid with --snmp-version {version}")
-    if getattr(args, "priv_protocol", "none") != "none":
-        raise ValueError(f"--priv-protocol is invalid with --snmp-version {version}")
-    if getattr(args, "priv_key", None) or getattr(args, "priv_key_env", None):
-        raise ValueError(f"--priv-key and --priv-key-env are invalid with --snmp-version {version}")
+    _reject_v3_flags_for_community(args, version=version, include_local_engine=False)
     return None
 
 
@@ -276,7 +302,7 @@ def parse_notification_varbind(
     oid_target = oid_text.strip()
     if not sep or not oid_target:
         raise ValueError(f"Varbind must use OID=TYPE:VALUE form: {value}")
-    return oid_target, parse_snmp_value(value_spec.strip(), bundle=bundle)
+    return oid_target, parse_snmp_value(value_spec.lstrip(), bundle=bundle)
 
 
 def parse_snmp_value(value: str, *, bundle: MibBundle | None) -> SnmpValueType:
@@ -295,7 +321,9 @@ def parse_snmp_value(value: str, *, bundle: MibBundle | None) -> SnmpValueType:
         raise ValueError(f"Value must use TYPE:VALUE form: {value}")
 
     if normalized_type in {"int", "integer"}:
-        return IntegerValue(_parse_int(raw_value, field="integer"))
+        return IntegerValue(
+            _parse_bounded_int(raw_value, field="integer", low=_INT32_MIN, high=_INT32_MAX)
+        )
     if normalized_type in {"str", "string"}:
         return OctetStringValue(raw_value.encode("utf-8"))
     if normalized_type == "hex":
@@ -303,17 +331,28 @@ def parse_snmp_value(value: str, *, bundle: MibBundle | None) -> SnmpValueType:
     if normalized_type == "oid":
         return ObjectIdentifierValue(resolve_oid_target(raw_value.strip(), bundle=bundle))
     if normalized_type in {"ip", "ip-address"}:
-        return IpAddressValue(raw_value.strip())
+        ip_text = raw_value.strip()
+        try:
+            addr = ipaddress.IPv4Address(ip_text)
+        except ipaddress.AddressValueError as exc:
+            raise ValueError(f"Invalid IPv4 address: {ip_text}") from exc
+        return IpAddressValue(str(addr))
     if normalized_type == "counter32":
-        return Counter32Value(_parse_non_negative_int(raw_value, field="counter32"))
+        return Counter32Value(
+            _parse_bounded_int(raw_value, field="counter32", low=0, high=_UINT32_MAX)
+        )
     if normalized_type == "gauge32":
-        return Gauge32Value(_parse_non_negative_int(raw_value, field="gauge32"))
+        return Gauge32Value(_parse_bounded_int(raw_value, field="gauge32", low=0, high=_UINT32_MAX))
     if normalized_type == "timeticks":
-        return TimeTicksValue(_parse_non_negative_int(raw_value, field="timeticks"))
+        return TimeTicksValue(
+            _parse_bounded_int(raw_value, field="timeticks", low=0, high=_UINT32_MAX)
+        )
     if normalized_type == "opaque":
         return OpaqueValue(parse_hex_bytes(raw_value))
     if normalized_type == "counter64":
-        return Counter64Value(_parse_non_negative_int(raw_value, field="counter64"))
+        return Counter64Value(
+            _parse_bounded_int(raw_value, field="counter64", low=0, high=_UINT64_MAX)
+        )
 
     raise ValueError(f"Unsupported value type: {type_name.strip()}")
 
@@ -356,6 +395,11 @@ def _add_security_options(parser: argparse.ArgumentParser) -> None:
         default=None,
         help="SNMPv1/v2c community string (default when omitted: public)",
     )
+    parser.add_argument(
+        "--community-env",
+        default=None,
+        help="Environment variable holding the SNMPv1/v2c community string",
+    )
     _add_v3_usm_options(parser, include_context_name=True)
 
 
@@ -379,6 +423,10 @@ def _add_v3_usm_options(parser: argparse.ArgumentParser, *, include_context_name
     parser.add_argument("--auth-key", help="SNMPv3 auth passphrase")
     parser.add_argument("--auth-key-env", help="Environment variable holding the SNMPv3 auth key")
     parser.add_argument(
+        "--auth-key-file",
+        help="Path to file holding the SNMPv3 auth key (use '-' for stdin)",
+    )
+    parser.add_argument(
         "--priv-protocol",
         choices=("none", "des", "aes128", "aes192", "aes256", "3des-ede"),
         default="none",
@@ -386,10 +434,14 @@ def _add_v3_usm_options(parser: argparse.ArgumentParser, *, include_context_name
     )
     parser.add_argument("--priv-key", help="SNMPv3 privacy passphrase")
     parser.add_argument("--priv-key-env", help="Environment variable holding the SNMPv3 priv key")
+    parser.add_argument(
+        "--priv-key-file",
+        help="Path to file holding the SNMPv3 priv key (use '-' for stdin)",
+    )
     if include_context_name:
         parser.add_argument(
             "--context-name",
-            default="",
+            default=None,
             help="SNMPv3 contextName as UTF-8 text (default: empty)",
         )
 
@@ -427,16 +479,32 @@ def add_v1_trap_options(parser: argparse.ArgumentParser) -> None:
 
 
 def validate_trap_version_flags(args: argparse.Namespace) -> None:
-    """Validate SNMP version-specific flag mixing for the trap command."""
+    """Validate SNMP version-specific flag mixing and numeric bounds for the trap command."""
     if getattr(args, "snmp_version", "2c") == "1":
         if getattr(args, "notification", None) is not None:
             raise ValueError(
                 "a positional notification OID is invalid with --snmp-version 1; use --enterprise"
             )
-        if getattr(args, "uptime", 0) != 0:
+        if getattr(args, "uptime", None) is not None:
             raise ValueError("--uptime is invalid with --snmp-version 1; use --timestamp")
-        if not getattr(args, "enterprise", None):
+        enterprise = getattr(args, "enterprise", None)
+        if enterprise is None or not str(enterprise).strip():
             raise ValueError("--enterprise is required with --snmp-version 1")
+        generic_trap = getattr(args, "generic_trap", None)
+        if generic_trap is not None and not (0 <= generic_trap <= 6):
+            raise ValueError("--generic-trap must be between 0 and 6")
+        specific_trap = getattr(args, "specific_trap", None)
+        if specific_trap is not None and not (0 <= specific_trap <= _INT32_MAX):
+            raise ValueError(f"--specific-trap must be between 0 and {_INT32_MAX}")
+        timestamp = getattr(args, "timestamp", None)
+        if timestamp is not None and not (0 <= timestamp <= _UINT32_MAX):
+            raise ValueError(f"--timestamp must be between 0 and {_UINT32_MAX}")
+        agent_addr = getattr(args, "agent_addr", None)
+        if agent_addr is not None:
+            try:
+                ipaddress.IPv4Address(agent_addr)
+            except ipaddress.AddressValueError as exc:
+                raise ValueError(f"Invalid --agent-addr IPv4 address: {agent_addr}") from exc
         return
 
     for flag, name in (
@@ -449,32 +517,71 @@ def validate_trap_version_flags(args: argparse.Namespace) -> None:
         if getattr(args, flag, None) is not None:
             raise ValueError(f"{name} requires --snmp-version 1")
 
+    uptime = getattr(args, "uptime", None)
+    if uptime is not None and not (0 <= uptime <= _UINT32_MAX):
+        raise ValueError(f"--uptime must be between 0 and {_UINT32_MAX}")
+
 
 def validate_inform_version(args: argparse.Namespace) -> None:
-    """Fail fast when an inform is requested over SNMPv1."""
+    """Fail fast when an inform is requested over SNMPv1 or with out-of-range uptime."""
     if getattr(args, "snmp_version", "2c") == "1":
         raise ValueError("SNMPv1 has no inform operations — use trap")
+    uptime = getattr(args, "uptime", None)
+    if uptime is not None and not (0 <= uptime <= _UINT32_MAX):
+        raise ValueError(f"--uptime must be between 0 and {_UINT32_MAX}")
 
 
-def _parse_community_cli_security(args: argparse.Namespace, *, version: str) -> V2cCliSecurity:
-    if getattr(args, "username", None):
+def _reject_v3_flags_for_community(
+    args: argparse.Namespace,
+    *,
+    version: str,
+    include_local_engine: bool,
+) -> None:
+    if getattr(args, "username", None) is not None:
         raise ValueError(f"--username is invalid with --snmp-version {version}")
     if getattr(args, "auth_protocol", "none") != "none":
         raise ValueError(f"--auth-protocol is invalid with --snmp-version {version}")
-    if getattr(args, "auth_key", None) or getattr(args, "auth_key_env", None):
-        raise ValueError(f"--auth-key and --auth-key-env are invalid with --snmp-version {version}")
+    if (
+        getattr(args, "auth_key", None) is not None
+        or getattr(args, "auth_key_env", None) is not None
+        or getattr(args, "auth_key_file", None) is not None
+    ):
+        raise ValueError(
+            "--auth-key, --auth-key-env, and --auth-key-file "
+            f"are invalid with --snmp-version {version}"
+        )
     if getattr(args, "priv_protocol", "none") != "none":
         raise ValueError(f"--priv-protocol is invalid with --snmp-version {version}")
-    if getattr(args, "priv_key", None) or getattr(args, "priv_key_env", None):
-        raise ValueError(f"--priv-key and --priv-key-env are invalid with --snmp-version {version}")
-    if getattr(args, "context_name", ""):
+    if (
+        getattr(args, "priv_key", None) is not None
+        or getattr(args, "priv_key_env", None) is not None
+        or getattr(args, "priv_key_file", None) is not None
+    ):
+        raise ValueError(
+            "--priv-key, --priv-key-env, and --priv-key-file "
+            f"are invalid with --snmp-version {version}"
+        )
+    if getattr(args, "context_name", None) is not None and getattr(args, "context_name", "") != "":
         raise ValueError(f"--context-name is invalid with --snmp-version {version}")
-    if _local_engine_supplied(args):
+    if include_local_engine and _local_engine_supplied(args):
         raise ValueError(f"--local-engine-* options are invalid with --snmp-version {version}")
-    return V2cCliSecurity(
-        community=getattr(args, "community", None) or "public",
-        version=version,
-    )
+
+
+def _parse_community_cli_security(args: argparse.Namespace, *, version: str) -> V2cCliSecurity:
+    _reject_v3_flags_for_community(args, version=version, include_local_engine=True)
+
+    inline_community = getattr(args, "community", None)
+    community_env = getattr(args, "community_env", None)
+    if inline_community is not None and community_env is not None:
+        raise ValueError("Use only one of --community or --community-env")
+    if community_env is not None:
+        env_value = os.environ.get(str(community_env))
+        if env_value is None:
+            raise ValueError(f"Environment variable {community_env} is not set for SNMP community")
+        return V2cCliSecurity(community=env_value, version=version)
+    if inline_community is not None:
+        return V2cCliSecurity(community=str(inline_community), version=version)
+    return V2cCliSecurity(community="public", version=version)
 
 
 def _parse_v3_cli_security(
@@ -485,6 +592,8 @@ def _parse_v3_cli_security(
 ) -> V3CliSecurity:
     if getattr(args, "community", None) is not None:
         raise ValueError("--community is invalid with --snmp-version 3")
+    if getattr(args, "community_env", None) is not None:
+        raise ValueError("--community-env is invalid with --snmp-version 3")
 
     local_engine = _parse_local_engine(
         args,
@@ -492,9 +601,10 @@ def _parse_v3_cli_security(
         allowed=allow_local_engine,
         usage="trap",
     )
+    context_name = getattr(args, "context_name", None)
     return V3CliSecurity(
         user=_parse_v3_user(args),
-        context_name=getattr(args, "context_name", "").encode("utf-8"),
+        context_name=(context_name or "").encode("utf-8"),
         local_engine=local_engine,
     )
 
@@ -515,35 +625,42 @@ def _parse_v3_user(args: argparse.Namespace) -> UsmUser:
         args,
         inline_name="auth_key",
         env_name="auth_key_env",
+        file_name="auth_key_file",
         label="auth",
     )
     priv_key = _resolve_secret(
         args,
         inline_name="priv_key",
         env_name="priv_key_env",
+        file_name="priv_key_file",
         label="priv",
     )
 
     if auth_protocol is AuthProtocol.NONE:
         if auth_key is not None:
             raise ValueError(
-                "--auth-key and --auth-key-env require --auth-protocol to be "
+                "--auth-key, --auth-key-env, and --auth-key-file require --auth-protocol to be "
                 "md5, sha1, sha224, sha256, sha384, or sha512"
             )
     elif auth_key is None:
-        raise ValueError("SNMPv3 auth requires exactly one of --auth-key or --auth-key-env")
+        raise ValueError(
+            "SNMPv3 auth requires exactly one of --auth-key, --auth-key-env, or --auth-key-file"
+        )
 
     if priv_protocol is PrivProtocol.NONE:
         if priv_key is not None:
             raise ValueError(
-                "--priv-key and --priv-key-env require --priv-protocol to be "
+                "--priv-key, --priv-key-env, and --priv-key-file require --priv-protocol to be "
                 "aes128, aes192, aes256, or 3des-ede"
             )
     else:
         if auth_protocol is AuthProtocol.NONE:
             raise ValueError("--priv-protocol requires --auth-protocol to be enabled")
         if priv_key is None:
-            raise ValueError("SNMPv3 privacy requires exactly one of --priv-key or --priv-key-env")
+            raise ValueError(
+                "SNMPv3 privacy requires exactly one of --priv-key, "
+                "--priv-key-env, or --priv-key-file"
+            )
 
     return UsmUser(
         username=username,
@@ -559,24 +676,37 @@ def _resolve_secret(
     *,
     inline_name: str,
     env_name: str,
+    file_name: str,
     label: str,
 ) -> bytes | None:
     inline_value = getattr(args, inline_name, None)
     env_var = getattr(args, env_name, None)
-    if inline_value is not None and env_var is not None:
-        raise ValueError(
-            f"Use only one of --{inline_name.replace('_', '-')} or --{env_name.replace('_', '-')}"
+    file_path = getattr(args, file_name, None)
+    supplied = [
+        flag
+        for flag, val in (
+            (f"--{inline_name.replace('_', '-')}", inline_value),
+            (f"--{env_name.replace('_', '-')}", env_var),
+            (f"--{file_name.replace('_', '-')}", file_path),
         )
+        if val is not None
+    ]
+    if len(supplied) > 1:
+        raise ValueError(f"Use only one of {', '.join(supplied)}")
     if inline_value is not None:
         return str(inline_value).encode("utf-8")
-    if env_var is None:
-        return None
-    env_value = os.environ.get(str(env_var))
-    if env_value is None:
-        raise ValueError(
-            f"Environment variable {env_var} is not set for SNMPv3 {label} credentials"
-        )
-    return env_value.encode("utf-8")
+    if env_var is not None:
+        env_value = os.environ.get(str(env_var))
+        if env_value is None:
+            raise ValueError(
+                f"Environment variable {env_var} is not set for SNMPv3 {label} credentials"
+            )
+        return env_value.encode("utf-8")
+    if file_path is not None:
+        if str(file_path) == "-":
+            return sys.stdin.read().rstrip("\r\n").encode("utf-8")
+        return Path(str(file_path)).read_text(encoding="utf-8").rstrip("\r\n").encode("utf-8")
+    return None
 
 
 def _local_engine_supplied(args: argparse.Namespace) -> bool:
@@ -613,10 +743,10 @@ def _parse_local_engine(
 
     engine_boots = int(args.local_engine_boots)
     engine_time = int(args.local_engine_time)
-    if engine_boots < 0:
-        raise ValueError("--local-engine-boots cannot be negative")
-    if engine_time < 0:
-        raise ValueError("--local-engine-time cannot be negative")
+    if engine_boots < 0 or engine_boots > _INT32_MAX:
+        raise ValueError(f"--local-engine-boots must be between 0 and {_INT32_MAX}")
+    if engine_time < 0 or engine_time > _INT32_MAX:
+        raise ValueError(f"--local-engine-time must be between 0 and {_INT32_MAX}")
 
     engine_id = parse_hex_bytes(str(args.local_engine_id))
     if not engine_id:
@@ -635,8 +765,8 @@ def _parse_int(value: str, *, field: str) -> int:
         raise ValueError(f"Invalid {field} value: {value}") from exc
 
 
-def _parse_non_negative_int(value: str, *, field: str) -> int:
+def _parse_bounded_int(value: str, *, field: str, low: int, high: int) -> int:
     parsed = _parse_int(value, field=field)
-    if parsed < 0:
-        raise ValueError(f"{field} cannot be negative: {value}")
+    if parsed < low or parsed > high:
+        raise ValueError(f"{field} value out of range [{low}, {high}]: {value}")
     return parsed

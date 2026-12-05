@@ -5,7 +5,25 @@ from __future__ import annotations
 import json
 
 from trishul_snmp.notify.events import NotificationEvent, NotificationMemberBinding
-from trishul_snmp.types import ErrorStatus, Response, VarBind
+from trishul_snmp.types import (
+    Counter32Value,
+    Counter64Value,
+    EndOfMibViewValue,
+    ErrorStatus,
+    Gauge32Value,
+    IntegerValue,
+    IpAddressValue,
+    NoSuchInstanceValue,
+    NoSuchObjectValue,
+    NullValue,
+    ObjectIdentifierValue,
+    OctetStringValue,
+    OpaqueValue,
+    Response,
+    SnmpValueType,
+    TimeTicksValue,
+    VarBind,
+)
 
 
 def render_translation(result: str) -> str:
@@ -70,7 +88,9 @@ def render_notification_event(
         if event.security_level is not None:
             header.append(f"level={event.security_level}")
     if event.source_address is not None:
-        header.append(f"source={event.source_host}:{event.source_port}")
+        host = event.source_host or ""
+        formatted_host = f"[{host}]" if ":" in host else host
+        header.append(f"source={formatted_host}:{event.source_port}")
 
     lines = [" ".join(header)]
     v1_line = _v1_trap_detail_line(event)
@@ -87,7 +107,11 @@ def render_notification_event(
 
 def _render_varbind_text(varbind: VarBind, *, numeric: bool) -> str:
     name = varbind.oid_str if numeric or varbind.display_name is None else varbind.display_name
-    value = varbind.display_value or varbind.value.to_display_string()
+    value = (
+        varbind.display_value
+        if varbind.display_value is not None
+        else varbind.value.to_display_string()
+    )
     return f"{name} = {value}"
 
 
@@ -101,11 +125,39 @@ def _response_payload(response: Response) -> dict[str, object]:
     }
 
 
+def _raw_json_value(value: SnmpValueType) -> object:
+    if isinstance(
+        value,
+        (IntegerValue, Counter32Value, Gauge32Value, TimeTicksValue, Counter64Value),
+    ):
+        return value.value
+    if isinstance(value, OctetStringValue):
+        return value.to_display_string()
+    if isinstance(value, OpaqueValue):
+        return value.value.hex()
+    if isinstance(value, ObjectIdentifierValue):
+        return ".".join(str(arc) for arc in value.value)
+    if isinstance(value, IpAddressValue):
+        return value.value
+    if isinstance(
+        value,
+        (NullValue, NoSuchObjectValue, NoSuchInstanceValue, EndOfMibViewValue),
+    ):
+        return None
+    return value.to_display_string()
+
+
 def _varbind_payload(varbind: VarBind) -> dict[str, object]:
+    display_value = (
+        varbind.display_value
+        if varbind.display_value is not None
+        else varbind.value.to_display_string()
+    )
     payload: dict[str, object] = {
         "oid": varbind.oid_str,
         "value_type": varbind.value_type,
-        "display_value": varbind.display_value or varbind.value.to_display_string(),
+        "value": _raw_json_value(varbind.value),
+        "display_value": display_value,
     }
     if varbind.display_name is not None:
         payload["display_name"] = varbind.display_name
@@ -119,11 +171,12 @@ def _varbind_payload(varbind: VarBind) -> dict[str, object]:
 def _notification_payload(event: NotificationEvent) -> dict[str, object]:
     payload: dict[str, object] = {
         "request_id": event.request_id,
-        "community": event.community,
         "pdu_type": event.pdu_type,
         "varbinds": [_varbind_payload(varbind) for varbind in event.varbinds],
         "member_bindings": [_member_binding_payload(binding) for binding in event.member_bindings],
     }
+    if event.community is not None:
+        payload["community"] = event.community
     if event.source_address is not None:
         payload["source_address"] = {
             "host": event.source_host,
@@ -146,7 +199,10 @@ def _notification_payload(event: NotificationEvent) -> dict[str, object]:
     if event.context_engine_id is not None:
         payload["context_engine_id"] = event.context_engine_id.hex()
     if event.context_name is not None:
-        payload["context_name"] = event.context_name.hex()
+        try:
+            payload["context_name"] = event.context_name.decode("utf-8")
+        except UnicodeDecodeError:
+            payload["context_name"] = event.context_name.hex()
     if event.authoritative_engine_id is not None:
         payload["authoritative_engine_id"] = event.authoritative_engine_id.hex()
     if event.authoritative_engine_boots is not None:
