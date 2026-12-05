@@ -139,20 +139,19 @@ class SnmpManager:
     ) -> Response:
         oids = normalize_targets(targets, bundle=self._session.bundle)
         raw_varbinds = build_request_varbinds(oids)
-        async with self._session.lock:
-            try:
-                pdu = await self._session.dispatcher.send_pdu(
-                    pdu_type,
-                    raw_varbinds,
-                    error_status=error_status,
-                    error_index=error_index,
-                )
-            except (RequestTimeoutError, EngineRecoveryReportError):
-                # A usmStatsNotInTimeWindows REPORT means the peer's engine
-                # clock moved past our cached state; the model adopted the
-                # authoritative state from the report, so retry once. The
-                # report now surfaces immediately (EngineRecoveryReportError)
-                # instead of only after the full timeout.
+        try:
+            pdu = await self._session.dispatcher.send_pdu(
+                pdu_type,
+                raw_varbinds,
+                error_status=error_status,
+                error_index=error_index,
+            )
+        except (RequestTimeoutError, EngineRecoveryReportError):
+            # A usmStatsNotInTimeWindows REPORT means the peer's engine
+            # clock moved past our cached state; the model adopted the
+            # authoritative state from the report, so retry once. Serialize
+            # recovery retries under the session lock.
+            async with self._session.lock:
                 if not self._session.consume_engine_recovery():
                     raise
                 try:
@@ -336,7 +335,7 @@ class V1Manager(SnmpManager):
         *,
         max_repetitions: int = 10,
     ) -> tuple[VarBind, ...]:
-        """Walk a subtree rooted at *root* using GETNEXT requests.
+        """Walk a subtree using GETNEXT requests.
 
         SNMPv1 has no GETBULK PDU, so this downgrades to the GETNEXT walk
         machinery with equivalent results.

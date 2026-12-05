@@ -51,20 +51,22 @@ class SnmpSession:
         await self.close()
 
     async def open(self, *, skip_prepare: bool = False) -> None:
-        if self._opened:
-            return
-        await self._client.open()
-        try:
-            if not skip_prepare and hasattr(self._security, "prepare"):
-                await self._security.prepare(self._dispatcher)
-        except BaseException:
-            await self._client.close()
-            raise
-        self._opened = True
+        async with self._lock:
+            if self._opened:
+                return
+            await self._client.open()
+            try:
+                if not skip_prepare and hasattr(self._security, "prepare"):
+                    await self._security.prepare(self._dispatcher)
+            except BaseException:
+                await self._client.close()
+                raise
+            self._opened = True
 
     async def close(self) -> None:
-        self._opened = False
-        await self._client.close()
+        async with self._lock:
+            self._opened = False
+            await self._client.close()
 
     @property
     def dispatcher(self) -> RequestDispatcher:
