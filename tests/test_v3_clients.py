@@ -241,9 +241,17 @@ async def test_v3notifier_send_inform_with_local_engine_discovers_peer_lazily() 
         model._engine_boots = 44
         model._engine_time = 55
 
-    async def _fake_send_prepared_request(request: object) -> Pdu:
-        encoded = request.encoded_message  # type: ignore[attr-defined]
-        view = decode_v3_message(encoded)
+    async def _fake_send_pdu(
+        pdu_type: PduType,
+        varbinds: tuple[RawVarBind, ...],
+        *,
+        error_status: int = 0,
+        error_index: int = 0,
+    ) -> Pdu:
+        request = notifier._session._dispatcher.prepare_request(
+            pdu_type, varbinds, error_status=error_status, error_index=error_index
+        )
+        view = decode_v3_message(request.encoded_message)
         scoped_engine_id, _ctx, pdu = decode_scoped_pdu(view.msg_data_bytes)
         assert view.usm_params.engine_id == peer_engine_id
         assert view.usm_params.engine_boots == 44
@@ -259,7 +267,7 @@ async def test_v3notifier_send_inform_with_local_engine_discovers_peer_lazily() 
         )
 
     model.prepare = AsyncMock(side_effect=_fake_prepare)  # type: ignore[method-assign]
-    notifier._session._dispatcher.send_prepared_request = _fake_send_prepared_request  # type: ignore[method-assign]
+    notifier._session._dispatcher.send_pdu = _fake_send_pdu  # type: ignore[method-assign]
 
     with patch.object(notifier._session._client, "open", new_callable=AsyncMock):
         await notifier.open()
