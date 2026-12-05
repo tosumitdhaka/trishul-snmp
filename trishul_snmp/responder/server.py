@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Iterable, Sequence
 from dataclasses import replace
 from types import TracebackType
@@ -16,6 +17,7 @@ from trishul_snmp.responder.sources import (
 from trishul_snmp.transport.udp import UdpServer
 from trishul_snmp.types import (
     END_OF_MIB_VIEW_VALUE,
+    NO_SUCH_INSTANCE_VALUE,
     NO_SUCH_OBJECT_VALUE,
     OID,
     EndOfMibViewValue,
@@ -36,6 +38,8 @@ _DEFAULT_MAX_BULK_VARBINDS = 256
 _DEFAULT_MAX_RESPONSE_BYTES = 4096
 _MIN_RESPONSE_BYTES = 484
 _MAX_RESPONSE_BYTES = 65507
+
+_logger = logging.getLogger(__name__)
 
 
 class V2cResponder:
@@ -161,9 +165,61 @@ class V2cResponder:
                 # A simulated value that cannot be encoded must not
                 # terminate the service loop: drop the response.
                 continue
+            except Exception:
+                _logger.exception("Responder source/rule failed while handling request")
+                encoded = self._build_gen_err_bytes(message)
+                if encoded is None:
+                    continue
 
-            await self._server.sendto(encoded, datagram.source_address)
+            try:
+                await self._server.sendto(encoded, datagram.source_address)
+            except TransportError:
+                if self._closed:
+                    raise
+                _logger.warning(
+                    "Transient transport error sending response to %s",
+                    datagram.source_address,
+                    exc_info=True,
+                )
+                continue
             return None
+
+    def _build_gen_err_bytes(self, message: SnmpMessage) -> bytes | None:
+        """Build an encoded GEN_ERR response when a source or rule raises."""
+        gen_err = SnmpMessage(
+            version=message.version,
+            community=message.community,
+            pdu=self._response_pdu(
+                message.pdu,
+                varbinds=message.pdu.varbinds,
+                error_status=int(ErrorStatus.GEN_ERR),
+                error_index=0,
+            ),
+        )
+        try:
+            encoded = encode_message(gen_err)
+        except ProtocolError:
+            encoded = b""
+        if encoded and len(encoded) <= self._max_response_bytes:
+            return encoded
+
+        fallback = SnmpMessage(
+            version=message.version,
+            community=message.community,
+            pdu=self._response_pdu(
+                message.pdu,
+                varbinds=(),
+                error_status=int(ErrorStatus.GEN_ERR),
+                error_index=0,
+            ),
+        )
+        try:
+            fallback_encoded = encode_message(fallback)
+        except ProtocolError:
+            return None
+        if len(fallback_encoded) > self._max_response_bytes:
+            return None
+        return fallback_encoded
 
     def set_object(self, target: str | Sequence[int], value: SnmpValueType) -> OID:
         """Set an object value when using the default in-memory source."""
@@ -305,6 +361,9 @@ class V2cResponder:
     def _lookup_exact_varbind(self, oid: OID) -> RawVarBind:
         value = self._source.lookup_exact(oid)
         if value is None:
+            has_prefix = getattr(self._source, "has_object_prefix", None)
+            if callable(has_prefix) and has_prefix(oid):
+                return RawVarBind(oid=oid, value=NO_SUCH_INSTANCE_VALUE)
             return RawVarBind(oid=oid, value=NO_SUCH_OBJECT_VALUE)
         return RawVarBind(oid=oid, value=value)
 
@@ -351,8 +410,12 @@ class V2cResponder:
                 if len(response_varbinds) >= self._max_bulk_varbinds:
                     break
                 if exhausted[index]:
-                    # Frozen column: endOfMibView was already emitted once
-                    # for this repeater, so it must not be repeated.
+                    # RFC 3416 §4.2.3 fixed-stride interleaving: keep emitting
+                    # endOfMibView for exhausted columns while any sibling
+                    # repeater column is still active.
+                    response_varbinds.append(
+                        RawVarBind(oid=current_oid, value=END_OF_MIB_VIEW_VALUE)
+                    )
                     continue
                 next_varbind = self._lookup_next_varbind(current_oid)
                 response_varbinds.append(next_varbind)
@@ -367,7 +430,7 @@ class V2cResponder:
 def _normalize_communities(communities: Sequence[str] | None) -> frozenset[str] | None:
     if communities is None:
         return None
-    return frozenset(value for value in communities if value)
+    return frozenset(communities)
 
 
 def _community_allowed(*, communities: frozenset[str] | None, community: str) -> bool:

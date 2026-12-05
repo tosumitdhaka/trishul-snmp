@@ -61,6 +61,7 @@ def test_render_walk_json_output() -> None:
             {
                 "oid": "1.3.6.1.2.1.2.2.1.1",
                 "value_type": "integer",
+                "value": 7,
                 "display_name": "IF-MIB::ifIndex.1",
                 "display_value": "7",
             }
@@ -93,6 +94,7 @@ def test_render_walk_json_output_includes_enum_label_and_units_when_present() ->
         {
             "oid": "1.3.6.1.2.1.2.2.1.8.1",
             "value_type": "integer",
+            "value": 7,
             "display_name": "IF-MIB::ifOperStatus.1",
             "display_value": "up(1)",
             "enum_label": "up",
@@ -100,6 +102,7 @@ def test_render_walk_json_output_includes_enum_label_and_units_when_present() ->
         {
             "oid": "1.3.6.1.2.1.2.2.1.5.1",
             "value_type": "integer",
+            "value": 7,
             "display_name": "IF-MIB::ifSpeed.1",
             "display_value": "1000",
             "units": "bits/second",
@@ -230,6 +233,7 @@ def test_render_notification_event_text_and_json() -> None:
                 "varbind": {
                     "oid": "1.3.6.1.4.1.99999.1.0",
                     "value_type": "integer",
+                    "value": 7,
                     "display_name": "APP-MIB::status.0",
                     "display_value": "7",
                 },
@@ -239,6 +243,7 @@ def test_render_notification_event_text_and_json() -> None:
             {
                 "oid": "1.3.6.1.4.1.99999.1.0",
                 "value_type": "integer",
+                "value": 7,
                 "display_name": "APP-MIB::status.0",
                 "display_value": "7",
             }
@@ -288,6 +293,7 @@ def test_render_notification_event_v1_text_and_json() -> None:
             {
                 "oid": "1.3.6.1.4.1.999.0.1",
                 "value_type": "integer",
+                "value": 7,
                 "display_name": "APP-MIB::alarm.0",
                 "display_value": "7",
             }
@@ -407,6 +413,7 @@ def test_render_notification_event_v3_text_and_json() -> None:
         "security_level": "authPriv",
         "context_engine_id": "8000010203",
         "context_name": "616c65727473",
+        "context_name_text": "alerts",
         "authoritative_engine_id": "8000aabbcc",
         "authoritative_engine_boots": 9,
         "authoritative_engine_time": 123,

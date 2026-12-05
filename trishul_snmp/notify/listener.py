@@ -11,6 +11,7 @@ from trishul_snmp.errors import AuthenticationError, ProtocolError, TransportErr
 from trishul_snmp.mib.bundle import MibBundle
 from trishul_snmp.notify.events import (
     NotificationEvent,
+    _is_allowed_notification_pdu,
     notification_event_from_message,
     notification_event_from_v3_envelope,
 )
@@ -221,11 +222,7 @@ class SnmpNotificationListener(_BaseNotificationListener):
                     data=datagram.data,
                 )
                 continue
-            if message.pdu.pdu_type not in {
-                PduType.TRAP,
-                PduType.SNMPV2_TRAP,
-                PduType.INFORM_REQUEST,
-            }:
+            if not _is_allowed_notification_pdu(message.version, message.pdu.pdu_type):
                 self._handle_drop(
                     reason=DropReason.NOT_NOTIFICATION,
                     source_address=datagram.source_address,
@@ -494,7 +491,7 @@ V2cNotificationListener = SnmpNotificationListener
 def _normalize_communities(communities: Sequence[str] | None) -> frozenset[str] | None:
     if communities is None:
         return None
-    return frozenset(value for value in communities if value)
+    return frozenset(communities)
 
 
 def _community_allowed(*, communities: frozenset[str] | None, community: str) -> bool:
@@ -504,7 +501,10 @@ def _community_allowed(*, communities: frozenset[str] | None, community: str) ->
 
 
 def _format_source(addr: SocketAddress) -> str:
-    return f"{addr[0]}:{addr[1]}"
+    host = addr[0]
+    if ":" in host:
+        return f"[{host}]:{addr[1]}"
+    return f"{host}:{addr[1]}"
 
 
 def _classify_v2c_drop(data: bytes) -> DropReason:

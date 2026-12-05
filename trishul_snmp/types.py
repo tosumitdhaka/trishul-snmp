@@ -70,7 +70,7 @@ class OctetStringValue(SnmpValue):
             decoded = self.value.decode("utf-8")
         except UnicodeDecodeError:
             return self.value.hex()
-        if all(ch.isprintable() for ch in decoded):
+        if all(ch.isprintable() or ch in "\r\n\t" for ch in decoded):
             return decoded
         return self.value.hex()
 

@@ -10,12 +10,15 @@ from trishul_snmp.errors import (
     RequestTimeoutError,
     TranslationError,
     TransportError,
+    TsnmpError,
     UnknownOidError,
     UnknownSymbolError,
 )
 from trishul_snmp.manager.client import SnmpManager, V1Manager, V2cManager, V3Manager
+from trishul_snmp.manager.walk import WalkError
 from trishul_snmp.mib.bundle import MibBundle
 from trishul_snmp.mib.loader import load_bundle
+from trishul_snmp.mib.registry import NodeValueMetadata
 from trishul_snmp.notify.client import SnmpNotifier, V1Notifier, V2cNotifier, V3Notifier
 from trishul_snmp.notify.events import (
     NotificationEvent,
@@ -45,6 +48,7 @@ from trishul_snmp.security.community import CommunityModel
 from trishul_snmp.security.model import SecurityModel
 from trishul_snmp.security.usm import AuthProtocol, PrivProtocol, UsmLocalEngine, UsmModel, UsmUser
 from trishul_snmp.session import SnmpSession
+from trishul_snmp.transport.udp import UdpServer
 from trishul_snmp.types import (
     OID,
     Counter32Value,
@@ -91,6 +95,7 @@ __all__ = [
     "MibBundle",
     "NoSuchInstanceValue",
     "NoSuchObjectValue",
+    "NodeValueMetadata",
     "NullValue",
     "NotificationEvent",
     "NotificationMemberBinding",
@@ -118,6 +123,8 @@ __all__ = [
     "TimestampRule",
     "TranslationError",
     "TransportError",
+    "TsnmpError",
+    "UdpServer",
     "UnknownOidError",
     "UnknownSymbolError",
     "UptimeRule",
@@ -134,6 +141,7 @@ __all__ = [
     "V3Manager",
     "V3Notifier",
     "VarBind",
+    "WalkError",
     "__version__",
     "decode_notification",
     "load_bundle",

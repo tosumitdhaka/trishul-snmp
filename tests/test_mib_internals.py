@@ -683,7 +683,7 @@ def test_enrich_varbinds_unmatched_enum_and_raw_octet_strings(tmp_path: Path) ->
 
     assert enriched[0].display_value == "99"
     assert enriched[0].enum_label is None
-    assert enriched[1].display_value == "00"
+    assert enriched[1].display_value == ""
     assert enriched[2].display_value == "hello"
     assert enriched[3].display_value == "80"
 
@@ -756,7 +756,9 @@ def test_bits_helpers_cover_inline_bits_and_tc_edges() -> None:
     bare_node = mib_render._resolve_node(bare_bundle, _match("status"))
     assert bare_node is not None
     assert mib_render._bits_enum_map(bare_bundle, _match("status"), bare_node) is None
-    assert mib_render._resolve_bits_labels(bare_bundle, _match("status"), value=b"\x80") is None
+    assert mib_render._resolve_bits_labels(bare_bundle, _match("status"), value=b"\x80") == [
+        ("bit", 0)
+    ]
 
     no_syntax = _bundle_from_payloads(_app_payload(syntax=None))
     no_syntax_node = mib_render._resolve_node(no_syntax, _match("status"))

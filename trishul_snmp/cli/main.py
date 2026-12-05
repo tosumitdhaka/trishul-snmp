@@ -40,6 +40,7 @@ from trishul_snmp.cli.common import (
     parse_listener_cli_security,
     parse_notification_varbinds,
     validate_inform_version,
+    validate_network_options,
     validate_trap_version_flags,
 )
 from trishul_snmp.cli.output import (
@@ -208,6 +209,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         if isinstance(result, int):
             return result
         return asyncio.run(result)
+    except KeyboardInterrupt:
+        return 0 if args.command == "listen" and args.count == 0 else 130
     except (ImportError, OSError, TsnmpError, ValueError) as exc:
         print(f"tsnmp: {exc}", file=sys.stderr)
         return 1
@@ -240,10 +243,15 @@ async def _handle_get_next(args: argparse.Namespace) -> int:
 
 
 async def _handle_get_bulk(args: argparse.Namespace) -> int:
+    if args.non_repeaters < 0:
+        raise ValueError("--non-repeaters cannot be negative")
+    if args.max_repetitions < 0:
+        raise ValueError("--max-repetitions cannot be negative")
     return await _run_response_command(args, _perform_get_bulk)
 
 
 async def _handle_walk(args: argparse.Namespace) -> int:
+    validate_network_options(args)
     bundle = load_bundle_from_args(args)
     async with _manager_from_args(args, bundle=bundle) as manager:
         varbinds = await manager.walk(
@@ -256,6 +264,7 @@ async def _handle_walk(args: argparse.Namespace) -> int:
 
 
 async def _handle_bulk_walk(args: argparse.Namespace) -> int:
+    validate_network_options(args)
     bundle = load_bundle_from_args(args)
     async with _manager_from_args(args, bundle=bundle) as manager:
         varbinds = await manager.bulkwalk(
@@ -267,6 +276,7 @@ async def _handle_bulk_walk(args: argparse.Namespace) -> int:
 
 
 async def _run_response_command(args: argparse.Namespace, operation: ResponseOperation) -> int:
+    validate_network_options(args)
     bundle = load_bundle_from_args(args)
     async with _manager_from_args(args, bundle=bundle) as manager:
         response = await operation(manager, args)
@@ -275,6 +285,7 @@ async def _run_response_command(args: argparse.Namespace, operation: ResponseOpe
 
 
 async def _handle_trap(args: argparse.Namespace) -> int:
+    validate_network_options(args)
     validate_trap_version_flags(args)
     bundle = load_bundle_from_args(args)
     varbinds = parse_notification_varbinds(args.varbinds, bundle=bundle)
@@ -294,33 +305,37 @@ async def _handle_trap(args: argparse.Namespace) -> int:
 
     if args.notification is None:
         raise ValueError("trap requires a notification OID target")
+    uptime = args.uptime if args.uptime is not None else 0
     async with _notifier_from_args(args, bundle=bundle, require_local_engine=True) as notifier:
         request_id = await notifier.send_trap(
             args.notification,
             varbinds=varbinds,
-            uptime=args.uptime,
+            uptime=uptime,
         )
     print(render_request_id(request_id, json_output=args.json_output))
     return 0
 
 
 async def _handle_inform(args: argparse.Namespace) -> int:
+    validate_network_options(args)
     validate_inform_version(args)
     if args.notification is None:
         raise ValueError("inform requires a notification OID target")
     bundle = load_bundle_from_args(args)
     varbinds = parse_notification_varbinds(args.varbinds, bundle=bundle)
+    uptime = args.uptime if args.uptime is not None else 0
     async with _notifier_from_args(args, bundle=bundle) as notifier:
         response = await notifier.send_inform(
             args.notification,
             varbinds=varbinds,
-            uptime=args.uptime,
+            uptime=uptime,
         )
     print(render_response(response, json_output=args.json_output, numeric=args.numeric))
     return 0 if response.error_status is ErrorStatus.NO_ERROR else 1
 
 
 async def _handle_listen(args: argparse.Namespace) -> int:
+    validate_network_options(args, allow_ephemeral_port=True)
     if args.count < 0:
         raise ValueError("--count cannot be negative")
 
@@ -339,14 +354,15 @@ async def _handle_listen(args: argparse.Namespace) -> int:
             while remaining == 0 or received < remaining:
                 event = await listener.receive()
                 if received > 0 and not args.json_output:
-                    print()
+                    print(flush=True)
                 print(
                     render_notification_event(
                         event,
                         json_output=args.json_output,
                         numeric=args.numeric,
                         compact=args.json_output,
-                    )
+                    ),
+                    flush=True,
                 )
                 received += 1
     else:
@@ -362,14 +378,15 @@ async def _handle_listen(args: argparse.Namespace) -> int:
             while remaining == 0 or received < remaining:
                 event = await listener.receive()
                 if received > 0 and not args.json_output:
-                    print()
+                    print(flush=True)
                 print(
                     render_notification_event(
                         event,
                         json_output=args.json_output,
                         numeric=args.numeric,
                         compact=args.json_output,
-                    )
+                    ),
+                    flush=True,
                 )
                 received += 1
 
@@ -492,7 +509,7 @@ def _add_notification_send_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--uptime",
         type=int,
-        default=0,
+        default=None,
         help="sysUpTime.0 value in centiseconds (default: 0)",
     )
     parser.add_argument(

@@ -624,16 +624,15 @@ def test_getbulk_stops_exhausted_column_but_continues_others() -> None:
     end_of_mib = [vb for vb in varbinds if isinstance(vb.value, EndOfMibViewValue)]
     live = [vb for vb in varbinds if not isinstance(vb.value, EndOfMibViewValue)]
 
-    # The exhausted column emits endOfMibView exactly once and then stops;
-    # the live column keeps advancing until it exhausts as well.
-    assert len(end_of_mib) == 2
+    # RFC 3416 §4.2.3 fixed-stride interleaving: the exhausted column emits
+    # endOfMibView on every row while the live column is still active, and
+    # stops early once all repeater columns are exhausted.
+    assert len(varbinds) == 6
+    assert len(end_of_mib) == 4
     assert [vb.oid for vb in live] == [
         (1, 3, 6, 1, 2, 1, 1, 4, 0),
         (1, 3, 6, 1, 2, 1, 1, 5, 0),
     ]
-    # Frozen columns are skipped, so total work is bounded by the
-    # non-exhausted columns, not by max_repetitions.
-    assert len(varbinds) == 4
 
 
 def test_getbulk_max_repetitions_is_clamped() -> None:

@@ -18,7 +18,12 @@ from trishul_snmp.types import (
     TimeTicksValue,
     VarBind,
 )
-from trishul_snmp.wire.message import SnmpMessage, decode_message
+from trishul_snmp.wire.message import (
+    SNMP_V1_VERSION,
+    SNMP_V2C_VERSION,
+    SnmpMessage,
+    decode_message,
+)
 from trishul_snmp.wire.pdu import Pdu, PduType
 
 _PDU_TYPE_NAMES = {
@@ -28,6 +33,7 @@ _PDU_TYPE_NAMES = {
 }
 _SYS_UPTIME_INSTANCE_OID: OID = (1, 3, 6, 1, 2, 1, 1, 3, 0)
 _SNMP_TRAP_OID_INSTANCE_OID: OID = (1, 3, 6, 1, 6, 3, 1, 1, 4, 1, 0)
+_SNMP_TRAPS_PREFIX: OID = (1, 3, 6, 1, 6, 3, 1, 1, 5)
 
 
 @dataclass(frozen=True, slots=True)
@@ -157,6 +163,22 @@ class NotificationEvent:
         return payload
 
 
+def _is_allowed_notification_pdu(version: int, pdu_type: PduType) -> bool:
+    if version == SNMP_V1_VERSION:
+        return pdu_type is PduType.TRAP
+    if version == SNMP_V2C_VERSION:
+        return pdu_type in {PduType.SNMPV2_TRAP, PduType.INFORM_REQUEST}
+    return False
+
+
+def _snmp_version_label(version: int) -> str | None:
+    if version == SNMP_V1_VERSION:
+        return "1"
+    if version == SNMP_V2C_VERSION:
+        return "2c"
+    return None
+
+
 def notification_event_from_message(
     message: SnmpMessage,
     *,
@@ -164,12 +186,18 @@ def notification_event_from_message(
     bundle: MibBundle | None,
 ) -> NotificationEvent:
     """Convert a low-level notification message into the public event model."""
+    if not _is_allowed_notification_pdu(message.version, message.pdu.pdu_type):
+        raise ValueError(
+            f"Unsupported notification PDU type {message.pdu.pdu_type!r} "
+            f"for SNMP version {message.version!r}"
+        )
     return _notification_event_from_pdu(
         pdu=message.pdu,
         request_id=message.pdu.request_id,
         community=message.community,
         source_address=source_address,
         bundle=bundle,
+        snmp_version=_snmp_version_label(message.version),
     )
 
 
@@ -206,7 +234,7 @@ def decode_notification(
 ) -> NotificationEvent:
     """Decode a BER-encoded trap or inform message.
 
-    When ``user`` is omitted, the current SNMPv2c path is used. Supplying
+    When ``user`` is omitted, the current SNMPv1/v2c path is used. Supplying
     ``user=...`` switches the function to strict SNMPv3 USM decode.
     """
     if user is None:
@@ -224,6 +252,21 @@ def decode_notification(
         source_address=source_address,
         bundle=bundle,
     )
+
+
+def _derive_v1_notification_oid(
+    enterprise: OID | None,
+    generic_trap: int | None,
+    specific_trap: int | None,
+) -> OID | None:
+    """Derive SNMPv2 notification OID from SNMPv1 Trap-PDU fields (RFC 3584 §3.1)."""
+    if generic_trap is None:
+        return None
+    if 0 <= generic_trap <= 5:
+        return _SNMP_TRAPS_PREFIX + (generic_trap + 1,)
+    if generic_trap == 6 and enterprise is not None and specific_trap is not None:
+        return enterprise + (0, specific_trap)
+    return None
 
 
 def _notification_event_from_pdu(
@@ -247,26 +290,33 @@ def _notification_event_from_pdu(
         raise ValueError(f"Unsupported notification PDU type: {pdu.pdu_type!r}")
 
     varbinds = public_varbinds_from_raw_varbinds(pdu.varbinds, bundle=bundle)
-    notification_oid = _extract_notification_oid(varbinds)
-    uptime = _extract_uptime(varbinds)
-    metadata = _notification_metadata(
-        bundle=bundle,
-        notification_oid=notification_oid,
-        varbinds=varbinds,
-    )
-
+    uptime: int | None
     if pdu.pdu_type is PduType.TRAP:
         enterprise = pdu.enterprise
         agent_addr = pdu.agent_addr
         generic_trap = pdu.generic_trap
         specific_trap = pdu.specific_trap
         timestamp = pdu.timestamp
+        notification_oid = _derive_v1_notification_oid(
+            enterprise,
+            generic_trap,
+            specific_trap,
+        ) or _extract_notification_oid(varbinds)
+        uptime = timestamp if timestamp is not None else _extract_uptime(varbinds)
     else:
         enterprise = None
         agent_addr = None
         generic_trap = None
         specific_trap = None
         timestamp = None
+        notification_oid = _extract_notification_oid(varbinds)
+        uptime = _extract_uptime(varbinds)
+
+    metadata = _notification_metadata(
+        bundle=bundle,
+        notification_oid=notification_oid,
+        varbinds=varbinds,
+    )
 
     return NotificationEvent(
         request_id=request_id,
@@ -337,7 +387,7 @@ def _notification_metadata(
     return (
         notification_name,
         notification_node.description,
-        _build_member_bindings(notification_node, varbinds=varbinds),
+        _build_member_bindings(notification_node, varbinds=varbinds, bundle=bundle),
     )
 
 
@@ -349,6 +399,7 @@ def _build_member_bindings(
     notification_node: MibNode,
     *,
     varbinds: tuple[VarBind, ...],
+    bundle: MibBundle | None = None,
 ) -> tuple[NotificationMemberBinding, ...]:
     declared_members = notification_node.members or ()
     if not declared_members:
@@ -360,8 +411,36 @@ def _build_member_bindings(
         if varbind.oid not in {_SYS_UPTIME_INSTANCE_OID, _SNMP_TRAP_OID_INSTANCE_OID}
     )
 
-    bindings: list[NotificationMemberBinding] = []
-    for index, member in enumerate(declared_members):
-        varbind = payload_varbinds[index] if index < len(payload_varbinds) else None
-        bindings.append(NotificationMemberBinding(member=member, varbind=varbind))
-    return tuple(bindings)
+    matched: list[VarBind | None] = [None] * len(declared_members)
+    used_indices: set[int] = set()
+    unresolved_slots: set[int] = set()
+
+    # First pass: match declared members by OID prefix (exact or instance suffix).
+    if bundle is not None:
+        for slot, member in enumerate(declared_members):
+            member_node = bundle.resolve_node(member.module, member.object)
+            if member_node is None:
+                unresolved_slots.add(slot)
+                continue
+            member_oid = member_node.oid
+            prefix_len = len(member_oid)
+            for idx, vb in enumerate(payload_varbinds):
+                if idx in used_indices:
+                    continue
+                if vb.oid[:prefix_len] == member_oid:
+                    matched[slot] = vb
+                    used_indices.add(idx)
+                    break
+    else:
+        unresolved_slots.update(range(len(declared_members)))
+
+    # Second pass: positional fallback only for slots whose member OID could not be resolved.
+    for slot in sorted(unresolved_slots):
+        if slot < len(payload_varbinds) and slot not in used_indices:
+            matched[slot] = payload_varbinds[slot]
+            used_indices.add(slot)
+
+    return tuple(
+        NotificationMemberBinding(member=member, varbind=varbind)
+        for member, varbind in zip(declared_members, matched, strict=True)
+    )
