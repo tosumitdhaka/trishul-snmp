@@ -38,22 +38,6 @@ Most Python SNMP stacks force a trade-off between slow, heavy pure-Python abstra
 | **Typing & static analysis** | **PEP 561 [`py.typed`](trishul_snmp/py.typed)**, `mypy --strict` clean | Partial | Minimal |
 | **MIB enrichment** | Optional pre-compiled JSON (`trishul-smi`), lazy load | Runtime SMI compiler | System Net-SNMP MIB dirs |
 
-## Need Native Rust Speed? (`trishul-snmp-rust`)
-
-Choose **`trishul-snmp`** when you want zero-dependency pure Python, native `asyncio`, SNMP `SET`, or the built-in `V2cResponder` simulator. Choose [**`trishul-snmp-rust`**](https://github.com/tosumitdhaka/trishul-snmp-rust) when you want maximum throughput, sub-millisecond CLI execution, or GIL-releasing multi-threaded Python polling backed by safe Rust.
-
-| Dimension | `trishul-snmp` (Pure Python `v0.7.2`) | `trishul-snmp-rust` (Rust `v0.2.3` / PyPI `v0.2.1`) |
-| :--- | :--- | :--- |
-| **Install** | `pip install trishul-snmp` | `cargo add trishul-snmp` / `cargo install tsnmp` / `pip install trishul-snmp-rust` |
-| **Runtime & safety** | Pure Python (`>=3.10`, `3.10–3.13`), **0** core deps | Native Rust (`#![forbid(unsafe_code)]`) + PyO3 Python bindings |
-| **Throughput vs `pysnmp 7.1.32`** | **5.3×–9.2× faster** (18.3k req/s fleet) | **19×–77× faster** native Rust (**157.6k req/s**); **13×–49×** via PyO3 (**89.4k req/s**) |
-| **CLI cold start** | `17.6–94.2 ms` (CPython startup) | **`~1 ms`** native binary |
-| **Concurrency model** | Native `asyncio` (`V1Manager`, `V2cManager`, `V3Manager`, `SnmpClientPool`) | Sync GIL-releasing Python API (`V2cClient`, `V3Client`, `SharedPoller`) & async/sync Rust |
-| **SNMP `SET`** | **Included** (`manager.set` / `pool.set`) | Planned for `v0.3.0` |
-| **Built-in simulator** | **Included** (`V2cResponder` with dynamic `SimulationRule`s) | — |
-
-**Explore `trishul-snmp-rust`:** [GitHub](https://github.com/tosumitdhaka/trishul-snmp-rust) · [crates.io (`trishul-snmp`)](https://crates.io/crates/trishul-snmp) · [crates.io (`tsnmp` CLI)](https://crates.io/crates/tsnmp) · [docs.rs](https://docs.rs/trishul-snmp) · [PyPI (`trishul-snmp-rust`)](https://pypi.org/project/trishul-snmp-rust/)
-
 ## Installation
 
 ```bash
@@ -186,6 +170,22 @@ tsnmp get --host 10.0.0.10 --snmp-version 3 --username monitor \
 # Stream incoming traps & informs as NDJSON
 tsnmp listen --port 1162 --community-env SNMP_COMM --json
 ```
+
+## Need Native Rust Speed? (`trishul-snmp-rust`)
+
+Choose **`trishul-snmp`** when you want zero-dependency pure Python, native `asyncio`, SNMP `SET`, or the built-in `V2cResponder` simulator. Choose [**`trishul-snmp-rust`**](https://github.com/tosumitdhaka/trishul-snmp-rust) when you want maximum throughput, sub-millisecond CLI execution, or GIL-releasing multi-threaded Python polling backed by safe Rust.
+
+| Dimension | `trishul-snmp` (Pure Python `v0.7.2`) | `trishul-snmp-rust` (Rust `v0.2.3` / PyPI `v0.2.1`) |
+| :--- | :--- | :--- |
+| **Install** | `pip install trishul-snmp` | `cargo add trishul-snmp` / `cargo install tsnmp` / `pip install trishul-snmp-rust` |
+| **Runtime & safety** | Pure Python (`>=3.10`, `3.10–3.13`), **0** core deps | Native Rust (`#![forbid(unsafe_code)]`) + PyO3 Python bindings |
+| **Throughput vs `pysnmp 7.1.32`** | **5.3×–9.2× faster** (18.3k req/s fleet) | **19×–77× faster** native Rust (**157.6k req/s**); **13×–49×** via PyO3 (**89.4k req/s**) |
+| **CLI cold start** | `17.6–94.2 ms` (CPython startup) | **`~1 ms`** native binary |
+| **Concurrency model** | Native `asyncio` (`V1Manager`, `V2cManager`, `V3Manager`, `SnmpClientPool`) | Sync GIL-releasing Python API (`V2cClient`, `V3Client`, `SharedPoller`) & async/sync Rust |
+| **SNMP `SET`** | **Included** (`manager.set` / `pool.set`) | Planned for `v0.3.0` |
+| **Built-in simulator** | **Included** (`V2cResponder` with dynamic simulation rules) | Read-only `SnmpResponder` (v1/v2c/v3; dynamic rules planned) |
+
+**Explore `trishul-snmp-rust`:** [GitHub](https://github.com/tosumitdhaka/trishul-snmp-rust) · [crates.io](https://crates.io/crates/trishul-snmp) · [tsnmp CLI](https://crates.io/crates/tsnmp) · [docs.rs](https://docs.rs/trishul-snmp) · [PyPI (PyO3)](https://pypi.org/project/trishul-snmp-rust/)
 
 ## Performance & Benchmarks
 
