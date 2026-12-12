@@ -4,20 +4,20 @@
 
 **Fast, async-first, zero-dependency Python SNMPv1/v2c/v3 runtime, fleet poller, and simulator.**
 
-[![PyPI version](https://img.shields.io/pypi/v/trishul-snmp)](https://pypi.org/project/trishul-snmp/)
-[![Python versions](https://img.shields.io/pypi/pyversions/trishul-snmp)](https://pypi.org/project/trishul-snmp/)
-[![PyPI Monthly Downloads](https://img.shields.io/pypi/dm/trishul-snmp)](https://pypistats.org/packages/trishul-snmp)
-[![PyPI Weekly Downloads](https://img.shields.io/pypi/dw/trishul-snmp)](https://pypistats.org/packages/trishul-snmp)
-[![Total Downloads](https://img.shields.io/pepy/dt/trishul-snmp)](https://pepy.tech/projects/trishul-snmp)
-[![CI](https://img.shields.io/github/actions/workflow/status/tosumitdhaka/trishul-snmp/ci.yml?branch=main)](https://github.com/tosumitdhaka/trishul-snmp/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/pypi/l/trishul-snmp)](https://github.com/tosumitdhaka/trishul-snmp/blob/main/LICENSE)
-[![GitHub Stars](https://img.shields.io/github/stars/tosumitdhaka/trishul-snmp)](https://github.com/tosumitdhaka/trishul-snmp/stargazers)
+[![PyPI version](https://img.shields.io/pypi/v/trishul-snmp?style=flat&color=E8792A)](https://pypi.org/project/trishul-snmp/)
+[![Python versions](https://img.shields.io/pypi/pyversions/trishul-snmp?style=flat&color=2563EB)](https://pypi.org/project/trishul-snmp/)
+[![CI](https://img.shields.io/github/actions/workflow/status/tosumitdhaka/trishul-snmp/ci.yml?branch=main&style=flat)](https://github.com/tosumitdhaka/trishul-snmp/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/pypi/l/trishul-snmp?style=flat&color=16A34A)](LICENSE)
+<br>
+[![Monthly Downloads](https://img.shields.io/pypi/dm/trishul-snmp?style=flat&label=monthly%20downloads&color=0EA5E9)](https://pypistats.org/packages/trishul-snmp)
+[![Total Downloads](https://img.shields.io/pepy/dt/trishul-snmp?style=flat&label=total%20downloads&color=0EA5E9)](https://pepy.tech/projects/trishul-snmp)
+[![GitHub Stars](https://img.shields.io/github/stars/tosumitdhaka/trishul-snmp?style=flat&logo=github&color=F59E0B)](https://github.com/tosumitdhaka/trishul-snmp/stargazers)
 
 **5.3×–9.2× faster** hot SNMPv2c API than `pysnmp` · **18,321 req/s** across 16 hosts on **1 UDP socket** (`SnmpClientPool`) · **17.0 ms** lazy import · **0** core runtime dependencies
 
 [Quick Start](#quick-start) · [Rust Alternative](#need-native-rust-speed-trishul-snmp-rust) · [Benchmarks](#performance--benchmarks) · [Python API](docs/python-api.md) · [CLI Reference](docs/cli.md) · [Docs](docs/index.md)
 
-<sub>Live download trends: <a href="https://pypistats.org/packages/trishul-snmp">PyPI Stats</a> · <a href="https://pepy.tech/projects/trishul-snmp">PePy</a></sub>
+<sub>Part of the <a href="https://www.trishul-dev.com">Trishul Ecosystem</a> · Live stats: <a href="https://pypistats.org/packages/trishul-snmp">PyPI Stats</a> · <a href="https://pepy.tech/projects/trishul-snmp">PePy</a></sub>
 
 </div>
 
