@@ -6,10 +6,17 @@
 
 [![PyPI version](https://img.shields.io/pypi/v/trishul-snmp?style=flat&color=E8792A)](https://pypi.org/project/trishul-snmp/)
 [![Python versions](https://img.shields.io/pypi/pyversions/trishul-snmp?style=flat&color=2563EB)](https://pypi.org/project/trishul-snmp/)
-[![CI](https://img.shields.io/github/actions/workflow/status/tosumitdhaka/trishul-snmp/ci.yml?branch=main&style=flat)](https://github.com/tosumitdhaka/trishul-snmp/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/pypi/l/trishul-snmp?style=flat&color=16A34A)](LICENSE)
+[![CI](https://img.shields.io/github/actions/workflow/status/tosumitdhaka/trishul-snmp/ci.yml?branch=main&style=flat&label=CI)](https://github.com/tosumitdhaka/trishul-snmp/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/github/license/tosumitdhaka/trishul-snmp?style=flat&color=16A34A)](LICENSE)
 
-[Quick Start](#quick-start) · [Python API](docs/python-api.md) · [CLI](docs/cli.md) · [Benchmarks](#performance--benchmarks) · [Docs](docs/index.md)
+[![PyPI monthly downloads](https://img.shields.io/pypi/dm/trishul-snmp?style=flat&label=monthly%20downloads&color=0EA5E9)](https://pypistats.org/packages/trishul-snmp)
+[![GitHub Stars](https://img.shields.io/github/stars/tosumitdhaka/trishul-snmp?style=flat&logo=github&color=F59E0B)](https://github.com/tosumitdhaka/trishul-snmp/stargazers)
+
+**[18,321 requests/s](docs/benchmarks.md)** · **16 loopback ports** · **1 UDP socket** (SNMPv2c, v0.7.2)
+
+[Quick start](#quick-start) · [Python API](docs/python-api.md) · [Benchmarks](#performance--benchmarks) · [Docs](docs/index.md)
+
+<sub>Part of the <a href="https://www.trishul-dev.com/">Trishul Ecosystem</a></sub>
 
 </div>
 
@@ -198,10 +205,6 @@ python -m mypy trishul_snmp scripts
 - **SNMP simulators & CI test harnesses:** Custom `V2cResponder` device profiles, deterministic simulation rules, and automated interoperability testing against live vendor equipment.
 
 For fixed-scope engineering sprints or 48-hour fixes, visit [trishul-dev.com/hire](https://www.trishul-dev.com/hire) or email [sumit.dhaka@trishul-dev.com](mailto:sumit.dhaka@trishul-dev.com).
-
-[![Monthly Downloads](https://img.shields.io/pypi/dm/trishul-snmp?style=flat&label=monthly%20downloads&color=0EA5E9)](https://pypistats.org/packages/trishul-snmp)
-[![Total Downloads](https://img.shields.io/pepy/dt/trishul-snmp?style=flat&label=total%20downloads&color=0EA5E9)](https://pepy.tech/projects/trishul-snmp)
-[![GitHub Stars](https://img.shields.io/github/stars/tosumitdhaka/trishul-snmp?style=flat&logo=github&color=F59E0B)](https://github.com/tosumitdhaka/trishul-snmp/stargazers)
 
 ## License
 
