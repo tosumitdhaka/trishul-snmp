@@ -13,16 +13,16 @@
 [![Total Downloads](https://img.shields.io/pepy/dt/trishul-snmp?style=flat&label=total%20downloads&color=0EA5E9)](https://pepy.tech/projects/trishul-snmp)
 [![GitHub Stars](https://img.shields.io/github/stars/tosumitdhaka/trishul-snmp?style=flat&logo=github&color=F59E0B)](https://github.com/tosumitdhaka/trishul-snmp/stargazers)
 
-**5.3×–9.2× faster** hot SNMPv2c API than `pysnmp` · **18,321 req/s** across 16 loopback endpoints on **1 UDP socket** · **17.0 ms** lazy import · **0** core dependencies
+**4.4×–6.3× faster** hot SNMPv2c API than `pysnmp` · **1.3×–4.9× faster** than pre-sprint `v0.6.2` · **18.9 ms** lazy import (`0.66 MiB` heap) · **0** core dependencies
 
-[Why trishul-snmp](#why-trishul-snmp) · [Quick Start](#quick-start) · [Benchmarks](#performance--benchmarks) · [Capabilities](#capabilities-at-a-glance) · [Rust Alternative](#need-native-rust-speed-trishul-snmp-rust) · [Docs](#documentation)
+[Why trishul-snmp](#why-trishul-snmp) · [Quick Start](#quick-start) · [Benchmarks](#performance--benchmarks) · [Capabilities](#capabilities-at-a-glance) · [Rust / PyO3 Alternative](#need-gil-releasing-pyo3-or-native-rust-trishul-snmp-rust) · [Docs](#documentation)
 
 <sub>Part of the <a href="https://www.trishul-dev.com">Trishul Ecosystem</a> · Live stats: <a href="https://pypistats.org/packages/trishul-snmp">PyPI Stats</a> · <a href="https://pepy.tech/projects/trishul-snmp">PePy</a></sub>
 
 </div>
 
 > [!TIP]
-> **Want native Rust throughput or `~1 ms` CLI cold starts?** Check out [**`trishul-snmp-rust`**](https://github.com/tosumitdhaka/trishul-snmp-rust) — our safe Rust implementation (`#![forbid(unsafe_code)]`) with a native crate/CLI (`157.6k req/s`) and GIL-releasing PyO3 Python bindings (`89.4k req/s`). See the [side-by-side comparison](#need-native-rust-speed-trishul-snmp-rust) below.
+> **Need GIL-releasing Python bindings or a standalone Rust CLI?** Check out [**`trishul-snmp-rust`**](https://github.com/tosumitdhaka/trishul-snmp-rust) — offering **PyO3 Python bindings** (`pip install trishul-snmp-rust`) for multi-threaded Python polling alongside a safe Rust crate and native `tsnmp` CLI (`#![forbid(unsafe_code)]`). See the [side-by-side comparison](#need-gil-releasing-pyo3-or-native-rust-trishul-snmp-rust) below.
 
 ## Why `trishul-snmp`?
 
@@ -34,9 +34,9 @@ The async managers support read operations (`get`, `get_next`, `get_bulk`, `walk
 | :--- | :--- | :--- | :--- |
 | **Core dependencies** | **None** (optional `cryptography>=40` for v3 `authPriv`) | `pyasn1`, `pysmi`, `cryptography` | System `libsnmp` + C compiler |
 | **Async fleet polling** | **1 shared UDP socket** (`SnmpClientPool`, `O(1)` FDs) | Shared `SnmpEngine` (`pyasn1` overhead) | Sync / thread-pool only |
-| **Hot v2c `GET` / `bulkwalk` (200 OIDs)** | **0.111 ms** / **2.384 ms** | 0.593 ms / 18.618 ms | Fast, but blocking |
-| **16 loopback endpoints (concurrent)** | **18,321 req/s** (**9.2× faster**) | 1,995 req/s | Requires threading |
-| **Cold `import` / heap** | **17.0 ms** (`0.66 MiB`, PEP 562 lazy) | 92.9 ms (`10.16 MiB`) | Fast, platform-specific wheels |
+| **Hot v2c `GET` / `bulkwalk` (200 OIDs)** | **0.137 ms** / **2.806 ms** | 0.599 ms / 17.630 ms | Fast, but blocking |
+| **16 loopback endpoints (concurrent)** | **8,144 req/s** (**4.6× faster**) | 1,783 req/s | Requires threading |
+| **Cold `import` / heap** | **18.90 ms** (`0.66 MiB`, PEP 562 lazy) | 191.22 ms (`18.31 MiB`) | Fast, platform-specific wheels |
 | **Typing & static analysis** | **PEP 561 [`py.typed`](trishul_snmp/py.typed)**, `mypy --strict` clean | Partial | Minimal |
 | **MIB enrichment** | Optional pre-compiled JSON (`trishul-smi`), lazy load | Runtime SMI compiler | System Net-SNMP MIB dirs |
 
@@ -183,31 +183,27 @@ trishul-snmp listen --port 1162 --community-env SNMP_COMM --json
 
 ## Performance & Benchmarks
 
-Measured on **`trishul-snmp 0.7.2`** against `pysnmp 7.1.32` (CPython `3.11.2`, Linux `6.12.105+` `x86_64`, Intel Xeon 6985P-C 2 vCPUs). All network workloads use separate-process UDP loopback responders (`127.0.0.1`), verify exact OID/value equivalence before timing, and run `pysnmp` in numeric mode (`lookupMib=False`) with reused engines. The 16-endpoint pool test uses **16 loopback ports** to isolate client/codec overhead rather than network latency.
+Apples-to-apples Python comparison across **pre-sprint `trishul-snmp v0.6.2`** (`2026-09-29`), **current `trishul-snmp v0.7.2`**, and **`pysnmp 7.1.32`** on the same host (`CPython 3.11.2`, `Linux 6.12.105+` `x86_64`, Intel Xeon 6985P-C 2 vCPUs). Each implementation ran in an isolated subprocess against the same separate-process 16-port UDP loopback responder (`127.0.0.1`, 1,000 OIDs), verifying exact OID/value equivalence before timing (`lookupMib=False` and reused `SnmpEngine` for `pysnmp`). The 16-endpoint pool test uses **16 loopback ports** to isolate client/codec overhead rather than network latency.
 
-| Workload | `trishul-snmp 0.7.2` | `pysnmp 7.1.32` | Speedup |
+| Workload | `trishul-snmp v0.6.2` *(pre-sprint)* | `trishul-snmp v0.7.2` *(current)* | `pysnmp 7.1.32` | `v0.7.2` vs `v0.6.2` | `v0.7.2` vs `pysnmp` |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| Cold `import` (median / peak `tracemalloc`) | `86.79 ms` (`7.57 MiB`) | **`18.90 ms`** (`0.66 MiB`) | `191.22 ms` (`18.31 MiB`) | **4.6×** *(11.5× less heap)* | **10.1×** *(27.7× less heap)* |
+| v2c `GET` 1 OID (hot) | `0.179 ms` *(5,574 ops/s)* | **`0.137 ms`** *(7,282 ops/s)* | `0.599 ms` *(1,670 ops/s)* | **1.3×** | **4.4×** |
+| v2c `GET` 10 OIDs in 1 PDU (hot) | `0.391 ms` *(2,557 ops/s)* | **`0.241 ms`** *(4,145 ops/s)* | `1.235 ms` *(809 ops/s)* | **1.6×** | **5.1×** |
+| v2c `GET` 16 concurrent (`asyncio.gather`) | `6.654 ms` *(2,405 req/s)* | **`2.003 ms`** *(7,987 req/s)* | `8.731 ms` *(1,832 req/s)* | **3.3×** | **4.4×** |
+| v2c **16 loopback endpoints (`SnmpClientPool`, 1 sock)** | *N/A (added in `v0.7.2`)* | **`1.965 ms`** *(8,144 req/s)* | `8.976 ms` *(1,783 req/s)* | *New* | **4.6×** |
+| v2c `bulkwalk` 200 OIDs (`max_rep=25`, hot) | `8.479 ms` *(118 walks/s)* | **`2.806 ms`** *(356 walks/s)* | `17.630 ms` *(57 walks/s)* | **3.0×** | **6.3×** |
+
+**In-tree BER wire codec hot paths (`v0.6.2` pre-sprint vs `v0.7.2` current, CPython `3.11.2`, Intel Xeon 6985P-C):**
+
+| Wire Codec Hot Path | `v0.6.2` *(pre-sprint)* | `v0.7.2` *(current)* | `v0.7.2` Speedup |
 | :--- | ---: | ---: | ---: |
-| Cold `import trishul_snmp` (PEP 562 lazy) | **16.96 ms** (`0.66 MiB` heap) | 92.92 ms (`10.16 MiB` heap) | **5.5×** |
-| v2c `GET` 1 OID (hot / cold) | **0.111 ms** / **0.295 ms** | 0.593 ms / 50.321 ms | **5.3×** / **170.6×** |
-| v2c `GET` 10 OIDs in 1 PDU (hot) | **0.219 ms** *(4,573 ops/s)* | 1.961 ms *(510 ops/s)* | **9.0×** |
-| v2c `GET` 16 concurrent (`asyncio.gather`) | **0.925 ms** *(17,300 req/s)* | 7.948 ms *(2,013 req/s)* | **8.6×** |
-| v2c **16 loopback endpoints (`SnmpClientPool`, 1 socket)** | **0.873 ms** *(18,321 req/s)* | 8.022 ms *(1,995 req/s)* | **9.2×** |
-| v2c `bulkwalk` 200 OIDs (`max_rep=25`) | **2.384 ms** *(419 walks/s)* | 18.618 ms *(54 walks/s)* | **7.8×** |
-| v3 `authPriv` `GET` (cold / warm) | **3.304 ms** / **0.997 ms** | 62.063 ms / 1.921 ms | **18.8×** / **1.9×** |
-| CLI `tsnmp bulkwalk` 200 OIDs | **94.22 ms** | 182.05 ms | **1.9×** |
-| Lazy 50-module MIB load + 1st lookup | **18.76 ms** *(vs 60.52 ms eager)* | — | **3.2×** |
+| SNMPv2c BER encode (1 varbind) | `11.00 µs` *(90,873 ops/s)* | **`2.66 µs`** *(375,616 ops/s)* | **4.1×** |
+| SNMPv2c BER decode (1 varbind) | `9.13 µs` *(109,577 ops/s)* | **`5.30 µs`** *(188,796 ops/s)* | **1.7×** |
+| SNMPv2c BER encode (20 varbinds) | `109.50 µs` *(9,132 ops/s)* | **`22.40 µs`** *(44,640 ops/s)* | **4.9×** |
+| SNMPv2c BER decode (20 varbinds) | `87.31 µs` *(11,453 ops/s)* | **`37.00 µs`** *(27,025 ops/s)* | **2.4×** |
 
-**In-tree hot-path microbenchmarks (`python3 scripts/benchmark_hotpaths.py`, `v0.7.2`, CPython `3.11.2`, Intel Xeon 6985P-C):**
-
-| Hot-Path Operation | Latency (µs/op) | Throughput |
-| :--- | ---: | ---: |
-| SNMPv2c BER encode (1 varbind / 20 varbinds) | **2.84 µs** / **23.20 µs** | **352,249** / **43,111 ops/s** |
-| SNMPv2c BER decode (1 varbind / 20 varbinds) | **5.89 µs** / **41.25 µs** | **169,807** / **24,241 ops/s** |
-| SNMPv3 `authPriv` warm wrap / unwrap (`SHA-256` + `AES-128`) | **24.00 µs** / **26.27 µs** | **41,664** / **38,073 ops/s** |
-| Arc-trie MIB lookup across 5,000 objects (exact / instance prefix) | **1.53 µs** / **2.29 µs** | **653,389** / **436,362 ops/s** |
-| `V2cResponder` `GET` (1 varbind) / `GETBULK` (`max_rep=25`) | **9.81 µs** / **86.09 µs** | **101,913** / **11,616 ops/s** |
-
-For full tables (including Net-SNMP `5.9.3` C baselines, `p95` latencies, OS RSS / `tracemalloc` profiles, and where Net-SNMP or `pysnmp` win), see [Benchmarks](docs/benchmarks.md).
+For extended baselines (including SNMPv3 `authPriv`, CLI comparisons against Net-SNMP `5.9.3` C tools, `p95` latencies, OS RSS profiles, and where Net-SNMP or `pysnmp` win), see [Benchmarks](docs/benchmarks.md).
 
 ## Capabilities at a Glance
 
@@ -218,21 +214,22 @@ For full tables (including Net-SNMP `5.9.3` C baselines, `p95` latencies, OS RSS
 | **Notifications** | Outbound `V1Notifier`, `V2cNotifier`, `V3Notifier` (traps & informs); inbound `V2cNotificationListener`, `V3NotificationListener` (drop counters, rate-limited warnings, `on_error` hooks); offline strict decode (`decode_notification`) & JSON-safe event serialization. |
 | **Simulator & MIB Engine** | Read-only `V2cResponder` with dynamic `SimulationRule`s (`CounterRule`, `UptimeRule`, `RandomNumericRule`, `TimestampRule`) and bundle auto-population; arc-trie MIB lookup, RFC 2579 `DISPLAY-HINT`, `BITS`/enum rendering, lazy `load_bundle(..., lazy=True)`, and thin `tsnmp` / `trishul-snmp` CLI. |
 
-## Need Native Rust Speed? (`trishul-snmp-rust`)
+## Need GIL-Releasing PyO3 or Native Rust? (`trishul-snmp-rust`)
 
-Choose **`trishul-snmp`** when you want zero-dependency pure Python, native `asyncio`, SNMP `SET`, or the dynamic `V2cResponder` simulator. Choose [**`trishul-snmp-rust`**](https://github.com/tosumitdhaka/trishul-snmp-rust) when you want maximum throughput, sub-millisecond CLI execution, or GIL-releasing multi-threaded Python polling backed by safe Rust.
+Choose **`trishul-snmp`** when you want zero-dependency pure Python, native `asyncio`, SNMP `SET`, or the dynamic `V2cResponder` simulator. Choose [**`trishul-snmp-rust`**](https://github.com/tosumitdhaka/trishul-snmp-rust) when you want **GIL-releasing PyO3 Python bindings** (`pip install trishul-snmp-rust`) for multi-threaded Python polling, or a standalone Rust crate / `~1 ms` native CLI.
 
-| Dimension | `trishul-snmp` (Pure Python `v0.7.2`) | `trishul-snmp-rust` (Rust `v0.2.3` / PyPI `v0.2.1`) |
+*In Python, `trishul-snmp` and `trishul-snmp-rust` are compared strictly through their Python APIs (`trishul-snmp` pure Python vs. `trishul-snmp-rust` PyO3 bindings vs. `pysnmp`), not raw native Rust against Python:*
+
+| Dimension | `trishul-snmp` (Pure Python `v0.7.2`) | `trishul-snmp-rust` PyO3 Bindings (`PyPI v0.2.1`) |
 | :--- | :--- | :--- |
-| **Install** | `pip install trishul-snmp` | `cargo add trishul-snmp` / `cargo install tsnmp` / `pip install trishul-snmp-rust` |
-| **Runtime & safety** | Pure Python (`>=3.10`, `3.10–3.13`), **0** core deps | Native Rust (`#![forbid(unsafe_code)]`) + PyO3 Python bindings |
-| **Throughput vs `pysnmp 7.1.32`** | **5.3×–9.2× faster** (`18.3k req/s` 16-port pool) | **19×–77× faster** native Rust (`157.6k req/s`); **13×–49×** via PyO3 (`89.4k req/s`) |
-| **CLI cold start** | `17.6–94.2 ms` (CPython startup) | **`~1 ms`** native binary |
-| **Concurrency model** | Native `asyncio` (`V1Manager`, `V2cManager`, `V3Manager`, `SnmpClientPool`) | Sync GIL-releasing Python API (`V2cClient`, `V3Client`, `SharedPoller`) & async/sync Rust |
+| **Python install** | `pip install trishul-snmp` | `pip install trishul-snmp-rust` *(also ships Rust crate `v0.2.3` & `tsnmp` CLI)* |
+| **Runtime & safety** | Pure Python (`>=3.10`, `3.10–3.13`), **0** core deps | Pre-built PyO3 wheel backed by safe Rust (`#![forbid(unsafe_code)]`) |
+| **Python throughput vs `pysnmp 7.1.32`** | **4.4×–6.3× faster** hot v2c (`asyncio`) | **13×–49× faster** via PyO3 bindings (`89.4k req/s` GIL-releasing) |
+| **Python concurrency model** | Native `asyncio` (`V1Manager`, `V2cManager`, `V3Manager`, `SnmpClientPool`) | Sync GIL-releasing Python API (`V2cClient`, `V3Client`, `SharedPoller`) |
 | **SNMP `SET`** | **Included** (`manager.set` / `pool.set`) | Planned for `v0.3.0` |
 | **Built-in simulator** | **Included** (`V2cResponder` with dynamic simulation rules) | Read-only `SnmpResponder` (v1/v2c/v3; dynamic rules planned) |
 
-**Explore `trishul-snmp-rust`:** [GitHub](https://github.com/tosumitdhaka/trishul-snmp-rust) · [crates.io](https://crates.io/crates/trishul-snmp) · [tsnmp CLI](https://crates.io/crates/tsnmp) · [docs.rs](https://docs.rs/trishul-snmp) · [PyPI (PyO3)](https://pypi.org/project/trishul-snmp-rust/)
+**Explore `trishul-snmp-rust`:** [GitHub](https://github.com/tosumitdhaka/trishul-snmp-rust) · [PyPI (PyO3)](https://pypi.org/project/trishul-snmp-rust/) · [crates.io](https://crates.io/crates/trishul-snmp) · [tsnmp CLI](https://crates.io/crates/tsnmp) · [docs.rs](https://docs.rs/trishul-snmp)
 
 ## Architecture & Trishul Ecosystem
 
@@ -268,7 +265,7 @@ For the canonical `tsnmp`/`tsmi` split, tested version pairing, and bundle contr
 **Deliberately deferred:**
 - Raw MIB file or raw MIB directory ingestion / compiler workflows inside `tsnmp`.
 - `pysnmp` API compatibility shims and direct runtime dependency on `trishul-smi`.
-- Sync wrapper (use [`trishul-snmp-rust`](https://github.com/tosumitdhaka/trishul-snmp-rust) for sync GIL-releasing polling), full agent framework, and writable responder support.
+- Sync wrapper (use [`trishul-snmp-rust`](https://github.com/tosumitdhaka/trishul-snmp-rust) PyO3 bindings for sync GIL-releasing polling), full agent framework, and writable responder support.
 - Single-DES (`PrivProtocol.DES` fails fast — removed in `cryptography >= 42`).
 
 </details>
