@@ -21,6 +21,14 @@
 
 </div>
 
+<p align="center">
+  <img src="docs/media/trishul-snmp-python-port-traffic.gif" alt="Python SNMP demo: identify a simulated switch, read its port counters twice, and find the busiest port." width="896">
+</p>
+
+<p align="center">
+  <a href="docs/media/trishul-snmp-python-local-lab.mp4?raw=true">Download the full Python SNMP demo (MP4, 60 seconds)</a>
+</p>
+
 > [!TIP]
 > **Need GIL-releasing Python bindings or a standalone Rust CLI?** Check out [**`trishul-snmp-rust`**](https://github.com/tosumitdhaka/trishul-snmp-rust) — offering **PyO3 Python bindings** (`pip install trishul-snmp-rust`) for multi-threaded Python polling alongside a safe Rust crate and native `tsnmp` CLI (`#![forbid(unsafe_code)]`). See the [side-by-side comparison](#need-gil-releasing-pyo3-or-native-rust-trishul-snmp-rust) below.
 
