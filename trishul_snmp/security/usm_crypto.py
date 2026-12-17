@@ -10,10 +10,13 @@ import struct
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any, NoReturn
+from typing import TYPE_CHECKING, Any, NoReturn
 
 from trishul_snmp.errors import AuthenticationError, ProtocolError
 from trishul_snmp.wire.ber import decode_length, decode_tlv, encode_tlv
+
+if TYPE_CHECKING:
+    from cryptography.hazmat.primitives.ciphers.modes import ModeWithInitializationVector
 
 _MAX_ENGINE_TIME = (1 << 31) - 1
 
@@ -175,7 +178,7 @@ def verify_auth_tag(
         raise AuthenticationError("USM authentication verification failed")
 
 
-def _load_cfb_mode() -> Any:
+def _load_cfb_mode() -> Callable[[bytes], ModeWithInitializationVector]:
     """Load AES CFB mode from decrepit on cryptography>=46 or primitives on older versions."""
     try:
         from cryptography.hazmat.decrepit.ciphers.modes import CFB
