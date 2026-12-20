@@ -29,6 +29,21 @@
   <a href="docs/media/trishul-snmp-python-local-lab.mp4?raw=true">Download the full Python SNMP demo (MP4, 60 seconds)</a>
 </p>
 
+## Python SNMP library quickstart
+
+Use `trishul-snmp` to poll devices asynchronously or handle traps and informs. In a Python 3.10+ virtual environment:
+
+```sh
+python -m pip install trishul-snmp==0.7.2
+trishul-snmp version
+```
+
+Expected: `0.7.2`. Then [try a localhost GET](#quick-start) with the read-only SNMPv2c simulator. No device or MIB file is needed.
+
+Numeric OIDs work without a MIB. For named OIDs, [compile a raw MIB to JSON with `trishul-smi`](https://github.com/tosumitdhaka/trishul-smi/blob/v0.6.1/docs/python-api.md#basic-usage).
+
+`trishul-snmp` is the pure-Python package. The [Rust-backed Python extension](https://pypi.org/project/trishul-snmp-rust/) and [native Rust crate and `tsnmp` CLI](https://github.com/tosumitdhaka/trishul-snmp-rust) are separate distributions.
+
 > [!TIP]
 > **Need GIL-releasing Python bindings or a standalone Rust CLI?** Check out [**`trishul-snmp-rust`**](https://github.com/tosumitdhaka/trishul-snmp-rust) — offering **PyO3 Python bindings** (`pip install trishul-snmp-rust`) for multi-threaded Python polling alongside a safe Rust crate and native `tsnmp` CLI (`#![forbid(unsafe_code)]`). See the [side-by-side comparison](#need-gil-releasing-pyo3-or-native-rust-trishul-snmp-rust) below.
 
