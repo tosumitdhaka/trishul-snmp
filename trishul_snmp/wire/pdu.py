@@ -28,7 +28,7 @@ from trishul_snmp.wire.asn1 import (
 from trishul_snmp.wire.ber import (
     append_tlv,
     append_tlv_header,
-    decode_tlv,
+    decode_tlv_view,
     encode_length,
     encode_tlv,
     expect_end,
@@ -164,10 +164,10 @@ def encode_pdu(pdu: Pdu) -> bytes:
     append_tlv(buf, _INTEGER_TAG, _encode_signed_integer(pdu.error_status))
     append_tlv(buf, _INTEGER_TAG, _encode_signed_integer(pdu.error_index))
     _append_varbind_list(buf, pdu.varbinds)
-    return encode_tlv(int(pdu.pdu_type), bytes(buf))
+    return encode_tlv(int(pdu.pdu_type), buf)
 
 
-def decode_pdu_from(tag: int, content: bytes) -> Pdu:
+def decode_pdu_from(tag: int, content: bytes | bytearray | memoryview) -> Pdu:
     """Decode a PDU from an already-parsed BER tag and content."""
     try:
         pdu_type = PduType(tag)
@@ -194,9 +194,9 @@ def decode_pdu_from(tag: int, content: bytes) -> Pdu:
     return pdu
 
 
-def decode_pdu(data: bytes) -> Pdu:
+def decode_pdu(data: bytes | bytearray | memoryview) -> Pdu:
     """Decode a BER-encoded PDU."""
-    tag, content, offset = decode_tlv(data, 0)
+    tag, content, offset = decode_tlv_view(data, 0)
     expect_end(data, offset)
     return decode_pdu_from(tag, content)
 
@@ -237,8 +237,8 @@ def _encode_integer(value: int) -> bytes:
     return encode_tlv(_INTEGER_TAG, _encode_signed_integer(value))
 
 
-def _decode_integer_from(data: bytes, offset: int) -> tuple[int, int]:
-    tag, content, new_offset = decode_tlv(data, offset)
+def _decode_integer_from(data: bytes | bytearray | memoryview, offset: int) -> tuple[int, int]:
+    tag, content, new_offset = decode_tlv_view(data, offset)
     if tag != _INTEGER_TAG:
         raise ProtocolError(f"Expected INTEGER tag, found 0x{tag:02x}")
     return _decode_signed_integer(content), new_offset
@@ -254,11 +254,13 @@ def _encode_varbind(varbind: RawVarBind) -> bytes:
     buf = bytearray()
     append_tlv(buf, _OID_TAG, _encode_oid(varbind.oid))
     buf.extend(encode_value(varbind.value))
-    return encode_tlv(_SEQUENCE_TAG, bytes(buf))
+    return encode_tlv(_SEQUENCE_TAG, buf)
 
 
-def _decode_varbind_list(data: bytes, offset: int) -> tuple[tuple[RawVarBind, ...], int]:
-    tag, content, new_offset = decode_tlv(data, offset)
+def _decode_varbind_list(
+    data: bytes | bytearray | memoryview, offset: int
+) -> tuple[tuple[RawVarBind, ...], int]:
+    tag, content, new_offset = decode_tlv_view(data, offset)
     if tag != _SEQUENCE_TAG:
         raise ProtocolError(f"Expected VarBindList SEQUENCE, found 0x{tag:02x}")
     inner_offset = 0
@@ -266,14 +268,14 @@ def _decode_varbind_list(data: bytes, offset: int) -> tuple[tuple[RawVarBind, ..
     varbinds: list[RawVarBind] = []
     append = varbinds.append
     while inner_offset < content_len:
-        vb_tag, vb_content, inner_offset = decode_tlv(content, inner_offset)
+        vb_tag, vb_content, inner_offset = decode_tlv_view(content, inner_offset)
         if vb_tag != _SEQUENCE_TAG:
             raise ProtocolError(f"Expected VarBind SEQUENCE, found 0x{vb_tag:02x}")
-        oid_tag, oid_content, vb_offset = decode_tlv(vb_content, 0)
+        oid_tag, oid_content, vb_offset = decode_tlv_view(vb_content, 0)
         if oid_tag != _OID_TAG:
             raise ProtocolError(f"Expected OBJECT IDENTIFIER, found 0x{oid_tag:02x}")
         oid = _decode_oid(oid_content)
-        value_tag, value_content, value_offset = decode_tlv(vb_content, vb_offset)
+        value_tag, value_content, value_offset = decode_tlv_view(vb_content, vb_offset)
         value = decode_value_from(value_tag, value_content)
         if value_offset != len(vb_content):
             raise ProtocolError("Unexpected trailing BER content")
@@ -283,21 +285,21 @@ def _decode_varbind_list(data: bytes, offset: int) -> tuple[tuple[RawVarBind, ..
     return tuple(varbinds), new_offset
 
 
-def _decode_varbind(data: bytes, offset: int) -> tuple[RawVarBind, int]:
-    tag, content, new_offset = decode_tlv(data, offset)
+def _decode_varbind(data: bytes | bytearray | memoryview, offset: int) -> tuple[RawVarBind, int]:
+    tag, content, new_offset = decode_tlv_view(data, offset)
     if tag != _SEQUENCE_TAG:
         raise ProtocolError(f"Expected VarBind SEQUENCE, found 0x{tag:02x}")
 
     inner_offset = 0
     oid, inner_offset = _decode_oid_from(content, inner_offset)
-    value_tag, value_content, value_offset = decode_tlv(content, inner_offset)
+    value_tag, value_content, value_offset = decode_tlv_view(content, inner_offset)
     value = decode_value_from(value_tag, value_content)
     expect_end(content, value_offset)
     return RawVarBind(oid=oid, value=value), new_offset
 
 
-def _decode_oid_from(data: bytes, offset: int) -> tuple[OID, int]:
-    tag, content, new_offset = decode_tlv(data, offset)
+def _decode_oid_from(data: bytes | bytearray | memoryview, offset: int) -> tuple[OID, int]:
+    tag, content, new_offset = decode_tlv_view(data, offset)
     if tag != _OID_TAG:
         raise ProtocolError(f"Expected OBJECT IDENTIFIER, found 0x{tag:02x}")
     return _decode_oid(content), new_offset
@@ -317,10 +319,10 @@ def _encode_trap_pdu(pdu: Pdu) -> bytes:
         _encode_unsigned_integer(pdu.timestamp, max_value=_UINT32_MAX, field="TimeTicks"),
     )
     _append_varbind_list(buf, pdu.varbinds)
-    return encode_tlv(_TRAP_TAG, bytes(buf))
+    return encode_tlv(_TRAP_TAG, buf)
 
 
-def _decode_trap_pdu(content: bytes) -> Pdu:
+def _decode_trap_pdu(content: bytes | bytearray | memoryview) -> Pdu:
     """Decode a v1 Trap-PDU (RFC 1157) payload into a :class:`Pdu`."""
     offset = 0
     enterprise, offset = _decode_oid_from(content, offset)
@@ -357,15 +359,15 @@ def _validate_trap_fields(pdu: Pdu) -> None:
         raise ProtocolError(f"specific-trap {pdu.specific_trap} exceeds maximum {_INT32_MAX}")
 
 
-def _decode_ip_address_from(data: bytes, offset: int) -> tuple[str, int]:
-    tag, content, new_offset = decode_tlv(data, offset)
+def _decode_ip_address_from(data: bytes | bytearray | memoryview, offset: int) -> tuple[str, int]:
+    tag, content, new_offset = decode_tlv_view(data, offset)
     if tag != _IP_ADDRESS_TAG:
         raise ProtocolError(f"Expected IpAddress, found 0x{tag:02x}")
     return _decode_ip_address(content), new_offset
 
 
-def _decode_timeticks_from(data: bytes, offset: int) -> tuple[int, int]:
-    tag, content, new_offset = decode_tlv(data, offset)
+def _decode_timeticks_from(data: bytes | bytearray | memoryview, offset: int) -> tuple[int, int]:
+    tag, content, new_offset = decode_tlv_view(data, offset)
     if tag != _TIMETICKS_TAG:
         raise ProtocolError(f"Expected TimeTicks, found 0x{tag:02x}")
     return (

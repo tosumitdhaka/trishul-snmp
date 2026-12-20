@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import ipaddress
+
 from trishul_snmp.errors import ProtocolError
 from trishul_snmp.types import (
     END_OF_MIB_VIEW_VALUE,
@@ -367,13 +369,14 @@ def _encode_ip_address(value: str) -> bytes:
     parts = value.split(".")
     if len(parts) != 4:
         raise ProtocolError(f"IPv4 address must contain four octets: {value!r}")
-    try:
-        octets = [int(part) for part in parts]
-    except ValueError as exc:
-        raise ProtocolError(f"IPv4 address contains a non-numeric octet: {value!r}") from exc
-    if any(octet < 0 or octet > 255 for octet in octets):
+    if any(not part.lstrip("-").isdigit() for part in parts):
+        raise ProtocolError(f"IPv4 address contains a non-numeric octet: {value!r}")
+    if any(not 0 <= int(part) <= 255 for part in parts):
         raise ProtocolError(f"IPv4 octets must be between 0 and 255: {value!r}")
-    return bytes(octets)
+    try:
+        return ipaddress.IPv4Address(value).packed
+    except (ipaddress.AddressValueError, ValueError) as exc:
+        raise ProtocolError(f"Invalid IPv4 address: {value!r}") from exc
 
 
 def _decode_ip_address(content: bytes | memoryview) -> str:
