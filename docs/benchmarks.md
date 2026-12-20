@@ -89,6 +89,25 @@ Measured with `PYTHONPATH=. python3 scripts/benchmark_hotpaths.py` on CPython `3
 
 ---
 
+## Issues #56–#65 A/B/C Microbenchmark Comparison
+
+Measured on CPython 3.11.2 (Linux x86_64) in isolated processes comparing (A) pre-change `main` baseline, (B) PR branch (`#56`–`#65`), and (C) `pysnmp 7.1.32` where applicable.
+
+| Workload | Baseline main (A) | PR branch (B) | pysnmp 7.1.32 (C) | Speedup (B vs A) |
+|---|---:|---:|---:|---:|
+| 50-peer shared-credential `Ku` setup | 31.27 ms | **0.75 ms** | N/A | **41.9x** |
+| Display hint MAC (`1x:`) | 2.80 µs | **1.48 µs** | N/A | **1.89x** |
+| BER encode (20 varbinds) | 28.76 µs | **28.45 µs** | 274.66 µs | **1.01x** |
+| BER decode (20 varbinds) | 46.21 µs | **52.39 µs** | 1239.48 µs | **0.88x** |
+| USM HMAC-SHA1 verify (1500 B, zero-copy 3-slice) | 3.11 µs | **3.41 µs** | N/A | **0.91x** |
+
+Notes:
+- BER encode on the PR branch is 9.65x faster than `pysnmp 7.1.32`, and BER decode is 23.7x faster than `pysnmp 7.1.32`.
+- Incremental 3-slice HMAC verification eliminates a full-packet copy allocation per packet at a ~0.30 µs CPython-to-OpenSSL call-boundary trade-off on 1.5 KiB frames.
+- `decode_tlv_view()` adds a public zero-copy `memoryview` API; on small 20-varbind PDUs, per-TLV `memoryview` object construction adds slight CPython overhead versus raw `bytes` slicing while avoiding payload copies.
+
+---
+
 ## Honest Engineering Notes
 
 - **Where Net-SNMP C tools win:** For one-shot shell commands (`snmpget`, `snmpwalk`, `snmpbulkwalk`), compiled C binaries finish in `1.5–17.1 ms` because they pay zero CPython interpreter startup or `asyncio` import cost. `tsnmp get` (`85.1 ms`) and `tsnmp bulkwalk` of 200 OIDs (`94.2 ms`) take almost the same wall time: ~78 ms is Python + `asyncio` + manager import, while the SNMP wire exchange itself takes `< 3 ms`. For tight bash loops, Net-SNMP C tools remain the right choice.
