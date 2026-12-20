@@ -11,7 +11,7 @@ import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
-from typing import TYPE_CHECKING, Any, NoReturn
+from typing import TYPE_CHECKING, Any, NoReturn, cast
 
 from trishul_snmp.errors import AuthenticationError, ProtocolError
 from trishul_snmp.wire.ber import decode_length, decode_tlv, encode_tlv
@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     from cryptography.hazmat.primitives.ciphers.modes import ModeWithInitializationVector
 
 _MAX_ENGINE_TIME = (1 << 31) - 1
+_HMAC_SINGLE_SHOT_LIMIT = 4096
 _CRYPTO_CHECKED = False
 _CACHED_3DES_ALGORITHM: Any = None
 _CACHED_CFB_MODE: Callable[[bytes], ModeWithInitializationVector] | None = None
@@ -27,7 +28,6 @@ _CACHED_CIPHER_CLS: Any = None
 _CACHED_ALGORITHMS: Any = None
 _CACHED_MODES: Any = None
 _CACHED_PKCS7: Any = None
-_ZERO_TAGS: dict[int, bytes] = {}
 
 
 def _require_cryptography() -> None:
@@ -113,6 +113,7 @@ class _AuthSpec:
     digest_name: str
     digest_size: int
     tag_len: int
+    zero_pad: bytes
     hash_fn: Callable[[bytes], hashlib._Hash]
 
 
@@ -125,12 +126,12 @@ def _sha1_hash(data: bytes) -> hashlib._Hash:
 
 
 _AUTH_SPECS: dict[AuthProtocol, _AuthSpec] = {
-    AuthProtocol.MD5: _AuthSpec("md5", 16, 12, _md5_hash),
-    AuthProtocol.SHA1: _AuthSpec("sha1", 20, 12, _sha1_hash),
-    AuthProtocol.SHA224: _AuthSpec("sha224", 28, 16, hashlib.sha224),
-    AuthProtocol.SHA256: _AuthSpec("sha256", 32, 24, hashlib.sha256),
-    AuthProtocol.SHA384: _AuthSpec("sha384", 48, 32, hashlib.sha384),
-    AuthProtocol.SHA512: _AuthSpec("sha512", 64, 48, hashlib.sha512),
+    AuthProtocol.MD5: _AuthSpec("md5", 16, 12, b"\x00" * 12, _md5_hash),
+    AuthProtocol.SHA1: _AuthSpec("sha1", 20, 12, b"\x00" * 12, _sha1_hash),
+    AuthProtocol.SHA224: _AuthSpec("sha224", 28, 16, b"\x00" * 16, hashlib.sha224),
+    AuthProtocol.SHA256: _AuthSpec("sha256", 32, 24, b"\x00" * 24, hashlib.sha256),
+    AuthProtocol.SHA384: _AuthSpec("sha384", 48, 32, b"\x00" * 32, hashlib.sha384),
+    AuthProtocol.SHA512: _AuthSpec("sha512", 64, 48, b"\x00" * 48, hashlib.sha512),
 }
 
 # Required length of an already-localized auth key per protocol (RFC 3414 / 7860).
@@ -170,8 +171,10 @@ def get_priv_key_length(proto: PrivProtocol) -> int:
 
 def compute_auth_tag(proto: AuthProtocol, key: bytes, msg: bytes | bytearray) -> bytes:
     """Compute the per-protocol truncated HMAC over *msg* using *key*."""
-    spec = get_auth_spec(proto)
-    mac = hmac.new(key, msg, spec.digest_name).digest()
+    spec = _AUTH_SPECS.get(proto)
+    if spec is None:
+        raise ProtocolError(f"Unsupported auth protocol: {proto}")
+    mac = hmac.digest(key, msg, spec.digest_name)
     return mac[: spec.tag_len]
 
 
@@ -183,22 +186,24 @@ def verify_auth_tag(
     received_tag: bytes,
 ) -> None:
     """Verify the per-protocol auth tag; raise :class:`AuthenticationError` on mismatch."""
-    spec = get_auth_spec(proto)
+    spec = _AUTH_SPECS.get(proto)
+    if spec is None:
+        raise ProtocolError(f"Unsupported auth protocol: {proto}")
     tag_len = spec.tag_len
     if len(received_tag) != tag_len:
         raise AuthenticationError(
             f"USM authentication tag length mismatch: expected {tag_len}, got {len(received_tag)}"
         )
-    zero_pad = _ZERO_TAGS.get(tag_len)
-    if zero_pad is None:
-        zero_pad = b"\x00" * tag_len
-        _ZERO_TAGS[tag_len] = zero_pad
-    mv = memoryview(raw)
-    mac = hmac.new(key, None, spec.digest_name)
-    mac.update(mv[:auth_params_offset])
-    mac.update(zero_pad)
-    mac.update(mv[auth_params_offset + tag_len :])
-    expected = mac.digest()[:tag_len]
+    if len(raw) <= _HMAC_SINGLE_SHOT_LIMIT:
+        zeroed = raw[:auth_params_offset] + spec.zero_pad + raw[auth_params_offset + tag_len :]
+        expected = hmac.digest(key, zeroed, spec.digest_name)[:tag_len]
+    else:
+        mv = memoryview(raw)
+        mac = hmac.new(key, None, spec.digest_name)
+        mac.update(mv[:auth_params_offset])
+        mac.update(spec.zero_pad)
+        mac.update(mv[auth_params_offset + tag_len :])
+        expected = mac.digest()[:tag_len]
     if not hmac.compare_digest(expected, received_tag):
         raise AuthenticationError("USM authentication verification failed")
 
@@ -294,7 +299,7 @@ def decrypt_aes_cfb(
     iv = struct.pack(">I", msg_engine_boots) + struct.pack(">I", msg_engine_time) + local_iv
     cipher = cipher_cls(algorithms.AES(aes_key), _load_cfb_mode()(iv))
     dec = cipher.decryptor()
-    return dec.update(ciphertext) + dec.finalize()
+    return cast(bytes, dec.update(ciphertext) + dec.finalize())
 
 
 def encrypt_3des_ede(key_material: bytes, plaintext: bytes, salt: bytes) -> tuple[bytes, bytes]:
@@ -335,7 +340,7 @@ def decrypt_3des_ede(key_material: bytes, msg_data: bytes, priv_params: bytes) -
     iv = bytes(a ^ b for a, b in zip(pre_iv, priv_params, strict=True))
     cipher = cipher_cls(des3(des_key), modes.CBC(iv))
     dec = cipher.decryptor()
-    padded = dec.update(ciphertext) + dec.finalize()
+    padded: bytes = dec.update(ciphertext) + dec.finalize()
     # draft-reeder-snmpv3-usm-3desede-00 §5.1.3: "When decrypting, the
     # padding is ignored."  Truncate to the BER ScopedPDU's declared extent.
     extent = _ber_extent(padded)

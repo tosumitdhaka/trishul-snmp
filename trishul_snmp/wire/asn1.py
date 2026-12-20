@@ -369,7 +369,7 @@ def _encode_ip_address(value: str) -> bytes:
     parts = value.split(".")
     if len(parts) != 4:
         raise ProtocolError(f"IPv4 address must contain four octets: {value!r}")
-    if any(not part.lstrip("-").isdigit() for part in parts):
+    if any(not (part.isascii() and part.isdigit()) for part in parts):
         raise ProtocolError(f"IPv4 address contains a non-numeric octet: {value!r}")
     if any(not 0 <= int(part) <= 255 for part in parts):
         raise ProtocolError(f"IPv4 octets must be between 0 and 255: {value!r}")

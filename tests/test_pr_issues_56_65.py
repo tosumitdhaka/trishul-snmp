@@ -8,20 +8,30 @@ from unittest.mock import patch
 
 import pytest
 
-from trishul_snmp.errors import AuthenticationError, ProtocolError, RequestTimeoutError, TransportError
+from trishul_snmp.errors import (
+    AuthenticationError,
+    ProtocolError,
+    RequestTimeoutError,
+    TransportError,
+)
 from trishul_snmp.manager.pool import SnmpClientPool
 from trishul_snmp.mib.render import _parse_octet_display_hint, format_octet_display_hint
 from trishul_snmp.responder.server import V2cResponder
-from trishul_snmp.security.usm import AuthProtocol, PrivProtocol, UsmModel, UsmUser
+from trishul_snmp.security.usm import AuthProtocol, UsmModel, UsmUser
 from trishul_snmp.security.usm_crypto import (
     compute_auth_tag,
-    encrypt_aes_cfb,
     decrypt_aes_cfb,
+    encrypt_aes_cfb,
     verify_auth_tag,
 )
 from trishul_snmp.security.usm_keys import _LocalizedKeyCache
 from trishul_snmp.transport.dispatcher import RequestDispatcher
-from trishul_snmp.transport.pool import SharedUdpTransport, _PendingDiscovery, _PendingV3Request, _PendingCommunityRequest
+from trishul_snmp.transport.pool import (
+    SharedUdpTransport,
+    _PendingCommunityRequest,
+    _PendingDiscovery,
+    _PendingV3Request,
+)
 from trishul_snmp.transport.udp import UdpClient, UdpServer
 from trishul_snmp.types import IntegerValue, OctetStringValue
 from trishul_snmp.wire.asn1 import _encode_ip_address
@@ -29,7 +39,6 @@ from trishul_snmp.wire.ber import decode_tlv, decode_tlv_view, encode_tlv
 from trishul_snmp.wire.message import SnmpMessage, encode_message
 from trishul_snmp.wire.pdu import Pdu, PduType, RawVarBind, decode_pdu, encode_pdu
 from trishul_snmp.wire.v3message import UsmParams, encode_scoped_pdu, encode_v3_message
-
 
 # ── #56: SharedUdpTransport source IP validation ─────────────────────────────
 
@@ -52,7 +61,13 @@ def test_shared_udp_transport_rejects_cross_host_community_response() -> None:
             SnmpMessage(
                 version=1,
                 community="public",
-                pdu=Pdu(PduType.RESPONSE, 101, 0, 0, (RawVarBind((1, 3, 6, 1, 2, 1, 1, 3, 0), IntegerValue(42)),)),
+                pdu=Pdu(
+                    PduType.RESPONSE,
+                    101,
+                    0,
+                    0,
+                    (RawVarBind((1, 3, 6, 1, 2, 1, 1, 3, 0), IntegerValue(42)),),
+                ),
             )
         )
         # Spoofed host on same port 161 must be ignored.
@@ -99,14 +114,18 @@ def test_shared_udp_transport_rejects_cross_host_v3_and_discovery() -> None:
             msg_max_size=65507,
             flags=0,
             usm_params=UsmParams(b"\x80\x00\x00\x01", 1, 10, b"", b"", b""),
-            msg_data_bytes=encode_scoped_pdu(b"\x80\x00\x00\x01", b"", Pdu(PduType.REPORT, 77, 0, 0, ())),
+            msg_data_bytes=encode_scoped_pdu(
+                b"\x80\x00\x00\x01", b"", Pdu(PduType.REPORT, 77, 0, 0, ())
+            ),
         )
         v3_msg = encode_v3_message(
             msg_id=88,
             msg_max_size=65507,
             flags=0,
             usm_params=UsmParams(b"\x80\x00\x00\x01", 1, 10, b"ops", b"", b""),
-            msg_data_bytes=encode_scoped_pdu(b"\x80\x00\x00\x01", b"", Pdu(PduType.RESPONSE, 1, 0, 0, ())),
+            msg_data_bytes=encode_scoped_pdu(
+                b"\x80\x00\x00\x01", b"", Pdu(PduType.RESPONSE, 1, 0, 0, ())
+            ),
         )
 
         # Cross-host datagrams must be rejected.
@@ -178,16 +197,41 @@ def test_shared_udp_transport_family_close_fails_discovery_futures() -> None:
         loop = asyncio.get_running_loop()
         v4_disc: asyncio.Future[bytes] = loop.create_future()
         v6_disc: asyncio.Future[bytes] = loop.create_future()
-        transport._pending_discovery[("192.0.2.1", 161, 1)] = _PendingDiscovery(socket.AF_INET, v4_disc)
+        v4_c: asyncio.Future[Pdu] = loop.create_future()
+        v4_v3: asyncio.Future[Pdu] = loop.create_future()
+        transport._pending_discovery[("192.0.2.1", 161, 1)] = _PendingDiscovery(
+            socket.AF_INET, v4_disc
+        )
         transport._pending_discovery[("::1", 161, 2)] = _PendingDiscovery(socket.AF_INET6, v6_disc)
+        transport._pending_v12[1] = _PendingCommunityRequest(
+            request_id=1,
+            peer_ip="192.0.2.1",
+            peer_port=161,
+            expected_version=1,
+            expected_community_bytes=b"public",
+            family=socket.AF_INET,
+            future=v4_c,
+        )
+        transport._pending_v3[("192.0.2.1", 161, 3)] = _PendingV3Request(
+            request_id=2,
+            msg_id=3,
+            peer_ip="192.0.2.1",
+            peer_port=161,
+            model=UsmModel(user=UsmUser(username="ops")),
+            family=socket.AF_INET,
+            future=v4_v3,
+        )
 
         transport._handle_family_closed(socket.AF_INET, OSError("boom"))
-        assert v4_disc.done()
-        with pytest.raises(TransportError, match="closed"):
-            await v4_disc
+        for fut in (v4_disc, v4_c, v4_v3):
+            assert fut.done()
+            with pytest.raises(TransportError, match="closed"):
+                await fut
         # Unrelated family discovery remains pending.
         assert not v6_disc.done()
         assert ("192.0.2.1", 161, 1) not in transport._pending_discovery
+        assert 1 not in transport._pending_v12
+        assert ("192.0.2.1", 161, 3) not in transport._pending_v3
 
     asyncio.run(scenario())
 
@@ -238,8 +282,12 @@ def test_bulk_response_truncation_packs_maximum_varbinds() -> None:
         pdu=Pdu(PduType.RESPONSE, 1, 0, 0, varbinds),
     )
     # Pick a budget that fits 15 varbinds, not 16.
-    fit_15 = len(encode_message(SnmpMessage(1, "public", Pdu(PduType.RESPONSE, 1, 0, 0, varbinds[:15]))))
-    fit_16 = len(encode_message(SnmpMessage(1, "public", Pdu(PduType.RESPONSE, 1, 0, 0, varbinds[:16]))))
+    fit_15 = len(
+        encode_message(SnmpMessage(1, "public", Pdu(PduType.RESPONSE, 1, 0, 0, varbinds[:15])))
+    )
+    fit_16 = len(
+        encode_message(SnmpMessage(1, "public", Pdu(PduType.RESPONSE, 1, 0, 0, varbinds[:16])))
+    )
     assert fit_15 < fit_16
 
     responder = V2cResponder(communities=("public",), max_response_bytes=fit_15)
@@ -255,7 +303,19 @@ def test_bulk_response_truncation_packs_maximum_varbinds() -> None:
 
 @pytest.mark.parametrize(
     "bad_ip",
-    ["01.2.3.4", "1.02.3.4", "1.2.3", "1.2.3.4.5", " 1.2.3.4", "1.2.3.4 ", "-1.2.3.4"],
+    [
+        "01.2.3.4",
+        "1.02.3.4",
+        "1.2.3",
+        "1.2.3.4.5",
+        " 1.2.3.4",
+        "1.2.3.4 ",
+        "-1.2.3.4",
+        "1.2.3.²",
+        "--1.2.3.4",
+        "+1.2.3.4",
+        "-0.0.0.0",
+    ],
 )
 def test_encode_ip_address_rejects_non_canonical_inputs(bad_ip: str) -> None:
     with pytest.raises(
@@ -302,14 +362,16 @@ def test_verify_auth_tag_incremental_matches_compute_and_rejects_tamper() -> Non
     key = b"\xaa" * 20
     prefix = b"\x30\x20hello"
     tag_len = 12
-    suffix = b"world\x00\x01"
-    zeroed = prefix + b"\x00" * tag_len + suffix
-    tag = compute_auth_tag(AuthProtocol.SHA1, key, zeroed)
-    raw = prefix + tag + suffix
+    for suffix in (b"world\x00\x01", b"world" * 900):
+        zeroed = prefix + b"\x00" * tag_len + suffix
+        tag = compute_auth_tag(AuthProtocol.SHA1, key, zeroed)
+        raw = prefix + tag + suffix
 
-    verify_auth_tag(AuthProtocol.SHA1, key, raw, len(prefix), tag)
-    with pytest.raises(AuthenticationError):
-        verify_auth_tag(AuthProtocol.SHA1, key, prefix + tag + b"X" + suffix[1:], len(prefix), tag)
+        verify_auth_tag(AuthProtocol.SHA1, key, raw, len(prefix), tag)
+        with pytest.raises(AuthenticationError):
+            verify_auth_tag(
+                AuthProtocol.SHA1, key, prefix + tag + b"X" + suffix[1:], len(prefix), tag
+            )
 
 
 def test_aes_cfb_round_trip_with_cached_crypto_imports() -> None:
@@ -347,10 +409,15 @@ def test_unwrap_message_skips_decode_when_view_supplied() -> None:
         msg_max_size=65507,
         flags=0,
         usm_params=UsmParams(b"\x80\x00\x00\x02", 1, 10, b"ops", b"", b""),
-        msg_data_bytes=encode_scoped_pdu(b"\x80\x00\x00\x02", b"", Pdu(PduType.RESPONSE, 9, 0, 0, ())),
+        msg_data_bytes=encode_scoped_pdu(
+            b"\x80\x00\x00\x02", b"", Pdu(PduType.RESPONSE, 9, 0, 0, ())
+        ),
     )
     view = decode_v3_message(msg)
-    with patch("trishul_snmp.security.usm.decode_v3_message", side_effect=AssertionError("should not re-decode")):
+    with patch(
+        "trishul_snmp.security.usm.decode_v3_message",
+        side_effect=AssertionError("should not re-decode"),
+    ):
         pdu = model.unwrap_message(msg, _view=view)
     assert pdu is not None
     assert pdu.request_id == 9
@@ -359,7 +426,7 @@ def test_unwrap_message_skips_decode_when_view_supplied() -> None:
 def test_iter_bulkwalk_returns_iter_walk_directly() -> None:
     pool = SnmpClientPool()
     gen = pool.iter_bulkwalk("127.0.0.1", "1.3.6.1.2.1.1", community="public")
-    assert gen.__qualname__ == "SnmpClientPool.iter_walk"
+    assert getattr(gen, "__qualname__", None) == "SnmpClientPool.iter_walk"
 
 
 def test_dispatcher_call_later_timeout() -> None:
@@ -373,7 +440,9 @@ def test_dispatcher_call_later_timeout() -> None:
 
     async def scenario() -> None:
         client = _SilentClient("127.0.0.1", 161)
-        dispatcher = RequestDispatcher(client, security=UsmModel(user=UsmUser("u")), timeout=0.05, retries=0)
+        dispatcher = RequestDispatcher(
+            client, security=UsmModel(user=UsmUser("u")), timeout=0.05, retries=0
+        )
         with pytest.raises(RequestTimeoutError):
             await dispatcher._send_and_await_attempt(123, b"\x30\x00")
 

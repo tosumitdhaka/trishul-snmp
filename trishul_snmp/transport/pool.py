@@ -12,7 +12,7 @@ import os
 import socket
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import cast
+from typing import Any, cast
 
 from trishul_snmp.errors import (
     AuthenticationError,
@@ -57,7 +57,7 @@ def _normalize_peer_ip(host: str) -> str:
 
 def _arm_timeout(
     loop: asyncio.AbstractEventLoop,
-    future: asyncio.Future[object],
+    future: asyncio.Future[Any],
     timeout: float,
     message: str,
 ) -> asyncio.TimerHandle:
@@ -457,7 +457,7 @@ class SharedUdpTransport:
                 self._pending_v12[request_id] = pending
                 timer = _arm_timeout(
                     loop,
-                    future,  # type: ignore[arg-type]
+                    future,
                     timeout,
                     "SNMP request timed out waiting for a response",
                 )
@@ -505,7 +505,7 @@ class SharedUdpTransport:
             self._pending_discovery[key] = entry
             timer = _arm_timeout(
                 loop,
-                future,  # type: ignore[arg-type]
+                future,
                 timeout,
                 "SNMP discovery timed out waiting for a response",
             )
@@ -576,7 +576,7 @@ class SharedUdpTransport:
                 self._pending_v3[key] = pending
                 timer = _arm_timeout(
                     loop,
-                    future,  # type: ignore[arg-type]
+                    future,
                     timeout,
                     "SNMP request timed out waiting for a response",
                 )
@@ -614,9 +614,7 @@ class SharedUdpTransport:
         elif version == 3:
             self._dispatch_v3_datagram(data, normalized_ip, source_port)
 
-    def _dispatch_community_datagram(
-        self, data: bytes, source_ip: str, source_port: int
-    ) -> None:
+    def _dispatch_community_datagram(self, data: bytes, source_ip: str, source_port: int) -> None:
         if not self._pending_v12:
             return
         try:
@@ -701,12 +699,16 @@ class SharedUdpTransport:
         if exc is not None:
             err.__cause__ = exc
 
-        for pending_c in list(self._pending_v12.values()):
-            if pending_c.family == family and not pending_c.future.done():
-                pending_c.future.set_exception(err)
-        for pending_v3 in list(self._pending_v3.values()):
-            if pending_v3.family == family and not pending_v3.future.done():
-                pending_v3.future.set_exception(err)
+        for req_id, pending_c in list(self._pending_v12.items()):
+            if pending_c.family == family:
+                if not pending_c.future.done():
+                    pending_c.future.set_exception(err)
+                self._pending_v12.pop(req_id, None)
+        for key, pending_v3 in list(self._pending_v3.items()):
+            if pending_v3.family == family:
+                if not pending_v3.future.done():
+                    pending_v3.future.set_exception(err)
+                self._pending_v3.pop(key, None)
         for key, disc_entry in list(self._pending_discovery.items()):
             if disc_entry.family == family:
                 if not disc_entry.future.done():
