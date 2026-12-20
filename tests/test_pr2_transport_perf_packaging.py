@@ -744,13 +744,13 @@ async def test_dispatcher_multiplexed_error_and_close_paths() -> None:
         await fut1
     dispatcher._pending.clear()
 
-    # AuthenticationError fails all pending futures
+    # AuthenticationError drops the unauthenticated datagram without failing pending futures
     fut2: asyncio.Future[Pdu] = loop.create_future()
     dispatcher._pending[43] = fut2
     sec.mode = "auth"
     assert dispatcher._handle_inbound_datagram(b"bad-auth") is True
-    with pytest.raises(AuthenticationError, match="bad hmac"):
-        await fut2
+    assert not fut2.done()
+    dispatcher._pending.clear()
 
     # EngineRecoveryReportError fails all pending futures
     fut3: asyncio.Future[Pdu] = loop.create_future()
