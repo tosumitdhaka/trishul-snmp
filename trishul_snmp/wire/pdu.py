@@ -421,7 +421,7 @@ def _decode_ip_address_from(data: bytes | bytearray | memoryview, offset: int) -
     return _decode_ip_address(content_view), new_offset
 
 
-def _decode_timeticks_from(data: bytes | bytearray | memoryview, offset: int) -> tuple[str, int] | tuple[int, int]:
+def _decode_timeticks_from(data: bytes | bytearray | memoryview, offset: int) -> tuple[int, int]:
     if isinstance(data, bytes):
         tag, content, new_offset = decode_tlv(data, offset)
         if tag != _TIMETICKS_TAG:
