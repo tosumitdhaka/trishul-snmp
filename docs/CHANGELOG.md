@@ -17,17 +17,17 @@ Security hardening, correctness fixes, and hot-path optimizations covering issue
 
 ### Fixed
 
-- **Discovery cleanup on transport closure (#58)** — `SharedUdpTransport._handle_family_closed()` now fails and removes `_pending_discovery` futures belonging to the closed address family.
+- **Discovery and pending-request cleanup on transport closure (#58)** — `SharedUdpTransport._handle_family_closed()` now fails and removes `_pending_v12`, `_pending_v3`, and `_pending_discovery` entries belonging to the closed address family.
 - **Multi-context SNMPv3 pooling (#59)** — `SnmpClientPool._get_v3_peer_state()` now includes `context_name` in its cache key.
 - **Maximal GETBULK response packing (#60)** — `V2cResponder._truncate_bulk_response_with_bytes()` now uses binary search over the varbind prefix length instead of halving.
-- **Strict IPv4 parsing and concurrent `UdpServer.open()` (#61)** — `_encode_ip_address()` validates canonical IPv4 addresses via `ipaddress.IPv4Address.packed` (preserving existing error messages), and `UdpServer.open()` guards socket binding with an `asyncio.Lock`.
+- **Strict IPv4 parsing and concurrent `UdpServer.open()` (#61)** — `_encode_ip_address()` validates canonical ASCII IPv4 octets (`isascii()` and `isdigit()`) plus `ipaddress.IPv4Address.packed` (raising `ProtocolError` on Unicode digits, signs, and leading zeros), and `UdpServer.open()` guards socket binding with an `asyncio.Lock`.
 
 ### Performance
 
-- **Shared bounded LRU `Ku` cache (#62)** — `SnmpClientPool` shares a single `_LocalizedKeyCache` across all pooled `UsmModel` instances (41.9x faster 50-peer shared-credential setup: 31.27 ms → 0.75 ms).
-- **Zero-copy `decode_tlv_view()` and reduced encode copies (#63)** — added `decode_tlv_view()` (`memoryview`) while preserving backwards-compatible `decode_tlv()`, and removed intermediate `bytes(buf)` copies during PDU encoding.
-- **USM crypto caching & incremental HMAC verification (#64)** — cached lazy `cryptography` imports at module level, switched `verify_auth_tag()` to incremental 3-slice HMAC updates over `memoryview` slices (avoiding full-packet copy), and cached `_username_bytes` on `UsmModel`.
-- **Hot-path overhead reductions (#65)** — skipped duplicate `decode_v3_message()` calls via optional `_view` parameter on `UsmModel.unwrap_message()`, replaced per-request `asyncio.wait_for()` wrapper tasks with `loop.call_later()`, decorated `_parse_octet_display_hint()` with `@lru_cache(maxsize=256)` returning immutable tuples (1.89x faster MAC hint formatting: 2.80 µs → 1.48 µs), and simplified `SnmpClientPool.iter_bulkwalk()` to return `iter_walk()` directly.
+- **Shared bounded LRU `Ku` cache (#62)** — `SnmpClientPool` shares a single `_LocalizedKeyCache` across all pooled `UsmModel` instances (41.9× faster 50-peer shared-credential setup: 31.27 ms → 0.75 ms), cleared on `close()`.
+- **Zero-copy `decode_tlv_view()` and reduced encode copies (#63)** — added public `decode_tlv_view()` (`memoryview`) while using `decode_tlv()` on the `bytes` hot loop in `trishul_snmp/wire/pdu.py` to avoid per-TLV `memoryview` overhead, and removed intermediate `bytes(buf)` copies during PDU encoding.
+- **USM crypto caching & fast-path HMAC verification (#64)** — cached lazy `cryptography` imports at module level, precomputed per-protocol zero-padding on `_AuthSpec`, switched `verify_auth_tag()` to single-shot `hmac.digest()` for packets ≤ 4096 B and 3-slice `memoryview` updates for larger frames, and cached `_username_bytes` on `UsmModel`.
+- **Hot-path overhead reductions (#65)** — skipped duplicate `decode_v3_message()` calls via optional `_view` parameter on `UsmModel.unwrap_message()`, replaced per-request `asyncio.wait_for()` wrapper tasks with `loop.call_later()`, decorated `_parse_octet_display_hint()` with `@lru_cache(maxsize=256)` returning immutable tuples (1.89× faster MAC hint formatting: 2.80 µs → 1.48 µs), and simplified `SnmpClientPool.iter_bulkwalk()` to return `iter_walk()` directly.
 
 ### Tests & Documentation
 

@@ -70,8 +70,11 @@ Important public enums and value models:
 Shared-socket async client pool for polling large fleets over `O(1)` UDP file
 descriptors (one shared IPv4 socket, plus one lazy IPv6 socket if an IPv6 target
 is polled). Supports SNMPv1, SNMPv2c (`community`), and SNMPv3 (`user: UsmUser`
-with per-`(host, port, username)` `UsmModel` caching, automatic engine
-discovery, and epoch-based `usmStatsNotInTimeWindows` recovery).
+with per-`(host, port, username, context_name)` `UsmModel` caching, a shared
+bounded LRU `Ku` cache across all pooled `UsmModel` instances (#62) cleared on
+`close()`, automatic engine discovery, and epoch-based `usmStatsNotInTimeWindows`
+recovery). Inbound datagrams that fail authentication in `RequestDispatcher` are
+logged and dropped without aborting unrelated in-flight requests (#57).
 
 ```python
 import asyncio
