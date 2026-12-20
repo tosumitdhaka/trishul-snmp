@@ -290,20 +290,38 @@ class V2cResponder:
         tooBig error. Non-repeaters come first, so they survive truncation.
         Returns ``None`` if even an empty PDU exceeds *max_response_bytes*.
         """
-        while True:
-            encoded = encode_message(response)
-            if len(encoded) <= self._max_response_bytes:
-                return response, encoded
-            varbinds = response.pdu.varbinds
-            if not varbinds:
-                # Even an empty PDU exceeds max_response_bytes (e.g. oversized community).
-                return None
-            keep = len(varbinds) // 2
-            response = SnmpMessage(
+        encoded = encode_message(response)
+        if len(encoded) <= self._max_response_bytes:
+            return response, encoded
+
+        varbinds = response.pdu.varbinds
+        empty_msg = SnmpMessage(
+            version=response.version,
+            community=response.community,
+            pdu=replace(response.pdu, varbinds=()),
+        )
+        empty_encoded = encode_message(empty_msg)
+        if len(empty_encoded) > self._max_response_bytes:
+            # Even an empty PDU exceeds max_response_bytes (e.g. oversized community).
+            return None
+
+        best: tuple[SnmpMessage, bytes] = (empty_msg, empty_encoded)
+        lo = 1
+        hi = len(varbinds) - 1
+        while lo <= hi:
+            mid = (lo + hi) // 2
+            candidate = SnmpMessage(
                 version=response.version,
                 community=response.community,
-                pdu=replace(response.pdu, varbinds=varbinds[:keep]),
+                pdu=replace(response.pdu, varbinds=varbinds[:mid]),
             )
+            candidate_encoded = encode_message(candidate)
+            if len(candidate_encoded) <= self._max_response_bytes:
+                best = (candidate, candidate_encoded)
+                lo = mid + 1
+            else:
+                hi = mid - 1
+        return best
 
     def _truncate_bulk_response(self, response: SnmpMessage) -> SnmpMessage | None:
         truncated = self._truncate_bulk_response_with_bytes(response)

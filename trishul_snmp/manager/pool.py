@@ -18,6 +18,7 @@ from trishul_snmp.manager.walk import iter_walk_subtree
 from trishul_snmp.mib.bundle import MibBundle
 from trishul_snmp.mib.render import enrich_varbinds
 from trishul_snmp.security.usm import UsmModel, UsmUser
+from trishul_snmp.security.usm_keys import _LocalizedKeyCache
 from trishul_snmp.transport.pool import SharedUdpTransport
 from trishul_snmp.types import (
     END_OF_MIB_VIEW_VALUE,
@@ -70,7 +71,8 @@ class SnmpClientPool:
             rcvbuf=rcvbuf,
             sndbuf=sndbuf,
         )
-        self._v3_peers: dict[tuple[str, int, str], _V3PeerState] = {}
+        self._ku_cache = _LocalizedKeyCache()
+        self._v3_peers: dict[tuple[str, int, str, bytes], _V3PeerState] = {}
 
     @property
     def bundle(self) -> MibBundle | None:
@@ -107,6 +109,7 @@ class SnmpClientPool:
     async def close(self) -> None:
         """Close the shared UDP transport and clear cached peer state."""
         self._v3_peers.clear()
+        self._ku_cache.clear()
         await self._transport.close()
 
     async def get(
@@ -313,7 +316,7 @@ class SnmpClientPool:
             ):
                 yield varbind
 
-    async def iter_bulkwalk(
+    def iter_bulkwalk(
         self,
         host: str,
         root: str | Sequence[int],
@@ -328,7 +331,7 @@ class SnmpClientPool:
         context_name: bytes = b"",
     ) -> AsyncIterator[VarBind]:
         """Stream varbinds in a subtree rooted at *root* using GETBULK (GETNEXT on v1)."""
-        async for varbind in self.iter_walk(
+        return self.iter_walk(
             host,
             root,
             bulk=True,
@@ -340,8 +343,7 @@ class SnmpClientPool:
             timeout=timeout,
             retries=retries,
             context_name=context_name,
-        ):
-            yield varbind
+        )
 
     async def walk(
         self,
@@ -435,11 +437,11 @@ class SnmpClientPool:
         user: UsmUser,
         context_name: bytes,
     ) -> _V3PeerState:
-        key = (host, port, user.username)
+        key = (host, port, user.username, context_name)
         state = self._v3_peers.get(key)
         if state is None or state.model.user != user or state.model.context_name != context_name:
             state = _V3PeerState(
-                model=UsmModel(user=user, context_name=context_name),
+                model=UsmModel(user=user, context_name=context_name, ku_cache=self._ku_cache),
                 lock=asyncio.Lock(),
             )
             self._v3_peers[key] = state
