@@ -447,3 +447,97 @@ def test_dispatcher_call_later_timeout() -> None:
             await dispatcher._send_and_await_attempt(123, b"\x30\x00")
 
     asyncio.run(scenario())
+
+
+def test_decode_pdu_and_helpers_from_bytearray_and_memoryview() -> None:
+    """Exercise zero-copy bytearray/memoryview paths across pdu.py and ber.py."""
+    from trishul_snmp.types import IpAddressValue, OctetStringValue, TimeTicksValue
+    from trishul_snmp.wire.ber import decode_tlv_view, encode_tlv
+    from trishul_snmp.wire.pdu import (
+        Pdu,
+        PduType,
+        RawVarBind,
+        _decode_integer_from,
+        _decode_ip_address_from,
+        _decode_oid_from,
+        _decode_timeticks_from,
+        _decode_varbind,
+        _decode_varbind_list,
+        _encode_varbind,
+        decode_pdu,
+        encode_pdu,
+    )
+
+    # 1. Response PDU with multiple varbinds (also triggers long-form BER length >= 0x80).
+    long_val = OctetStringValue(b"x" * 160)
+    resp_pdu = Pdu(
+        pdu_type=PduType.RESPONSE,
+        request_id=42,
+        error_status=0,
+        error_index=0,
+        varbinds=(
+            RawVarBind((1, 3, 6, 1, 2, 1, 1, 1, 0), long_val),
+            RawVarBind((1, 3, 6, 1, 2, 1, 1, 3, 0), TimeTicksValue(12345)),
+        ),
+    )
+    raw_resp = encode_pdu(resp_pdu)
+    for buf in (bytearray(raw_resp), memoryview(raw_resp)):
+        decoded = decode_pdu(buf)
+        assert decoded == resp_pdu
+
+    # 2. SNMPv1 Trap-PDU from bytearray and memoryview (covers _decode_oid_from,
+    # _decode_ip_address_from, _decode_integer_from, _decode_timeticks_from, _decode_varbind_list).
+    trap_pdu = Pdu(
+        pdu_type=PduType.TRAP,
+        request_id=0,
+        error_status=0,
+        error_index=0,
+        varbinds=(RawVarBind((1, 3, 6, 1, 4, 1, 9999, 1, 0), IpAddressValue("10.0.0.1")),),
+        enterprise=(1, 3, 6, 1, 4, 1, 9999),
+        agent_addr="192.0.2.10",
+        generic_trap=6,
+        specific_trap=7,
+        timestamp=98765,
+    )
+    raw_trap = encode_pdu(trap_pdu)
+    for buf in (bytearray(raw_trap), memoryview(raw_trap)):
+        decoded_trap = decode_pdu(buf)
+        assert decoded_trap == trap_pdu
+
+    # 3. Direct helper calls on bytearray/memoryview + error branches.
+    vb = RawVarBind((1, 3, 6, 1, 2, 1, 1, 5, 0), OctetStringValue(b"host"))
+    raw_vb = _encode_varbind(vb)
+    decoded_vb, off = _decode_varbind(bytearray(raw_vb), 0)
+    assert decoded_vb == vb and off == len(raw_vb)
+
+    with pytest.raises(ProtocolError, match="Expected VarBind SEQUENCE"):
+        _decode_varbind(bytearray(b"\x05\x00"), 0)
+    with pytest.raises(ProtocolError, match="Expected INTEGER tag"):
+        _decode_integer_from(bytearray(b"\x05\x00"), 0)
+    with pytest.raises(ProtocolError, match="Expected OBJECT IDENTIFIER"):
+        _decode_oid_from(bytearray(b"\x05\x00"), 0)
+    with pytest.raises(ProtocolError, match="Expected IpAddress"):
+        _decode_ip_address_from(bytearray(b"\x05\x00"), 0)
+    with pytest.raises(ProtocolError, match="Expected TimeTicks"):
+        _decode_timeticks_from(bytearray(b"\x05\x00"), 0)
+    with pytest.raises(ProtocolError, match="Expected VarBindList SEQUENCE"):
+        _decode_varbind_list(bytearray(b"\x05\x00"), 0)
+    with pytest.raises(ProtocolError, match="Expected VarBind SEQUENCE"):
+        _decode_varbind_list(bytearray(encode_tlv(0x30, b"\x05\x00")), 0)
+    with pytest.raises(ProtocolError, match="Expected OBJECT IDENTIFIER"):
+        _decode_varbind_list(bytearray(encode_tlv(0x30, encode_tlv(0x30, b"\x05\x00"))), 0)
+    bad_vb_trailing = encode_tlv(0x30, encode_tlv(0x30, raw_vb[2:] + b"\x05\x00"))
+    with pytest.raises(ProtocolError, match="Unexpected trailing BER content"):
+        _decode_varbind_list(bytearray(bad_vb_trailing), 0)
+
+    # 4. decode_tlv_view long-form and truncation error branches.
+    long_tlv = encode_tlv(0x04, b"a" * 130)
+    tag, view, end = decode_tlv_view(bytearray(long_tlv), 0)
+    assert tag == 0x04 and bytes(view) == b"a" * 130 and end == len(long_tlv)
+
+    with pytest.raises(ProtocolError, match="BER tag is truncated"):
+        decode_tlv_view(bytearray(), 0)
+    with pytest.raises(ProtocolError, match="BER length is truncated"):
+        decode_tlv_view(bytearray(b"\x04"), 0)
+    with pytest.raises(ProtocolError, match="BER content is truncated"):
+        decode_tlv_view(bytearray(b"\x04\x05abc"), 0)
