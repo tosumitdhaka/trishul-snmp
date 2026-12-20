@@ -7,6 +7,7 @@ import hmac
 import importlib
 import os
 import struct
+import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
@@ -19,15 +20,27 @@ if TYPE_CHECKING:
     from cryptography.hazmat.primitives.ciphers.modes import ModeWithInitializationVector
 
 _MAX_ENGINE_TIME = (1 << 31) - 1
+_CRYPTO_CHECKED = False
+_CACHED_3DES_ALGORITHM: Any = None
+_CACHED_CFB_MODE: Callable[[bytes], ModeWithInitializationVector] | None = None
+_CACHED_CIPHER_CLS: Any = None
+_CACHED_ALGORITHMS: Any = None
+_CACHED_MODES: Any = None
+_CACHED_PKCS7: Any = None
+_ZERO_TAGS: dict[int, bytes] = {}
 
 
 def _require_cryptography() -> None:
+    global _CRYPTO_CHECKED
+    if _CRYPTO_CHECKED and sys.modules.get("cryptography") is not None:
+        return
     try:
         import cryptography  # noqa: F401
     except ImportError:
         raise ImportError(
             "SNMPv3 auth/priv requires the cryptography package: pip install trishul-snmp[v3]"
         ) from None
+    _CRYPTO_CHECKED = True
 
 
 def _import_3des_algorithm() -> Any:
@@ -41,14 +54,18 @@ def _import_3des_algorithm() -> Any:
     The fallbacks only apply to non-installed versions, so they are excluded
     from coverage.
     """
+    global _CACHED_3DES_ALGORITHM
+    if _CACHED_3DES_ALGORITHM is not None:
+        return _CACHED_3DES_ALGORITHM
     try:
         module = importlib.import_module("cryptography.hazmat.decrepit.ciphers.algorithms")
     except ImportError:  # pragma: no cover - only on cryptography < 48
         module = importlib.import_module("cryptography.hazmat.primitives.ciphers.algorithms")
     algorithm = getattr(module, "TripleDES", None)
-    if algorithm is not None:
-        return algorithm
-    return getattr(module, "DES3")  # noqa: B009 - lazily resolved via module __getattr__  # pragma: no cover - only on cryptography < 42
+    if algorithm is None:
+        algorithm = getattr(module, "DES3")  # noqa: B009 - lazily resolved via module __getattr__  # pragma: no cover - only on cryptography < 42
+    _CACHED_3DES_ALGORITHM = algorithm
+    return algorithm
 
 
 class AuthProtocol(Enum):
@@ -172,19 +189,53 @@ def verify_auth_tag(
         raise AuthenticationError(
             f"USM authentication tag length mismatch: expected {tag_len}, got {len(received_tag)}"
         )
-    zeroed = raw[:auth_params_offset] + b"\x00" * tag_len + raw[auth_params_offset + tag_len :]
-    expected = hmac.new(key, zeroed, spec.digest_name).digest()[:tag_len]
+    zero_pad = _ZERO_TAGS.get(tag_len)
+    if zero_pad is None:
+        zero_pad = b"\x00" * tag_len
+        _ZERO_TAGS[tag_len] = zero_pad
+    mv = memoryview(raw)
+    mac = hmac.new(key, None, spec.digest_name)
+    mac.update(mv[:auth_params_offset])
+    mac.update(zero_pad)
+    mac.update(mv[auth_params_offset + tag_len :])
+    expected = mac.digest()[:tag_len]
     if not hmac.compare_digest(expected, received_tag):
         raise AuthenticationError("USM authentication verification failed")
 
 
 def _load_cfb_mode() -> Callable[[bytes], ModeWithInitializationVector]:
     """Load AES CFB mode from decrepit on cryptography>=46 or primitives on older versions."""
+    global _CACHED_CFB_MODE
+    if _CACHED_CFB_MODE is not None:
+        return _CACHED_CFB_MODE
     try:
         from cryptography.hazmat.decrepit.ciphers.modes import CFB
     except ImportError:  # pragma: no cover
         from cryptography.hazmat.primitives.ciphers.modes import CFB
+    _CACHED_CFB_MODE = CFB
     return CFB
+
+
+def _load_ciphers() -> tuple[Any, Any, Any]:
+    """Lazily import and cache ``(Cipher, algorithms, modes)`` from cryptography."""
+    global _CACHED_CIPHER_CLS, _CACHED_ALGORITHMS, _CACHED_MODES
+    if _CACHED_CIPHER_CLS is None:
+        from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+
+        _CACHED_CIPHER_CLS = Cipher
+        _CACHED_ALGORITHMS = algorithms
+        _CACHED_MODES = modes
+    return _CACHED_CIPHER_CLS, _CACHED_ALGORITHMS, _CACHED_MODES
+
+
+def _load_pkcs7() -> Any:
+    """Lazily import and cache ``PKCS7`` from cryptography."""
+    global _CACHED_PKCS7
+    if _CACHED_PKCS7 is None:
+        from cryptography.hazmat.primitives.padding import PKCS7
+
+        _CACHED_PKCS7 = PKCS7
+    return _CACHED_PKCS7
 
 
 def encrypt_aes_cfb(
@@ -200,7 +251,7 @@ def encrypt_aes_cfb(
     privacyParameters are an 8-octet random salt, and the 16-octet IV is
     ``engineBoots || engineTime || salt``.
     """
-    from cryptography.hazmat.primitives.ciphers import Cipher, algorithms
+    cipher_cls, algorithms, _ = _load_ciphers()
 
     if not (0 <= engine_boots <= _MAX_ENGINE_TIME and 0 <= engine_time <= _MAX_ENGINE_TIME):
         raise ProtocolError("AES-CFB engine_boots/engine_time out of 0..2147483647 range")
@@ -210,7 +261,7 @@ def encrypt_aes_cfb(
         )
     local_iv = os.urandom(8)
     iv = struct.pack(">I", engine_boots) + struct.pack(">I", engine_time) + local_iv
-    cipher = Cipher(algorithms.AES(aes_key), _load_cfb_mode()(iv))
+    cipher = cipher_cls(algorithms.AES(aes_key), _load_cfb_mode()(iv))
     enc = cipher.encryptor()
     ciphertext = enc.update(plaintext) + enc.finalize()
     return local_iv, encode_tlv(0x04, ciphertext)
@@ -225,7 +276,7 @@ def decrypt_aes_cfb(
     msg_engine_time: int,
 ) -> bytes:
     """Decrypt an AES-CFB encryptedPDU back into ScopedPDU bytes."""
-    from cryptography.hazmat.primitives.ciphers import Cipher, algorithms
+    cipher_cls, algorithms, _ = _load_ciphers()
 
     tag, ciphertext, _ = decode_tlv(msg_data, 0)
     if tag != 0x04:
@@ -241,23 +292,23 @@ def decrypt_aes_cfb(
     local_iv = priv_params[:8]
     # IV uses boots/time from the inbound message header, not the cached local state.
     iv = struct.pack(">I", msg_engine_boots) + struct.pack(">I", msg_engine_time) + local_iv
-    cipher = Cipher(algorithms.AES(aes_key), _load_cfb_mode()(iv))
+    cipher = cipher_cls(algorithms.AES(aes_key), _load_cfb_mode()(iv))
     dec = cipher.decryptor()
     return dec.update(ciphertext) + dec.finalize()
 
 
 def encrypt_3des_ede(key_material: bytes, plaintext: bytes, salt: bytes) -> tuple[bytes, bytes]:
     """Encrypt a ScopedPDU with 3DES-EDE-CBC (draft-reeder usm3DESEDEPrivProtocol)."""
-    from cryptography.hazmat.primitives.ciphers import Cipher, modes
-    from cryptography.hazmat.primitives.padding import PKCS7
+    cipher_cls, _, modes = _load_ciphers()
+    pkcs7 = _load_pkcs7()
 
     des3 = _import_3des_algorithm()
     des_key = key_material[:24]
     pre_iv = key_material[24:32]
     iv = bytes(a ^ b for a, b in zip(pre_iv, salt, strict=True))
-    padder = PKCS7(64).padder()
+    padder = pkcs7(64).padder()
     padded = padder.update(plaintext) + padder.finalize()
-    cipher = Cipher(des3(des_key), modes.CBC(iv))
+    cipher = cipher_cls(des3(des_key), modes.CBC(iv))
     enc = cipher.encryptor()
     ciphertext = enc.update(padded) + enc.finalize()
     return salt, encode_tlv(0x04, ciphertext)
@@ -265,7 +316,7 @@ def encrypt_3des_ede(key_material: bytes, plaintext: bytes, salt: bytes) -> tupl
 
 def decrypt_3des_ede(key_material: bytes, msg_data: bytes, priv_params: bytes) -> bytes:
     """Decrypt a 3DES-EDE-CBC encryptedPDU back into ScopedPDU bytes."""
-    from cryptography.hazmat.primitives.ciphers import Cipher, modes
+    cipher_cls, _, modes = _load_ciphers()
 
     des3 = _import_3des_algorithm()
     tag, ciphertext, _ = decode_tlv(msg_data, 0)
@@ -282,7 +333,7 @@ def decrypt_3des_ede(key_material: bytes, msg_data: bytes, priv_params: bytes) -
     des_key = key_material[:24]
     pre_iv = key_material[24:32]
     iv = bytes(a ^ b for a, b in zip(pre_iv, priv_params, strict=True))
-    cipher = Cipher(des3(des_key), modes.CBC(iv))
+    cipher = cipher_cls(des3(des_key), modes.CBC(iv))
     dec = cipher.decryptor()
     padded = dec.update(ciphertext) + dec.finalize()
     # draft-reeder-snmpv3-usm-3desede-00 §5.1.3: "When decrypting, the
