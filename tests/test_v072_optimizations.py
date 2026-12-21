@@ -333,7 +333,7 @@ async def test_walk_fast_path_skips_normalize_targets_per_step(
 
 
 def test_snmp_client_pool_exports_and_version() -> None:
-    assert trishul_snmp.__version__ == "0.7.2"
+    assert trishul_snmp.__version__ == "0.7.3"
     assert SnmpClientPool is ManagerSnmpClientPool
     assert "SnmpClientPool" in trishul_snmp.__all__
 
