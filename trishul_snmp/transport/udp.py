@@ -514,6 +514,7 @@ class UdpServer:
         self._sndbuf = sndbuf
         self._dropped = 0
         self._last_drop_warning: float | None = None
+        self._open_lock = asyncio.Lock()
         self._transport: asyncio.DatagramTransport | None = None
         self._queue: asyncio.Queue[ReceivedDatagram | _ServerClosed] | None = None
         self._closed: asyncio.Future[None] | None = None
@@ -550,37 +551,38 @@ class UdpServer:
 
     async def open(self) -> None:
         """Bind the UDP server socket."""
-        if self._transport is not None:
-            return
+        async with self._open_lock:
+            if self._transport is not None:
+                return
 
-        loop = asyncio.get_running_loop()
-        queue: asyncio.Queue[ReceivedDatagram | _ServerClosed] = asyncio.Queue(
-            maxsize=self._queue_capacity
-        )
-        closed = loop.create_future()
-        transport: asyncio.DatagramTransport | None = None
-        try:
-            transport, _ = await loop.create_datagram_endpoint(
-                lambda: _QueueingDatagramProtocol(queue, closed, on_drop=self._note_drop),
-                local_addr=(self._host, self._port),
+            loop = asyncio.get_running_loop()
+            queue: asyncio.Queue[ReceivedDatagram | _ServerClosed] = asyncio.Queue(
+                maxsize=self._queue_capacity
             )
-            sock = transport.get_extra_info("socket")
-            if sock is not None and hasattr(sock, "setsockopt"):
-                _apply_socket_buffers(sock, rcvbuf=self._rcvbuf, sndbuf=self._sndbuf)
-        except OSError as exc:
-            if transport is not None:
-                transport.close()
-            raise TransportError(
-                f"Unable to bind UDP server socket on {self._host}:{self._port}"
-            ) from exc
-        except BaseException:
-            if transport is not None:
-                transport.close()
-            raise
+            closed = loop.create_future()
+            transport: asyncio.DatagramTransport | None = None
+            try:
+                transport, _ = await loop.create_datagram_endpoint(
+                    lambda: _QueueingDatagramProtocol(queue, closed, on_drop=self._note_drop),
+                    local_addr=(self._host, self._port),
+                )
+                sock = transport.get_extra_info("socket")
+                if sock is not None and hasattr(sock, "setsockopt"):
+                    _apply_socket_buffers(sock, rcvbuf=self._rcvbuf, sndbuf=self._sndbuf)
+            except OSError as exc:
+                if transport is not None:
+                    transport.close()
+                raise TransportError(
+                    f"Unable to bind UDP server socket on {self._host}:{self._port}"
+                ) from exc
+            except BaseException:
+                if transport is not None:
+                    transport.close()
+                raise
 
-        self._transport = transport
-        self._queue = queue
-        self._closed = closed
+            self._transport = transport
+            self._queue = queue
+            self._closed = closed
 
     async def close(self) -> None:
         """Close the bound UDP server socket."""

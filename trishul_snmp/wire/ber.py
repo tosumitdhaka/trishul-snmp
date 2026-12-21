@@ -22,7 +22,7 @@ def encode_length(length: int) -> bytes:
     return _SINGLE_BYTE[0x80 | len(content)] + content
 
 
-def decode_length(data: bytes, offset: int) -> tuple[int, int]:
+def decode_length(data: bytes | bytearray | memoryview, offset: int) -> tuple[int, int]:
     """Decode a BER length field."""
     if offset >= len(data):
         raise ProtocolError("BER length is truncated")
@@ -46,7 +46,7 @@ def decode_length(data: bytes, offset: int) -> tuple[int, int]:
     return int.from_bytes(data[offset:end], "big"), end
 
 
-def encode_tlv(tag: int, content: bytes) -> bytes:
+def encode_tlv(tag: int, content: bytes | bytearray) -> bytes:
     """Encode a BER TLV value."""
     length = len(content)
     if length < 0x80:
@@ -83,6 +83,30 @@ def append_tlv(buf: bytearray, tag: int, content: bytes | bytearray) -> None:
     buf.extend(content)
 
 
+def decode_tlv_view(
+    data: bytes | bytearray | memoryview, offset: int = 0
+) -> tuple[int, memoryview, int]:
+    """Decode a BER TLV value returning a zero-copy ``memoryview`` content slice."""
+    mv = data if isinstance(data, memoryview) else memoryview(data)
+    n = len(mv)
+    if offset >= n:
+        raise ProtocolError("BER tag is truncated")
+    tag = mv[offset]
+    len_offset = offset + 1
+    if len_offset >= n:
+        raise ProtocolError("BER length is truncated")
+    first = mv[len_offset]
+    if first < 0x80:
+        content_offset = len_offset + 1
+        end = content_offset + first
+    else:
+        length, content_offset = decode_length(mv, len_offset)
+        end = content_offset + length
+    if end > n:
+        raise ProtocolError("BER content is truncated")
+    return tag, mv[content_offset:end], end
+
+
 def decode_tlv(data: bytes, offset: int = 0) -> tuple[int, bytes, int]:
     """Decode a BER TLV value."""
     n = len(data)
@@ -104,7 +128,7 @@ def decode_tlv(data: bytes, offset: int = 0) -> tuple[int, bytes, int]:
     return tag, data[content_offset:end], end
 
 
-def expect_end(data: bytes, offset: int) -> None:
+def expect_end(data: bytes | bytearray | memoryview, offset: int) -> None:
     """Require *offset* to point at the end of *data*."""
     if offset != len(data):
         raise ProtocolError("Unexpected trailing BER content")

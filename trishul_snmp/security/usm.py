@@ -184,16 +184,18 @@ class UsmModel:
     user: UsmUser
     context_name: bytes = b""
     local_engine: UsmLocalEngine | None = None
+    ku_cache: _LocalizedKeyCache | None = field(default=None, repr=False)
 
     # peer engine state — populated by prepare()
     _peer_engine_id: bytes = field(default=b"", init=False, repr=False)
     _peer_engine_boots: int = field(default=0, init=False, repr=False)
     _peer_engine_time: int = field(default=0, init=False, repr=False)
     _msg_id_counter: int = field(default=0, init=False, repr=False)
+    _username_bytes: bytes = field(default=b"", init=False, repr=False)
 
     # RFC 3414 §2.6 KDF caches — see _ku() / _localize_key().
-    _ku_cache: dict[tuple[AuthProtocol, bytes], bytes] = field(
-        default_factory=dict, init=False, repr=False
+    _ku_cache: _LocalizedKeyCache = field(
+        default_factory=_LocalizedKeyCache, init=False, repr=False
     )
     _localized_cache: _LocalizedKeyCache = field(
         default_factory=_LocalizedKeyCache, init=False, repr=False
@@ -208,6 +210,9 @@ class UsmModel:
     _engine_recovery_epoch: int = field(default=0, init=False, repr=False)
 
     def __post_init__(self) -> None:
+        self._username_bytes = self.user.username.encode()
+        if self.ku_cache is not None:
+            self._ku_cache = self.ku_cache
         if self.local_engine is not None:
             self._local_engine_monotonic_ref = time.monotonic()
 
@@ -238,7 +243,7 @@ class UsmModel:
             engine_id=engine.engine_id,
             engine_boots=engine.engine_boots,
             engine_time=engine.engine_time,
-            username=self.user.username.encode(),
+            username=self._username_bytes,
             auth_params=auth_params,
             priv_params=priv_params,
         )
@@ -262,7 +267,7 @@ class UsmModel:
             msg_data_bytes=scoped_bytes,
         )
 
-    def unwrap_message(self, data: bytes) -> Pdu | None:
+    def unwrap_message(self, data: bytes, *, _view: V3MessageView | None = None) -> Pdu | None:
         """Decode and authenticate an inbound SNMPv3 USM message.
 
         Returns ``None`` for messages that belong to a different user or
@@ -270,12 +275,15 @@ class UsmModel:
         on HMAC failure and :class:`ProtocolError` on security-level downgrade
         or RFC 3414 §3.2.7 timeliness/boot-latch violations.
         """
-        try:
-            view = decode_v3_message(data)
-        except ProtocolError:
-            return None
+        if _view is not None:
+            view = _view
+        else:
+            try:
+                view = decode_v3_message(data)
+            except ProtocolError:
+                return None
 
-        if view.usm_params.username != self.user.username.encode():
+        if view.usm_params.username != self._username_bytes:
             return None
 
         if self._peer_engine_id and view.usm_params.engine_id != self._peer_engine_id:
@@ -440,7 +448,7 @@ class UsmModel:
         if cached is not None:
             return cached
         ku = self._password_to_ku(password)
-        self._ku_cache[cache_key] = ku
+        self._ku_cache.set(cache_key, ku)
         return ku
 
     def _password_to_ku(self, password: bytes) -> bytes:

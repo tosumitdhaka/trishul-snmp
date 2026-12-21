@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import math
 import os
 from dataclasses import dataclass
@@ -17,6 +18,8 @@ from trishul_snmp.errors import (
 from trishul_snmp.security.model import SecurityModel
 from trishul_snmp.transport.udp import UdpClient
 from trishul_snmp.wire.pdu import Pdu, PduType, RawVarBind
+
+logger = logging.getLogger(__name__)
 
 _REQUEST_ID_MASK = (1 << 31) - 1  # RFC 3412: request-id ranges over 0..2**31 - 1
 
@@ -212,13 +215,19 @@ class RequestDispatcher:
         loop = asyncio.get_running_loop()
         future: asyncio.Future[Pdu] = loop.create_future()
         self._pending[request_id] = future
+
+        def _on_timeout() -> None:
+            if not future.done():
+                future.set_exception(
+                    RequestTimeoutError("SNMP request timed out waiting for a response")
+                )
+
+        timer = loop.call_later(self._timeout, _on_timeout)
         try:
             await self._client.send(encoded_message)
-            try:
-                return await asyncio.wait_for(future, timeout=self._timeout)
-            except (asyncio.TimeoutError, TimeoutError) as exc:
-                raise RequestTimeoutError("SNMP request timed out waiting for a response") from exc
+            return await future
         finally:
+            timer.cancel()
             if self._pending.get(request_id) is future:
                 del self._pending[request_id]
 
@@ -241,7 +250,7 @@ class RequestDispatcher:
         try:
             pdu = self._security.unwrap_message(data)
         except AuthenticationError as exc:
-            self._fail_all_pending(exc)
+            logger.debug("Dropping unauthenticated inbound datagram: %s", exc)
             return True
         except ProtocolError:
             return True

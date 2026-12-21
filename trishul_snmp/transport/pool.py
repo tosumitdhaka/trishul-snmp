@@ -5,13 +5,14 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import hmac
+import ipaddress
 import logging
 import math
 import os
 import socket
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import cast
+from typing import Any, cast
 
 from trishul_snmp.errors import (
     AuthenticationError,
@@ -35,12 +36,36 @@ from trishul_snmp.wire.asn1 import _decode_signed_integer
 from trishul_snmp.wire.ber import decode_tlv
 from trishul_snmp.wire.message import SnmpMessage, decode_message, encode_message
 from trishul_snmp.wire.pdu import Pdu, PduType, RawVarBind
-from trishul_snmp.wire.v3message import decode_v3_message
+from trishul_snmp.wire.v3message import V3MessageView, decode_v3_message
 
 logger = logging.getLogger(__name__)
 
 _REQUEST_ID_MASK = (1 << 31) - 1
 _MSG_ID_MAX = (1 << 31) - 1
+
+
+def _normalize_peer_ip(host: str) -> str:
+    """Normalize an IPv4/IPv6 peer address (unwrapping IPv4-mapped IPv6)."""
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return host
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        return str(ip.ipv4_mapped)
+    return str(ip)
+
+
+def _arm_timeout(
+    loop: asyncio.AbstractEventLoop,
+    future: asyncio.Future[Any],
+    timeout: float,
+    message: str,
+) -> asyncio.TimerHandle:
+    def _on_timeout() -> None:
+        if not future.done():
+            future.set_exception(RequestTimeoutError(message))
+
+    return loop.call_later(timeout, _on_timeout)
 
 
 def _peek_snmp_version(data: bytes) -> int | None:
@@ -60,6 +85,7 @@ def _peek_snmp_version(data: bytes) -> int | None:
 @dataclass(slots=True)
 class _PendingCommunityRequest:
     request_id: int
+    peer_ip: str
     peer_port: int
     expected_version: int
     expected_community_bytes: bytes
@@ -71,10 +97,17 @@ class _PendingCommunityRequest:
 class _PendingV3Request:
     request_id: int
     msg_id: int
+    peer_ip: str
     peer_port: int
     model: UsmModel
     family: int
     future: asyncio.Future[Pdu]
+
+
+@dataclass(slots=True)
+class _PendingDiscovery:
+    family: int
+    future: asyncio.Future[bytes]
 
 
 class _PoolDatagramProtocol(asyncio.DatagramProtocol):
@@ -84,7 +117,7 @@ class _PoolDatagramProtocol(asyncio.DatagramProtocol):
         family: int,
         max_datagram_size: int,
         closed: asyncio.Future[None],
-        on_datagram: Callable[[bytes, int], None],
+        on_datagram: Callable[[bytes, str, int], None],
         on_close: Callable[[int, Exception | None], None],
     ) -> None:
         self._family = family
@@ -110,11 +143,11 @@ class _PoolDatagramProtocol(asyncio.DatagramProtocol):
         self.transport = cast(asyncio.DatagramTransport, transport)
 
     def datagram_received(self, data: bytes, addr: tuple[object, ...]) -> None:
-        if len(addr) < 2 or not isinstance(addr[1], int):
+        if len(addr) < 2 or not isinstance(addr[0], str) or not isinstance(addr[1], int):
             return
         if len(data) > self._max_datagram_size:
             data = data[: self._max_datagram_size]
-        self._on_datagram(data, addr[1])
+        self._on_datagram(data, addr[0], addr[1])
 
     def error_received(self, exc: Exception) -> None:
         if isinstance(exc, OSError) and exc.errno in _IGNORED_UDP_ERRNOS:
@@ -166,8 +199,8 @@ class SharedUdpTransport:
         self._opened = False
         self._issued_request_ids: set[int] = set()
         self._pending_v12: dict[int, _PendingCommunityRequest] = {}
-        self._pending_v3: dict[tuple[int, int], _PendingV3Request] = {}
-        self._pending_discovery: dict[tuple[int, int], asyncio.Future[bytes]] = {}
+        self._pending_v3: dict[tuple[str, int, int], _PendingV3Request] = {}
+        self._pending_discovery: dict[tuple[str, int, int], _PendingDiscovery] = {}
         self._v3_msg_id_counter: int = (int.from_bytes(os.urandom(4), "big") & _MSG_ID_MAX) or 1
         self._addr_cache: dict[tuple[str, int], tuple[int, SocketAddress]] = {}
 
@@ -392,6 +425,7 @@ class SharedUdpTransport:
         """Send an SNMPv1 or SNMPv2c PDU over the shared socket and await its response."""
         self._validate_retry_params(timeout, retries)
         family, addr = await self.resolve_target(host, port)
+        peer_ip = _normalize_peer_ip(addr[0])
         transport, protocol = await self._ensure_socket(family)
 
         request_id = self._new_request_id()
@@ -413,6 +447,7 @@ class SharedUdpTransport:
                 future: asyncio.Future[Pdu] = loop.create_future()
                 pending = _PendingCommunityRequest(
                     request_id=request_id,
+                    peer_ip=peer_ip,
                     peer_port=port,
                     expected_version=version,
                     expected_community_bytes=community_bytes,
@@ -420,16 +455,20 @@ class SharedUdpTransport:
                     future=future,
                 )
                 self._pending_v12[request_id] = pending
+                timer = _arm_timeout(
+                    loop,
+                    future,
+                    timeout,
+                    "SNMP request timed out waiting for a response",
+                )
                 try:
                     self._send_datagram(transport, protocol, encoded, addr)
                     try:
-                        return await asyncio.wait_for(future, timeout=timeout)
-                    except (asyncio.TimeoutError, TimeoutError) as exc:
-                        last_timeout = RequestTimeoutError(
-                            "SNMP request timed out waiting for a response"
-                        )
-                        last_timeout.__cause__ = exc
+                        return await future
+                    except RequestTimeoutError as exc:
+                        last_timeout = exc
                 finally:
+                    timer.cancel()
                     if self._pending_v12.get(request_id) is pending:
                         del self._pending_v12[request_id]
             if last_timeout is None:
@@ -450,6 +489,7 @@ class SharedUdpTransport:
         """Perform RFC 3414 engine discovery for *model* over the shared socket."""
         self._validate_retry_params(timeout, retries)
         family, addr = await self.resolve_target(host, port)
+        peer_ip = _normalize_peer_ip(addr[0])
         transport, protocol = await self._ensure_socket(family)
 
         attempts = retries + 1
@@ -459,23 +499,28 @@ class SharedUdpTransport:
             model._msg_id_counter = self._next_v3_msg_id_seed()
             probe = model._build_discovery_probe()
             expected_msg_id = model._msg_id_counter
-            key = (port, expected_msg_id)
+            key = (peer_ip, port, expected_msg_id)
             future: asyncio.Future[bytes] = loop.create_future()
-            self._pending_discovery[key] = future
+            entry = _PendingDiscovery(family=family, future=future)
+            self._pending_discovery[key] = entry
+            timer = _arm_timeout(
+                loop,
+                future,
+                timeout,
+                "SNMP discovery timed out waiting for a response",
+            )
             try:
                 self._send_datagram(transport, protocol, probe, addr)
                 try:
-                    response_data = await asyncio.wait_for(future, timeout=timeout)
-                except (asyncio.TimeoutError, TimeoutError) as exc:
-                    last_timeout = RequestTimeoutError(
-                        "SNMP discovery timed out waiting for a response"
-                    )
-                    last_timeout.__cause__ = exc
+                    response_data = await future
+                except RequestTimeoutError as exc:
+                    last_timeout = exc
                     continue
                 model._parse_discovery_response(response_data, expected_msg_id=expected_msg_id)
                 return
             finally:
-                if self._pending_discovery.get(key) is future:
+                timer.cancel()
+                if self._pending_discovery.get(key) is entry:
                     del self._pending_discovery[key]
         if last_timeout is None:
             raise RuntimeError("SNMP discovery retry loop exited without timeout")
@@ -497,6 +542,7 @@ class SharedUdpTransport:
         """Send an SNMPv3 USM PDU over the shared socket with fresh msgID per retry."""
         self._validate_retry_params(timeout, retries)
         family, addr = await self.resolve_target(host, port)
+        peer_ip = _normalize_peer_ip(addr[0])
         transport, protocol = await self._ensure_socket(family)
 
         request_id = self._new_request_id()
@@ -516,27 +562,32 @@ class SharedUdpTransport:
                 model._msg_id_counter = self._next_v3_msg_id_seed()
                 encoded = model.wrap_pdu(pdu)
                 msg_id = model._msg_id_counter
-                key = (port, msg_id)
+                key = (peer_ip, port, msg_id)
                 future: asyncio.Future[Pdu] = loop.create_future()
                 pending = _PendingV3Request(
                     request_id=request_id,
                     msg_id=msg_id,
+                    peer_ip=peer_ip,
                     peer_port=port,
                     model=model,
                     family=family,
                     future=future,
                 )
                 self._pending_v3[key] = pending
+                timer = _arm_timeout(
+                    loop,
+                    future,
+                    timeout,
+                    "SNMP request timed out waiting for a response",
+                )
                 try:
                     self._send_datagram(transport, protocol, encoded, addr)
                     try:
-                        return await asyncio.wait_for(future, timeout=timeout)
-                    except (asyncio.TimeoutError, TimeoutError) as exc:
-                        last_timeout = RequestTimeoutError(
-                            "SNMP request timed out waiting for a response"
-                        )
-                        last_timeout.__cause__ = exc
+                        return await future
+                    except RequestTimeoutError as exc:
+                        last_timeout = exc
                 finally:
+                    timer.cancel()
                     if self._pending_v3.get(key) is pending:
                         del self._pending_v3[key]
             if last_timeout is None:
@@ -552,17 +603,18 @@ class SharedUdpTransport:
         if isinstance(retries, bool) or retries < 0:
             raise ValueError("retries cannot be negative")
 
-    def _handle_inbound_datagram(self, data: bytes, source_port: int) -> None:
+    def _handle_inbound_datagram(self, data: bytes, source_ip: str, source_port: int) -> None:
         if not self._pending_v12 and not self._pending_v3 and not self._pending_discovery:
             return
 
+        normalized_ip = _normalize_peer_ip(source_ip)
         version = _peek_snmp_version(data)
         if version in (0, 1):
-            self._dispatch_community_datagram(data, source_port)
+            self._dispatch_community_datagram(data, normalized_ip, source_port)
         elif version == 3:
-            self._dispatch_v3_datagram(data, source_port)
+            self._dispatch_v3_datagram(data, normalized_ip, source_port)
 
-    def _dispatch_community_datagram(self, data: bytes, source_port: int) -> None:
+    def _dispatch_community_datagram(self, data: bytes, source_ip: str, source_port: int) -> None:
         if not self._pending_v12:
             return
         try:
@@ -570,7 +622,7 @@ class SharedUdpTransport:
         except ProtocolError:
             return
         pending = self._pending_v12.get(message.pdu.request_id)
-        if pending is None or pending.peer_port != source_port:
+        if pending is None or pending.peer_port != source_port or pending.peer_ip != source_ip:
             return
         if message.version != pending.expected_version:
             return
@@ -586,7 +638,7 @@ class SharedUdpTransport:
         if not pending.future.done():
             pending.future.set_result(message.pdu)
 
-    def _dispatch_v3_datagram(self, data: bytes, source_port: int) -> None:
+    def _dispatch_v3_datagram(self, data: bytes, source_ip: str, source_port: int) -> None:
         if not self._pending_v3 and not self._pending_discovery:
             return
         try:
@@ -594,22 +646,27 @@ class SharedUdpTransport:
         except ProtocolError:
             return
 
-        key = (source_port, view.msg_id)
-        disc_future = self._pending_discovery.get(key)
-        if disc_future is not None:
-            if not disc_future.done():
-                disc_future.set_result(data)
+        key = (source_ip, source_port, view.msg_id)
+        disc_entry = self._pending_discovery.get(key)
+        if disc_entry is not None:
+            if not disc_entry.future.done():
+                disc_entry.future.set_result(data)
             return
 
         pending = self._pending_v3.get(key)
         if pending is not None:
-            self._resolve_v3_pending(pending, data)
+            self._resolve_v3_pending(pending, data, view=view)
 
     @staticmethod
-    def _resolve_v3_pending(pending: _PendingV3Request, data: bytes) -> None:
+    def _resolve_v3_pending(
+        pending: _PendingV3Request,
+        data: bytes,
+        *,
+        view: V3MessageView | None = None,
+    ) -> None:
         epoch_before = pending.model.engine_recovery_epoch
         try:
-            pdu = pending.model.unwrap_message(data)
+            pdu = pending.model.unwrap_message(data, _view=view)
         except AuthenticationError as exc:
             if not pending.future.done():
                 pending.future.set_exception(exc)
@@ -642,12 +699,21 @@ class SharedUdpTransport:
         if exc is not None:
             err.__cause__ = exc
 
-        for pending_c in list(self._pending_v12.values()):
-            if pending_c.family == family and not pending_c.future.done():
-                pending_c.future.set_exception(err)
-        for pending_v3 in list(self._pending_v3.values()):
-            if pending_v3.family == family and not pending_v3.future.done():
-                pending_v3.future.set_exception(err)
+        for req_id, pending_c in list(self._pending_v12.items()):
+            if pending_c.family == family:
+                if not pending_c.future.done():
+                    pending_c.future.set_exception(err)
+                self._pending_v12.pop(req_id, None)
+        for key, pending_v3 in list(self._pending_v3.items()):
+            if pending_v3.family == family:
+                if not pending_v3.future.done():
+                    pending_v3.future.set_exception(err)
+                self._pending_v3.pop(key, None)
+        for key, disc_entry in list(self._pending_discovery.items()):
+            if disc_entry.family == family:
+                if not disc_entry.future.done():
+                    disc_entry.future.set_exception(err)
+                self._pending_discovery.pop(key, None)
 
     def _fail_all_pending(self, exc: Exception) -> None:
         for pending_c in list(self._pending_v12.values()):
@@ -658,7 +724,7 @@ class SharedUdpTransport:
             if not pending_v3.future.done():
                 pending_v3.future.set_exception(exc)
         self._pending_v3.clear()
-        for disc_fut in list(self._pending_discovery.values()):
-            if not disc_fut.done():
-                disc_fut.set_exception(exc)
+        for disc_entry in list(self._pending_discovery.values()):
+            if not disc_entry.future.done():
+                disc_entry.future.set_exception(exc)
         self._pending_discovery.clear()

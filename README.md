@@ -13,7 +13,7 @@
 [![Total Downloads](https://img.shields.io/pepy/dt/trishul-snmp?style=flat&label=total%20downloads&color=0EA5E9)](https://pepy.tech/projects/trishul-snmp)
 [![GitHub Stars](https://img.shields.io/github/stars/tosumitdhaka/trishul-snmp?style=flat&logo=github&color=F59E0B)](https://github.com/tosumitdhaka/trishul-snmp/stargazers)
 
-**4.4×–6.3× faster** hot SNMPv2c API than `pysnmp` · **1.3×–4.9× faster** than pre-sprint `v0.6.2` · **18.9 ms** lazy import (`0.66 MiB` heap) · **0** core dependencies
+**4.4×–6.3× faster** hot SNMPv2c API than `pysnmp` · **1.3×–4.9× faster** than pre-sprint `v0.6.2` · **18.9 ms** lazy import (0.66 MiB heap) · **0** core dependencies
 
 [Why trishul-snmp](#why-trishul-snmp) · [Quick Start](#quick-start) · [Benchmarks](#performance--benchmarks) · [Capabilities](#capabilities-at-a-glance) · [Rust / PyO3 Alternative](#need-gil-releasing-pyo3-or-native-rust-trishul-snmp-rust) · [Docs](#documentation)
 

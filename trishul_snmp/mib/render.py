@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from functools import lru_cache
 
 from trishul_snmp.errors import InvalidOidError, UnknownOidError
 from trishul_snmp.mib.bundle import MibBundle
@@ -170,7 +171,8 @@ def format_integer_display_hint(hint: str, value: int) -> str | None:
     return None
 
 
-def _parse_octet_display_hint(hint: str) -> list[_OctetHintSpec] | None:
+@lru_cache(maxsize=256)
+def _parse_octet_display_hint(hint: str) -> tuple[_OctetHintSpec, ...] | None:
     """Parse an RFC 2579 §3.1 octet-string DISPLAY-HINT into spec segments."""
     if not hint:
         return None
@@ -216,7 +218,7 @@ def _parse_octet_display_hint(hint: str) -> list[_OctetHintSpec] | None:
 
         specs.append(_OctetHintSpec(repeat=repeat, length=length, fmt=fmt, sep=sep, term=term))
 
-    return specs or None
+    return tuple(specs) if specs else None
 
 
 def _format_octet_chunk(chunk: bytes, fmt: str) -> str | None:
