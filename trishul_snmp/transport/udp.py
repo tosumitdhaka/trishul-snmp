@@ -163,14 +163,15 @@ class _ClientDatagramProtocol(asyncio.DatagramProtocol):
                 break
         with contextlib.suppress(asyncio.QueueFull):
             self._queue.put_nowait(_ClientClosed(exc))
-        if self._on_transport_lost is not None:
-            self._on_transport_lost(self, exc)
-        if self.on_close is not None:
-            self.on_close(exc)
-        if not self._closed.done():
-            # Always resolve cleanly so an unexpected connection_lost(exc) never
-            # leaves an unretrieved exception on the internal _closed future.
-            self._closed.set_result(None)
+        try:
+            if self._on_transport_lost is not None:
+                self._on_transport_lost(self, exc)
+            if self.on_close is not None:
+                self.on_close(exc)
+        finally:
+            if not self._closed.done():
+                # Keep shutdown waiters separate from errors reported to receivers.
+                self._closed.set_result(None)
 
 
 class UdpClient:
@@ -276,6 +277,10 @@ class UdpClient:
             if self.is_open:
                 return
 
+            # connection_lost fails pending requests in the shared dispatcher.
+            # Let the old endpoint notify it before publishing a new endpoint.
+            await self._wait_for_close()
+
             loop = asyncio.get_running_loop()
             try:
                 infos = await loop.getaddrinfo(
@@ -356,24 +361,23 @@ class UdpClient:
         """Close the underlying datagram transport if present."""
         async with self._open_lock:
             transport = self._transport
-            closed = self._closed
             self._transport = None
             self._protocol = None
             self._queue = None
-            self._closed = None
             self._remote_addr = None
             self._connection_lost = False
             self._connection_lost_cause = None
 
-            if transport is None:
-                return
+            if transport is not None:
+                transport.close()
+            await self._wait_for_close()
 
-            transport.close()
-            if closed is not None:
-                try:
-                    await closed
-                except Exception:
-                    return
+    async def _wait_for_close(self) -> None:
+        # A cancelled close or open must leave the completion future available
+        # for the next caller to wait for the same endpoint.
+        if self._closed is not None:
+            await asyncio.shield(self._closed)
+            self._closed = None
 
     async def send(self, data: bytes) -> None:
         """Send a datagram to the resolved remote target."""
@@ -586,21 +590,22 @@ class UdpServer:
 
     async def close(self) -> None:
         """Close the bound UDP server socket."""
-        transport = self._transport
-        closed = self._closed
-        self._transport = None
-        self._queue = None
-        self._closed = None
+        async with self._open_lock:
+            transport = self._transport
+            closed = self._closed
+            self._transport = None
+            self._queue = None
+            self._closed = None
 
-        if transport is None:
-            return
-
-        transport.close()
-        if closed is not None:
-            try:
-                await closed
-            except Exception:
+            if transport is None:
                 return
+
+            transport.close()
+            if closed is not None:
+                try:
+                    await closed
+                except Exception:
+                    return
 
     async def sendto(self, data: bytes, addr: SocketAddress) -> None:
         """Send a datagram to a specific remote peer."""
