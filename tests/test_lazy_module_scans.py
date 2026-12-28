@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import replace
 from pathlib import Path
@@ -79,7 +80,9 @@ def test_filtered_scan_io_and_unfiltered_order(
     assert reads == [target]
     assert [node.name for node in scan(bundle, target)] == names
     assert list(scan(bundle, "UNKNOWN-MIB")) == []
-    assert reads == [target]
+    # Manifest declarations cannot prove absence; verify the remaining files once.
+    assert reads == [target, *(m for m in MODULES if m != target)]
+    assert list(scan(bundle, "ANOTHER-UNKNOWN-MIB")) == []
     assert [(node.module, node.name) for node in scan(bundle, None)] == [
         (module, name) for module in MODULES for name in names
     ]
@@ -118,6 +121,25 @@ def test_filtered_scan_retries_without_loading_others(
     path.write_bytes(saved)
     assert [n.name for n in bundle.search("", module=target)] == ["root", "metric", "alert"]
     assert reads == [target, target]
+
+
+def test_discovery_error_is_retryable_without_caching_an_empty_enum(
+    lazy_bundle: tuple[MibBundle, list[str]],
+) -> None:
+    bundle, reads = lazy_bundle
+    path = bundle.source / f"{MODULES[2]}.json"
+    renamed = json.loads(path.read_bytes())
+    renamed["module"] = "RENAMED"
+    renamed["objects"]["metric"]["enums"] = {"up": 1}
+    path.write_bytes(b"{")
+
+    with pytest.raises(BundleValidationError, match="Invalid JSON"):
+        bundle.reverse_enum_map("RENAMED", "metric")
+    assert reads == MODULES[:3]
+    _write_json(path, renamed)
+    assert bundle.reverse_enum_map("RENAMED", "metric") == {1: "up"}
+    assert [n.name for n in bundle.iter_notifications(module="RENAMED")] == ["alert"]
+    assert reads == [*MODULES[:3], MODULES[2]]
 
 
 def test_limited_search_stops_reading_candidates(lazy_bundle: tuple[MibBundle, list[str]]) -> None:
@@ -208,7 +230,7 @@ def test_legacy_filename_manifest_discovers_actual_module(
     assert [node.name for node in scan(lazy, "REAL")] == names
     expected = [
         "REAL.json",
-        *([] if named_entry else ["named.json"]),
+        "named.json",
         "file-01.json",
         "subdirectory/file-01.json",
     ]
@@ -219,7 +241,7 @@ def test_legacy_filename_manifest_discovers_actual_module(
     assert list(scan(lazy, "UNKNOWN")) == []
     assert reads == [*expected, "later.json"]
     assert list(scan(lazy, "NAMED")) == list(scan(eager, "NAMED"))
-    assert reads == [*expected, "later.json", *(["named.json"] if named_entry else [])]
+    assert reads == [*expected, "later.json"]
     assert list(lazy.modules) == list(eager.modules)
 
 
@@ -275,8 +297,6 @@ def test_qualified_lookup_discovers_actual_module(
 
     reads = _watch_module_reads(tmp_path, monkeypatch)
     bundle = load_bundle(tmp_path, lazy=True)
-    if named:
-        assert bundle.resolve_node("UNKNOWN", "metric") is None
     if after_scan:
         assert [n.name for n in bundle.search("", module="DECOY")] == ["metric"]
     assert reads == ([first] if after_scan else [])

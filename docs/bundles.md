@@ -49,11 +49,13 @@ If `manifest.json` is present:
 
 - its module inventory is used
 - referenced module files must exist inside the bundle directory
-- for lazy module-filtered iteration or search, a manifest that names each
-  module lets the filter read at most one module file. In a legacy manifest
-  that lists filenames without module names, the loader tries the filename
-  stem first and may read other unnamed files to discover the requested name.
-  A repeated match uses the already loaded record.
+- for a lazy module-filtered scan or qualified lookup, an accurate manifest
+  name directs the reader to one file. Filename stems in legacy manifests are
+  hints too. If the hint misses or the file declares another name, the reader
+  searches unread files in manifest order until it finds the actual module.
+  A cold miss can read every file, even when all manifest entries have names:
+  neither sidecar proves which module a file contains. After a successful hit
+  or an exhaustive miss, repeating it reads no additional module files.
 
 If `manifest.json` is absent:
 
@@ -79,11 +81,13 @@ resolve their own records.
 With `load_bundle(path, lazy=True)`, an unindexed matching record, an invalid
 index target, or a hint that names a structural node triggers a scan of
 the remaining modules. A proper-prefix match on a table, row, or other
-nonterminal also triggers a scan: a deeper duplicate may be absent from the
-index. Indexed scalars, columns, and notifications can serve instance suffixes
-without loading unrelated modules. This assumes there are no deeper records
-beneath those terminal nodes; use eager mode for legacy bundles with
-hand-authored descendants of terminals.
+nonterminal also triggers a scan, as does a proper prefix on a scalar, column,
+or notification: any deeper duplicate may be absent from the index. For
+example, RFC 2981 and RFC 2982 both define `sysUpTimeInstance` at
+`sysUpTime.0`. Raw `lookup()` returns the exact DISMAN-EVENT-MIB alias;
+`translate()` displays the scalar instance as `SNMPv2-MIB::sysUpTime.0`.
+An exact indexed object or notification can still need only its own module.
+Once all modules have been read, further lookups need no module I/O.
 
 A stale entry that names a real, top-ranked record can still omit a
 lexicographically earlier alias in an unread module. A single index entry
