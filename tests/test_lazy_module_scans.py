@@ -38,7 +38,10 @@ def lazy_bundle(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[MibBun
         }
         _write_json(tmp_path / f"{module}.json", payload)
         index[root] = {"module": module, "object": "root"}
-    _write_json(tmp_path / "manifest.json", {"modules": [f"{m}.json" for m in MODULES]})
+    _write_json(
+        tmp_path / "manifest.json",
+        {"modules": [{"module": m, "file": f"{m}.json"} for m in MODULES]},
+    )
     _write_json(tmp_path / "oid_index.json", {"oids": index})
 
     reads: list[str] = []
@@ -132,3 +135,84 @@ def test_limited_search_stops_reading_candidates(lazy_bundle: tuple[MibBundle, l
     objects.values.return_value = first_only()
     notifications.values.side_effect = AssertionError("visited notifications after the limit")
     assert [n.name for n in bundle.search("", module=guarded.module, limit=1)] == ["root"]
+
+
+@pytest.mark.parametrize("named_entry", [True, False])
+@pytest.mark.parametrize(
+    ("scan", "names"),
+    [
+        (lambda b, m: b.iter_objects(module=m), ["metric"]),
+        (lambda b, m: b.iter_notifications(module=m), ["alert"]),
+        (lambda b, m: b.search("", module=m), ["metric", "alert"]),
+    ],
+)
+def test_legacy_filename_manifest_discovers_actual_module(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    scan: Callable[[MibBundle, str], Iterable[MibNode]],
+    names: list[str],
+    named_entry: bool,
+) -> None:
+    (tmp_path / "subdirectory").mkdir()
+    first_entry = {"module": "NAMED", "file": "named.json"} if named_entry else "named.json"
+    files = [
+        ("named.json", "NAMED", first_entry),
+        ("REAL.json", "DECOY", "REAL.json"),
+        ("file-01.json", "EARLIER", {"file": "file-01.json"}),
+        ("subdirectory/file-01.json", "REAL", "subdirectory/file-01.json"),
+        ("later.json", "LATER", {"file": "later.json"}),
+    ]
+    index = {}
+    for i, (relpath, module, _) in enumerate(files, start=1):
+        oid = f"1.3.6.1.4.1.99999.{i}"
+        payload = _base_module(module=module)
+        payload["objects"] = {
+            "metric": {"oid": oid, "object_type": "OBJECT-TYPE", "class": "objecttype"}
+        }
+        payload["notifications"] = {
+            "alert": {
+                "oid": oid + ".1",
+                "object_type": "NOTIFICATION-TYPE",
+                "class": "notificationtype",
+            }
+        }
+        _write_json(tmp_path / relpath, payload)
+        index[oid] = {"module": module, "object": "metric"}
+    _write_json(tmp_path / "manifest.json", {"modules": [entry for _, _, entry in files]})
+    _write_json(tmp_path / "oid_index.json", {"oids": index})
+    eager = load_bundle(tmp_path)
+
+    reads: list[str] = []
+    load = loader._load_module_json
+
+    def spy(path: Path) -> MibModuleRecord:
+        reads.append(path.relative_to(tmp_path).as_posix())
+        return load(path)
+
+    monkeypatch.setattr(loader, "_load_module_json", spy)
+    lazy = load_bundle(tmp_path, lazy=True)
+    assert reads == []
+
+    if named_entry:
+        # A declared hit must not open any anonymous files, even in a mixed manifest.
+        named_only = load_bundle(tmp_path, lazy=True)
+        assert list(scan(named_only, "NAMED")) == list(scan(eager, "NAMED"))
+        assert reads == ["named.json"]
+        reads.clear()
+
+    assert [node.name for node in scan(lazy, "REAL")] == names
+    expected = [
+        "REAL.json",
+        *([] if named_entry else ["named.json"]),
+        "file-01.json",
+        "subdirectory/file-01.json",
+    ]
+    assert reads == expected
+    assert list(scan(lazy, "REAL")) == list(scan(eager, "REAL"))
+    assert reads == expected
+
+    assert list(scan(lazy, "UNKNOWN")) == []
+    assert reads == [*expected, "later.json"]
+    assert list(scan(lazy, "NAMED")) == list(scan(eager, "NAMED"))
+    assert reads == [*expected, "later.json", *(["named.json"] if named_entry else [])]
+    assert list(lazy.modules) == list(eager.modules)

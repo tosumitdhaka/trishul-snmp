@@ -83,6 +83,39 @@ def test_structural_hint_finds_higher_ranked_owner(
         assert lazy.lookup_metadata(OID + suffix) == eager.lookup_metadata(OID + suffix)
 
 
+@pytest.mark.parametrize("preload", ["B-MIB", "Z-MIB"])
+@pytest.mark.parametrize("suffix", ["", ".7"])
+def test_structural_hint_does_not_trust_a_preloaded_owner(
+    tmp_path: Path, preload: str, suffix: str
+) -> None:
+    for name in ("STRUCT-MIB", "B-MIB", "Z-MIB"):
+        structural = name == "STRUCT-MIB"
+        payload = _base_module(module=name)
+        payload["objects"] = {
+            "x": {
+                "oid": OID,
+                "object_type": "OBJECT IDENTIFIER" if structural else "OBJECT-TYPE",
+                "class": "objectidentifier" if structural else "objecttype",
+                "nodetype": None if structural else "scalar",
+                "units": name,
+            }
+        }
+        _write_json(tmp_path / f"{name}.json", payload)
+    _write_json(
+        tmp_path / "manifest.json", {"modules": ["Z-MIB.json", "STRUCT-MIB.json", "B-MIB.json"]}
+    )
+    _write_json(
+        tmp_path / "oid_index.json", {"oids": {OID: {"module": "STRUCT-MIB", "object": "x"}}}
+    )
+    eager = load_bundle(tmp_path)
+    lazy = load_bundle(tmp_path, lazy=True)
+
+    assert lazy.translate(f"{preload}::x") == OID
+    assert lazy.lookup(OID + suffix) == eager.lookup(OID + suffix)
+    assert lazy.translate(OID + suffix) == f"B-MIB::x{suffix}"
+    assert lazy.lookup_metadata(OID + suffix) == eager.lookup_metadata(OID + suffix)
+
+
 @pytest.mark.parametrize(
     ("kind", "winner"), [("OBJECT IDENTIFIER", "Z-MIB"), ("OBJECT-TYPE", "A-MIB")]
 )

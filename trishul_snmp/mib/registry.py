@@ -141,12 +141,23 @@ class MibRegistry:
         *,
         oid_index: Mapping[OID, _OidIndexEntry] | None = None,
         lazy_modules: Mapping[str, Path] | None = None,
+        manifest_modules: Mapping[Path, str | None] | None = None,
         module_loader: Callable[[Path], MibModuleRecord] | None = None,
     ) -> None:
         self._modules: dict[str, MibModuleRecord] = {}
         self._module_sources: dict[str, Path] = {}
-        self._unloaded_modules: dict[str, Path] = dict(lazy_modules) if lazy_modules else {}
-        self._manifest_order = tuple(self._unloaded_modules.values())
+        self._module_paths: dict[str, Path] = dict(lazy_modules) if lazy_modules else {}
+        manifest = manifest_modules or {}
+        self._unloaded_modules = dict.fromkeys(chain(self._module_paths.values(), manifest))
+        self._filename_only_paths = dict.fromkeys(
+            path for path, name in manifest.items() if name is None
+        )
+        for path, name in manifest.items():
+            if name is not None:
+                self._module_paths[name] = path
+        for path in self._filename_only_paths:
+            self._module_paths.setdefault(path.stem, path)
+        self._manifest_order = tuple(self._unloaded_modules)
         self._scan_tail: dict[Path, str] | None = None
         self._module_loader = module_loader
         self._symbol_index: dict[tuple[str, str], MibNode] = {}
@@ -197,21 +208,25 @@ class MibRegistry:
             self._type_index[(module.module, type_record.name)] = type_record
 
     def _ensure_module_loaded(self, module_name: str) -> bool:
-        path = self._unloaded_modules.get(module_name)
-        if path is None or self._module_loader is None:
+        path = self._module_paths.get(module_name)
+        return path is not None and self._load_pending_module(path)
+
+    def _load_pending_module(self, path: Path) -> bool:
+        if path not in self._unloaded_modules or self._module_loader is None:
             return False
         record = self._module_loader(path)
         self._register_module(record, path=path)
         if self._scan_tail is not None:
             self._scan_tail[path] = record.module
-        del self._unloaded_modules[module_name]
+        del self._unloaded_modules[path]
+        self._filename_only_paths.pop(path, None)
         return True
 
     def _materialize_all(self) -> None:
         if not self._unloaded_modules or self._module_loader is None:
             return
-        for module_name in tuple(self._unloaded_modules):
-            self._ensure_module_loaded(module_name)
+        for path in tuple(self._unloaded_modules):
+            self._load_pending_module(path)
 
     def _insert_trie(self, oid: OID, node: MibNode) -> None:
         cur = self._trie_root
@@ -248,7 +263,7 @@ class MibRegistry:
         return self._modules
 
     def iter_module_records(self, module: str | None) -> Iterator[MibModuleRecord]:
-        """A named scan loads at most one record; an unfiltered scan loads the catalog."""
+        """Scan one module, discovering filename-only entries on a name miss."""
         if module is None:
             yield from self.modules.values()
             return
@@ -256,7 +271,13 @@ class MibRegistry:
             # Previously this scan loaded every pending module in manifest order.
             # Keep that order after the prefix established by earlier qualified lookups.
             self._scan_tail = {}
-        self._ensure_module_loaded(module)
+        if module not in self._modules:
+            self._ensure_module_loaded(module)
+        if module not in self._modules and self._module_loader is not None:
+            for path in tuple(self._filename_only_paths):
+                self._load_pending_module(path)
+                if module in self._modules:
+                    break
         record = self._modules.get(module)
         if record is not None:
             yield record
@@ -265,7 +286,7 @@ class MibRegistry:
         """Resolve MODULE::symbol[.suffix] to a numeric OID."""
         module, symbol, suffix = parse_symbolic_target(target)
         node = self._symbol_index.get((module, symbol))
-        if node is None and module in self._unloaded_modules:
+        if node is None and self._unloaded_modules:
             self._ensure_module_loaded(module)
             node = self._symbol_index.get((module, symbol))
         if node is None:
@@ -279,14 +300,9 @@ class MibRegistry:
             return False
         loaded = self._ensure_module_loaded(entry.module)
         candidate = self._symbol_index.get((entry.module, entry.symbol))
-        best = trie_node.node
-        if (
-            candidate is None
-            or candidate.oid != oid
-            or best is None
-            or _node_precedence_key(best)[0] != 0
-        ):
-            # A stale hint or a structural-only match can hide the real owner.
+        if candidate is None or candidate.oid != oid or _node_precedence_key(candidate)[0] != 0:
+            # A stale or structural hint can hide the canonical owner, even when
+            # another OBJECT-TYPE or NOTIFICATION-TYPE is already loaded.
             self._materialize_all()
             loaded = True
         # Retire the hint only after successful loading (including fallback).
@@ -386,7 +402,7 @@ class MibRegistry:
 
     def resolve_type(self, module: str, type_name: str) -> MibTypeRecord | None:
         """Return a type record from the local module or imported modules."""
-        if module in self._unloaded_modules:
+        if self._unloaded_modules:
             self._ensure_module_loaded(module)
 
         direct = self._type_index.get((module, type_name))
@@ -399,7 +415,7 @@ class MibRegistry:
 
         for imported_module, names in module_record.imports.items():
             if type_name in names:
-                if imported_module in self._unloaded_modules:
+                if self._unloaded_modules:
                     self._ensure_module_loaded(imported_module)
                 return self._type_index.get((imported_module, type_name))
         return None
@@ -407,7 +423,7 @@ class MibRegistry:
     def resolve_node(self, module: str, symbol: str) -> MibNode | None:
         """Return an object or notification node by exact module/symbol."""
         node = self._symbol_index.get((module, symbol))
-        if node is None and module in self._unloaded_modules:
+        if node is None and self._unloaded_modules:
             self._ensure_module_loaded(module)
             node = self._symbol_index.get((module, symbol))
         return node
@@ -419,7 +435,7 @@ class MibRegistry:
         if cached is not None:
             return cached
 
-        if module in self._unloaded_modules:
+        if self._unloaded_modules:
             self._ensure_module_loaded(module)
 
         reverse: dict[int, str] = {}
