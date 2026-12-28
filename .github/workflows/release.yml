@@ -44,12 +44,17 @@ jobs:
         run: pip install hatch
 
       - name: Build wheel and sdist
-        run: hatch build
+        id: build_dist
+        run: |
+          stage="$(mktemp -d "$RUNNER_TEMP/release-dist.XXXXXXXX")"
+          hatch build "$stage"
+          echo "path=$stage" >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@v7
         with:
           name: dist
-          path: dist/
+          path: ${{ steps.build_dist.outputs.path }}
+          if-no-files-found: error
           retention-days: 1
 
   # ------------------------------------------------------------------ #
@@ -61,7 +66,7 @@ jobs:
   # no longer reach PyPI under a tag it disagrees with).
   #
   # HARD CONSTRAINT: no repo `.venv` anywhere; the clean venv lives in
-  # /tmp and commands run by PATH name after activation.
+  # runner temp and package imports run in isolated mode outside the checkout.
   # ------------------------------------------------------------------ #
   wheel-smoke:
     name: Wheel smoke (version vs tag)
@@ -78,14 +83,18 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: dist
-          path: dist/
+          path: ${{ runner.temp }}/release-input
 
-      - name: Install wheel in a clean venv and verify entry points
+      - name: Verify the installed wheel and sdist
         run: |
-          python -m venv /tmp/tsnmp-wheel-smoke
-          source /tmp/tsnmp-wheel-smoke/bin/activate
+          cd "$(mktemp -d "$RUNNER_TEMP/release-smoke.XXXXXXXX")"
+          unset PYTHONPATH
+          dist="$RUNNER_TEMP/release-input"
+          verifier="$GITHUB_WORKSPACE/scripts/run_release_gate.py"
+          python -m venv wheel
+          source wheel/bin/activate
           pip install --quiet --upgrade pip
-          pip install --quiet dist/trishul_snmp-*.whl
+          pip install --quiet "$dist"/trishul_snmp-*.whl
 
           echo "--- tsnmp version ---"
           tsnmp version
@@ -106,13 +115,13 @@ jobs:
             exit 1
           fi
           echo "Wheel version matches the git tag."
-          python -c "import trishul_snmp; assert trishul_snmp.__version__ == '${TAG_VERSION}'"
+          python -I "$verifier" --verify-installed-version "$TAG_VERSION"
           pip install --quiet twine
-          twine check dist/*
-          python -m venv /tmp/tsnmp-sdist-smoke
-          /tmp/tsnmp-sdist-smoke/bin/pip install --quiet --upgrade pip
-          /tmp/tsnmp-sdist-smoke/bin/pip install --quiet dist/trishul_snmp-*.tar.gz
-          /tmp/tsnmp-sdist-smoke/bin/python -c "import trishul_snmp; assert trishul_snmp.__version__ == '${TAG_VERSION}'"
+          twine check "$dist"/*
+          python -m venv sdist
+          sdist/bin/pip install --quiet --upgrade pip
+          sdist/bin/pip install --quiet --no-cache-dir "$dist"/trishul_snmp-*.tar.gz
+          sdist/bin/python -I "$verifier" --verify-installed-version "$TAG_VERSION"
 
   # ------------------------------------------------------------------ #
   # Publish to PyPI via OIDC trusted publishing (no API token needed).
