@@ -196,21 +196,19 @@ class MibRegistry:
             self._type_index[(module.module, type_record.name)] = type_record
 
     def _ensure_module_loaded(self, module_name: str) -> bool:
-        path = self._unloaded_modules.pop(module_name, None)
+        path = self._unloaded_modules.get(module_name)
         if path is None or self._module_loader is None:
             return False
         record = self._module_loader(path)
         self._register_module(record, path=path)
+        del self._unloaded_modules[module_name]
         return True
 
     def _materialize_all(self) -> None:
         if not self._unloaded_modules or self._module_loader is None:
             return
-        pending = list(self._unloaded_modules.items())
-        self._unloaded_modules.clear()
-        for _mod_name, path in pending:
-            record = self._module_loader(path)
-            self._register_module(record, path=path)
+        for module_name in tuple(self._unloaded_modules):
+            self._ensure_module_loaded(module_name)
 
     def _insert_trie(self, oid: OID, node: MibNode) -> None:
         cur = self._trie_root
@@ -305,7 +303,7 @@ class MibRegistry:
                 nodetype=best_node.nodetype,
             )
 
-        if self._unloaded_modules:
+        if self._unloaded_modules and self._module_loader is not None:
             self._materialize_all()
             return self._lookup_validated_oid(oid)
 
