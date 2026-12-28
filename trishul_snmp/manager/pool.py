@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from types import TracebackType
 
 from trishul_snmp.errors import EngineRecoveryReportError, RequestTimeoutError
+from trishul_snmp.manager._v1_bulk import emulate_v1_bulk
 from trishul_snmp.manager.operations import (
     build_request_varbinds,
     normalize_targets,
@@ -16,19 +17,10 @@ from trishul_snmp.manager.operations import (
 )
 from trishul_snmp.manager.walk import iter_walk_subtree
 from trishul_snmp.mib.bundle import MibBundle
-from trishul_snmp.mib.render import enrich_varbinds
 from trishul_snmp.security.usm import UsmModel, UsmUser
 from trishul_snmp.security.usm_keys import _LocalizedKeyCache
 from trishul_snmp.transport.pool import SharedUdpTransport
-from trishul_snmp.types import (
-    END_OF_MIB_VIEW_VALUE,
-    OID,
-    EndOfMibViewValue,
-    ErrorStatus,
-    Response,
-    SnmpValueType,
-    VarBind,
-)
+from trishul_snmp.types import OID, Response, SnmpValueType, VarBind
 from trishul_snmp.wire.message import SNMP_V1_VERSION, SNMP_V2C_VERSION
 from trishul_snmp.wire.pdu import Pdu, PduType, RawVarBind
 
@@ -188,15 +180,25 @@ class SnmpClientPool:
         effective_version = self._resolve_version(community=community, user=user, version=version)
         oids = normalize_targets(targets, bundle=self._bundle)
         if effective_version == 1:
-            return await self._v1_get_bulk_oids(
-                host=host,
-                port=port,
-                oids=oids,
+
+            async def get_next(*row: OID) -> Response:
+                return await self._request_oids(
+                    host=host,
+                    port=port,
+                    pdu_type=PduType.GET_NEXT,
+                    oids=row,
+                    community=community or "",
+                    version=1,
+                    timeout=timeout,
+                    retries=retries,
+                )
+
+            return await emulate_v1_bulk(
+                get_next,
+                oids,
                 non_repeaters=non_repeaters,
                 max_repetitions=max_repetitions,
-                community=community or "",
-                timeout=timeout,
-                retries=retries,
+                bundle=self._bundle,
             )
         return await self._request_oids(
             host=host,
@@ -599,103 +601,3 @@ class SnmpClientPool:
             context_name=context_name,
         )
         return response_from_pdu(pdu, bundle=self._bundle)
-
-    def _synthetic_eomv(self, oid: OID) -> VarBind:
-        return enrich_varbinds(
-            self._bundle,
-            (VarBind(oid=oid, value=END_OF_MIB_VIEW_VALUE),),
-        )[0]
-
-    async def _v1_get_bulk_oids(
-        self,
-        *,
-        host: str,
-        port: int,
-        oids: tuple[OID, ...],
-        non_repeaters: int,
-        max_repetitions: int,
-        community: str,
-        timeout: float | None,
-        retries: int | None,
-    ) -> Response:
-        split = min(non_repeaters, len(oids))
-        collected: list[VarBind] = []
-        last_request_id = 0
-
-        for target_idx, oid in enumerate(oids[:split]):
-            resp = await self._request_oids(
-                host=host,
-                port=port,
-                pdu_type=PduType.GET_NEXT,
-                oids=(oid,),
-                community=community,
-                version=1,
-                timeout=timeout,
-                retries=retries,
-            )
-            last_request_id = resp.request_id
-            if resp.error_status is not ErrorStatus.NO_ERROR:
-                if resp.error_status is ErrorStatus.NO_SUCH_NAME:
-                    collected.append(self._synthetic_eomv(oid))
-                    continue
-                return Response(
-                    request_id=last_request_id,
-                    error_status=resp.error_status,
-                    error_index=target_idx + 1,
-                    varbinds=tuple(collected),
-                )
-            if resp.varbinds:
-                vb = resp.varbinds[0]
-                if not isinstance(vb.value, EndOfMibViewValue) and vb.oid <= oid:
-                    collected.append(self._synthetic_eomv(oid))
-                else:
-                    collected.append(vb)
-
-        current: list[OID | None] = list(oids[split:])
-        for _ in range(max_repetitions):
-            active = [(idx, col_oid) for idx, col_oid in enumerate(current) if col_oid is not None]
-            if not active:
-                break
-            resp = await self._request_oids(
-                host=host,
-                port=port,
-                pdu_type=PduType.GET_NEXT,
-                oids=tuple(col_oid for _, col_oid in active),
-                community=community,
-                version=1,
-                timeout=timeout,
-                retries=retries,
-            )
-            last_request_id = resp.request_id
-            if resp.error_status is ErrorStatus.NO_ERROR and len(resp.varbinds) == len(active):
-                for (col_idx, col_oid), vb in zip(active, resp.varbinds, strict=True):
-                    if isinstance(vb.value, EndOfMibViewValue):
-                        collected.append(vb)
-                        current[col_idx] = None
-                    elif vb.oid <= col_oid:
-                        collected.append(self._synthetic_eomv(col_oid))
-                        current[col_idx] = None
-                    else:
-                        collected.append(vb)
-                        current[col_idx] = vb.oid
-                continue
-
-            if resp.error_status is ErrorStatus.NO_SUCH_NAME and len(active) == 1:
-                col_idx, col_oid = active[0]
-                collected.append(self._synthetic_eomv(col_oid))
-                current[col_idx] = None
-                continue
-
-            return Response(
-                request_id=last_request_id,
-                error_status=resp.error_status,
-                error_index=resp.error_index,
-                varbinds=tuple(collected),
-            )
-
-        return Response(
-            request_id=last_request_id,
-            error_status=ErrorStatus.NO_ERROR,
-            error_index=0,
-            varbinds=tuple(collected),
-        )
