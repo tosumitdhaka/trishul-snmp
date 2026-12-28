@@ -117,12 +117,14 @@ class _PoolDatagramProtocol(asyncio.DatagramProtocol):
         family: int,
         max_datagram_size: int,
         closed: asyncio.Future[None],
+        is_current: Callable[[_PoolDatagramProtocol], bool],
         on_datagram: Callable[[bytes, str, int], None],
         on_close: Callable[[int, Exception | None], None],
     ) -> None:
         self._family = family
         self._max_datagram_size = max_datagram_size
         self._closed = closed
+        self._is_current = is_current
         self._on_datagram = on_datagram
         self._on_close = on_close
         self.transport: asyncio.DatagramTransport | None = None
@@ -158,9 +160,12 @@ class _PoolDatagramProtocol(asyncio.DatagramProtocol):
             self._send_error = exc
 
     def connection_lost(self, exc: Exception | None) -> None:
-        self._on_close(self._family, exc)
-        if not self._closed.done():
-            self._closed.set_result(None)
+        try:
+            if self._is_current(self):
+                self._on_close(self._family, exc)
+        finally:
+            if not self._closed.done():
+                self._closed.set_result(None)
 
 
 class SharedUdpTransport:
@@ -258,6 +263,10 @@ class SharedUdpTransport:
                 with contextlib.suppress(Exception):
                     await asyncio.shield(closed)
 
+    def _is_current_protocol(self, protocol: _PoolDatagramProtocol) -> bool:
+        # A retired endpoint can still receive callbacks after its family socket reopens.
+        return protocol is self._v4_protocol or protocol is self._v6_protocol
+
     async def _open_family_socket(
         self, family: int
     ) -> tuple[asyncio.DatagramTransport, _PoolDatagramProtocol, asyncio.Future[None]]:
@@ -279,6 +288,7 @@ class SharedUdpTransport:
                 family=family,
                 max_datagram_size=self._max_datagram_size,
                 closed=closed,
+                is_current=self._is_current_protocol,
                 on_datagram=self._handle_inbound_datagram,
                 on_close=self._handle_family_closed,
             )

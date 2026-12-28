@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from trishul_snmp import TransportError, UdpServer, V2cManager
+from trishul_snmp import SnmpClientPool, TransportError, UdpServer, UsmUser, V2cManager
 from trishul_snmp.transport.pool import SharedUdpTransport
 from trishul_snmp.wire.message import decode_message, encode_message
 from trishul_snmp.wire.pdu import PduType
@@ -35,6 +35,85 @@ async def test_cancelled_pool_close_starts_both_family_closes() -> None:
     # Actual endpoint callbacks can still signal completion after cancellation.
     v4_closed.set_result(None)
     v6_closed.set_result(None)
+
+
+def _fake_pool_endpoints(monkeypatch):
+    endpoints, sent = [], asyncio.Queue()
+
+    async def make_endpoint(factory, *, sock):
+        protocol = factory()
+        transport = Mock(spec=asyncio.DatagramTransport)
+        transport.is_closing.return_value = False
+        transport.sendto.side_effect = lambda data, peer: sent.put_nowait((data, peer))
+        transport.close.side_effect = lambda: protocol.connection_lost(None)
+        protocol.connection_made(transport)
+        endpoints.append((transport, protocol))
+        return transport, protocol
+
+    monkeypatch.setattr(socket, "socket", Mock())
+    monkeypatch.setattr(asyncio.get_running_loop(), "create_datagram_endpoint", make_endpoint)
+    return endpoints, sent
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stage", ["community", "discovery", "v3"])
+async def test_cancelled_pool_close_does_not_fail_replacement_get(monkeypatch, stage) -> None:
+    endpoints, sent = _fake_pool_endpoints(monkeypatch)
+    oid = (1, 3, 6, 1, 2, 1, 1, 1, 0)
+    credentials = {"community": "public"} if stage == "community" else {"user": UsmUser("ops")}
+    async with SnmpClientPool(retries=0) as pool:
+        if stage == "v3":
+            # Start at the ordinary noAuthNoPriv request, rather than its discovery probe.
+            async def discovered(*, model, **kwargs):
+                model._adopt_engine_state(b"test-engine", 1, 0)
+
+            monkeypatch.setattr(pool._transport, "discover_v3_engine", discovered)
+
+        first, retired = endpoints[0]
+        closing = asyncio.Event()
+        first.close.side_effect = closing.set
+        old_get = asyncio.create_task(pool.get("127.0.0.1", oid, **credentials))
+        await asyncio.wait_for(sent.get(), 1)
+        close_task = asyncio.create_task(pool.close())
+        await asyncio.wait_for(closing.wait(), 1)
+        close_task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await close_task
+        with pytest.raises(TransportError, match="closed"):
+            await old_get
+
+        await pool.open()
+        _, active = endpoints[1]
+        new_get = asyncio.create_task(pool.get("127.0.0.1", oid, **credentials))
+        data, peer = await asyncio.wait_for(sent.get(), 1)
+        retired.connection_lost(OSError("retired socket lost"))
+        assert pool.is_open
+        if stage == "community":
+            message = decode_message(data)
+            response = replace(message.pdu, pdu_type=PduType.RESPONSE)
+            active.datagram_received(encode_message(replace(message, pdu=response)), peer)
+            assert (await new_get).varbinds[0].oid == oid
+        else:
+            # The *current* socket must still fail the request, with its own cause.
+            loss = OSError("current socket lost")
+            active.connection_lost(loss)
+            with pytest.raises(TransportError, match="closed") as error:
+                await new_get
+            assert error.value.__cause__ is loss
+
+
+@pytest.mark.asyncio
+async def test_pool_loss_completes_waiter_if_cleanup_raises(monkeypatch) -> None:
+    endpoints, _ = _fake_pool_endpoints(monkeypatch)
+    pool = SnmpClientPool()
+    failure = Mock(side_effect=RuntimeError("cleanup failed"))
+    monkeypatch.setattr(pool._transport, "_handle_family_closed", failure)
+    await pool.open()
+    transport, protocol = endpoints[0]
+    with pytest.raises(RuntimeError, match="cleanup failed"):
+        protocol.connection_lost(None)
+    transport.close.side_effect = None  # The endpoint's loss callback has already run.
+    await asyncio.wait_for(pool.close(), 1)
 
 
 @pytest.mark.asyncio
