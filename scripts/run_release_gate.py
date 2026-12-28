@@ -85,7 +85,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--wheel-test-venv",
         type=Path,
         help=(
-            "Explicit venv path used for wheel smoke tests. "
+            "New or empty directory for the wheel smoke-test venv. "
             "If omitted, a temporary venv is created and cleaned up automatically."
         ),
     )
@@ -132,7 +132,7 @@ def main(argv: list[str] | None = None) -> int:
         dist_dir=args.dist_dir.expanduser().resolve(),
         wheel_test_venv=None
         if args.wheel_test_venv is None
-        else args.wheel_test_venv.expanduser().resolve(),
+        else args.wheel_test_venv.expanduser().absolute(),
         keep_wheel_test_venv=args.keep_wheel_test_venv,
         smoke_host=args.smoke_host,
         smoke_port=args.smoke_port,
@@ -354,8 +354,10 @@ def _prepare_wheel_test_venv(requested: Path | None) -> tuple[Path, bool]:
 
 
 def _create_venv(venv_dir: Path) -> None:
-    if venv_dir.exists():
-        shutil.rmtree(venv_dir)
+    if venv_dir.is_symlink() or (
+        venv_dir.exists() and (not venv_dir.is_dir() or any(venv_dir.iterdir()))
+    ):
+        raise ReleaseGateError(f"Venv destination must be a new or empty directory: {venv_dir}")
     venv.EnvBuilder(with_pip=True).create(venv_dir)
 
 

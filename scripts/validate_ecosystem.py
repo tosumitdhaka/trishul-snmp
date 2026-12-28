@@ -152,7 +152,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--venv-dir",
         type=Path,
-        help="Override the virtualenv directory (default: <work-dir>/venv)",
+        help="New or empty directory for the virtualenv (default: <work-dir>/venv)",
     )
     parser.add_argument(
         "--keep-work-dir",
@@ -313,7 +313,7 @@ def _validate_parent_args(parser: argparse.ArgumentParser, args: argparse.Namesp
 def _run_parent(args: argparse.Namespace) -> int:
     work_dir, created_temp = _prepare_work_dir(args.work_dir)
     keep_work_dir = args.keep_work_dir
-    venv_dir = (args.venv_dir or (work_dir / "venv")).resolve()
+    venv_dir = (args.venv_dir or (work_dir / "venv")).expanduser().absolute()
     try:
         try:
             _create_venv(venv_dir)
@@ -405,8 +405,10 @@ def _build_worker_config(
 
 
 def _create_venv(venv_dir: Path) -> None:
-    if venv_dir.exists():
-        shutil.rmtree(venv_dir)
+    if venv_dir.is_symlink() or (
+        venv_dir.exists() and (not venv_dir.is_dir() or any(venv_dir.iterdir()))
+    ):
+        raise ValidationError(f"Venv destination must be a new or empty directory: {venv_dir}")
     venv.EnvBuilder(with_pip=True).create(venv_dir)
 
 

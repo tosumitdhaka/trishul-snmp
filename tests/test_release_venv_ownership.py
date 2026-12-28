@@ -1,0 +1,93 @@
+"""Offline regression checks for virtualenv destination ownership in the release tools."""
+
+import io
+import json
+import shutil
+import subprocess
+import tempfile
+import unittest
+import venv
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from unittest.mock import patch
+
+from scripts import run_release_gate as gate
+from scripts import validate_ecosystem as ecosystem
+
+
+class TestReleaseVenvOwnership(unittest.TestCase):
+    def setUp(self) -> None:
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        # Keep every directory these tests create under the test's private root.
+        temp_root = patch.object(tempfile, "tempdir", temp.name)
+        temp_root.start()
+        self.addCleanup(temp_root.stop)
+
+    def wheel(self, *args: str) -> str:
+        def fake_build(settings: gate.Settings, report: gate.ReleaseGateReport) -> str:
+            report.wheel_path = str(settings.dist_dir / "unused.whl")
+            return "mock build"
+
+        def fake_command(command: list[str]) -> subprocess.CompletedProcess[str]:
+            if command[1:4] == ["-m", "pip", "install"]:
+                raise RuntimeError("mock install failure")
+            return subprocess.CompletedProcess(command, 0, stdout="")
+
+        output = io.StringIO()
+        with (
+            patch.object(gate, "_read_project_version", return_value="0.0"),
+            patch.object(gate, "_build_distributions", fake_build),
+            patch.object(gate, "_check_wheel_duplicates", return_value="mock check"),
+            patch.object(gate, "_run_checked", fake_command),
+            redirect_stdout(output),
+        ):
+            assert gate.main(["--json", *args]) == 1
+        return str(json.loads(output.getvalue())["steps"][-1]["detail"])
+
+    def ecosystem(self, *args: str) -> tuple[int, str]:
+        output = io.StringIO()
+        with (
+            patch.object(ecosystem, "_install_packages"),
+            patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0)),
+            redirect_stderr(output),
+        ):
+            code = ecosystem.main(["--mib-dir", str(self.root), *args])
+        return code, output.getvalue()
+
+    def test_populated_destinations_are_not_touched(self) -> None:
+        destination = self.root / "workspace"
+        destination.mkdir()
+        sentinel = destination / "sentinel.txt"
+        sentinel.write_text("keep", encoding="utf-8")
+        with patch.object(shutil, "rmtree") as remove, patch.object(venv, "EnvBuilder") as build:
+            detail = self.wheel("--wheel-test-venv", str(destination))
+            code, error = self.ecosystem(
+                "--work-dir", str(self.root), "--venv-dir", str(destination)
+            )
+            assert "new or empty directory" in detail
+            assert code == 1
+            assert "new or empty directory" in error
+            remove.assert_not_called()
+            build.assert_not_called()
+        assert sentinel.read_text(encoding="utf-8") == "keep"
+
+    def test_fresh_explicit_venvs_are_retained(self) -> None:
+        wheel = self.root / "wheel"
+        validator = self.root / "validator"
+        validator.mkdir()  # A pre-existing empty directory is also usable.
+        with patch.object(venv.EnvBuilder, "_setup_pip"):
+            assert "mock install failure" in self.wheel("--wheel-test-venv", str(wheel))
+            code, _ = self.ecosystem("--work-dir", str(self.root), "--venv-dir", str(validator))
+            assert code == 0
+        for destination in (wheel, validator):
+            assert (destination / "pyvenv.cfg").is_file()
+
+    def test_owned_temporary_directories_are_cleaned(self) -> None:
+        with patch.object(venv.EnvBuilder, "_setup_pip"):
+            assert "mock install failure" in self.wheel()
+            assert not list(self.root.iterdir())
+            code, _ = self.ecosystem()
+            assert code == 0
+            assert not list(self.root.iterdir())
