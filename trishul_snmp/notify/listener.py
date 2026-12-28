@@ -119,13 +119,18 @@ class _BaseNotificationListener:
 
     @property
     def dropped(self) -> int:
-        """Total number of datagrams dropped since this listener was created."""
+        """Datagrams rejected by the listener after leaving the UDP receive queue."""
         return self._drop_total
 
     @property
     def drop_counts(self) -> Mapping[DropReason, int]:
-        """Per-reason drop counts for every drop reason observed so far."""
+        """Breakdown of listener rejections; excludes UDP receive-queue overflows."""
         return dict(self._drop_counts)
+
+    @property
+    def udp_queue_drops(self) -> int:
+        """Datagrams dropped because this listener's UDP receive queue was full."""
+        return self._server.dropped
 
     def _handle_drop(
         self,
