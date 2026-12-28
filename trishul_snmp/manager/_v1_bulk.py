@@ -56,7 +56,8 @@ class _BulkRequest:
             if response.error_status is ErrorStatus.NO_SUCH_NAME:
                 self.end_column(oid)
             elif response.error_status is not ErrorStatus.NO_ERROR:
-                return self.finish(response.error_status, index)
+                caller_index = index if response.error_index == 1 else 0
+                return self.finish(response.error_status, caller_index)
             elif response.varbinds:
                 self.accept((index, oid), response.varbinds[0], next_row)
         return None
