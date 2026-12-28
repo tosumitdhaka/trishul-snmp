@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from trishul_snmp import UdpServer, V2cManager
+from trishul_snmp import TransportError, UdpServer, V2cManager
 from trishul_snmp.transport.pool import SharedUdpTransport
 from trishul_snmp.wire.message import decode_message, encode_message
 from trishul_snmp.wire.pdu import PduType
@@ -63,34 +63,70 @@ async def test_server_close_waits_for_bind(monkeypatch) -> None:
 
 
 @pytest.mark.asyncio
-async def test_public_manager_reopens_and_gets_after_endpoint_loss(monkeypatch) -> None:
+@pytest.mark.parametrize("loss_mode", ["already-lost", "closing", "cancelled-close"])
+async def test_public_manager_reopens_and_gets_after_endpoint_loss(monkeypatch, loss_mode) -> None:
     loop = asyncio.get_running_loop()
     addr = ("127.0.0.1", 161)
     infos = [(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP, "", addr)]
     monkeypatch.setattr(loop, "getaddrinfo", AsyncMock(return_value=infos))
     monkeypatch.setattr(socket, "socket", Mock())
-    protocols = []
+    endpoints = []
+    first_sent, first_closing = asyncio.Event(), asyncio.Event()
 
     async def make_endpoint(factory, *, sock):
         protocol = factory()
         transport = Mock(spec=asyncio.DatagramTransport)
         transport.is_closing.return_value = False
-        transport.close.side_effect = lambda: protocol.connection_lost(None)
+
+        def start_close():
+            transport.is_closing.return_value = True
+            first_closing.set()
 
         def reply(data, peer):
             message = decode_message(data)
             response = replace(message.pdu, pdu_type=PduType.RESPONSE)
             protocol.datagram_received(encode_message(replace(message, pdu=response)), peer)
 
-        transport.sendto.side_effect = reply
+        if not endpoints:
+            transport.close.side_effect = start_close
+            transport.sendto.side_effect = lambda data, peer: first_sent.set()
+        else:
+            transport.close.side_effect = lambda: protocol.connection_lost(None)
+            transport.sendto.side_effect = reply
         protocol.connection_made(transport)
-        protocols.append(protocol)
+        endpoints.append((transport, protocol))
         return transport, protocol
 
     monkeypatch.setattr(loop, "create_datagram_endpoint", make_endpoint)
     oid = (1, 3, 6, 1, 2, 1, 1, 1, 0)
     async with V2cManager(host=addr[0], community="public", retries=0) as manager:
-        protocols[0].connection_lost(OSError("endpoint lost"))
-        await manager.open()
-        assert len(protocols) == 2
+        first_transport, first_protocol = endpoints[0]
+        old_request = asyncio.create_task(manager.get(oid))
+        await asyncio.wait_for(first_sent.wait(), 1)
+        loss = OSError("endpoint lost")
+        if loss_mode == "already-lost":
+            first_protocol.connection_lost(loss)
+            await manager.open()
+        else:
+            if loss_mode == "cancelled-close":
+                close_task = asyncio.create_task(manager.close())
+                await asyncio.wait_for(first_closing.wait(), 1)
+                close_task.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await close_task
+            else:
+                first_transport.is_closing.return_value = True
+
+            reopening = asyncio.create_task(manager.open())
+            await asyncio.sleep(0)
+            opened_before_loss_callback = len(endpoints) > 1
+            first_protocol.connection_lost(loss)
+            await asyncio.wait_for(reopening, 1)
+
+        with pytest.raises(TransportError, match="UDP client is closed") as error:
+            await old_request
+        assert error.value.__cause__ is loss
+        if loss_mode != "already-lost":
+            assert not opened_before_loss_callback
+        assert len(endpoints) == 2
         assert (await manager.get(oid)).varbinds[0].oid == oid
