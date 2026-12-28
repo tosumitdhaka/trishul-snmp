@@ -137,6 +137,18 @@ def test_limited_search_stops_reading_candidates(lazy_bundle: tuple[MibBundle, l
     assert [n.name for n in bundle.search("", module=guarded.module, limit=1)] == ["root"]
 
 
+def _watch_module_reads(root: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    reads: list[str] = []
+    load = loader._load_module_json
+
+    def spy(path: Path) -> MibModuleRecord:
+        reads.append(path.relative_to(root).as_posix())
+        return load(path)
+
+    monkeypatch.setattr(loader, "_load_module_json", spy)
+    return reads
+
+
 @pytest.mark.parametrize("named_entry", [True, False])
 @pytest.mark.parametrize(
     ("scan", "names"),
@@ -182,14 +194,7 @@ def test_legacy_filename_manifest_discovers_actual_module(
     _write_json(tmp_path / "oid_index.json", {"oids": index})
     eager = load_bundle(tmp_path)
 
-    reads: list[str] = []
-    load = loader._load_module_json
-
-    def spy(path: Path) -> MibModuleRecord:
-        reads.append(path.relative_to(tmp_path).as_posix())
-        return load(path)
-
-    monkeypatch.setattr(loader, "_load_module_json", spy)
+    reads = _watch_module_reads(tmp_path, monkeypatch)
     lazy = load_bundle(tmp_path, lazy=True)
     assert reads == []
 
@@ -216,3 +221,71 @@ def test_legacy_filename_manifest_discovers_actual_module(
     assert list(scan(lazy, "NAMED")) == list(scan(eager, "NAMED"))
     assert reads == [*expected, "later.json", *(["named.json"] if named_entry else [])]
     assert list(lazy.modules) == list(eager.modules)
+
+
+@pytest.mark.parametrize("named", [False, True], ids=["legacy", "declared"])
+@pytest.mark.parametrize("after_scan", [False, True], ids=["cold-collision", "after-filtered-scan"])
+@pytest.mark.parametrize(
+    ("lookup", "needs_import"),
+    [
+        pytest.param(lambda b: b.resolve("REAL::metric.0"), False, id="symbolic"),
+        pytest.param(lambda b: b.resolve_node("REAL", "metric"), False, id="node"),
+        pytest.param(lambda b: b.resolve_type("REAL", "Local"), False, id="local-type"),
+        pytest.param(lambda b: b.resolve_type("REAL", "Imported"), True, id="imported-type"),
+        pytest.param(lambda b: b.reverse_enum_map("REAL", "metric"), False, id="reverse-enum"),
+    ],
+)
+def test_qualified_lookup_discovers_actual_module(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    named: bool,
+    after_scan: bool,
+    lookup: Callable[[MibBundle], object],
+    needs_import: bool,
+) -> None:
+    first, target = ("01.json", "02.json") if after_scan else ("old/REAL.json", "active/REAL.json")
+    files = [(first, "DECOY"), (target, "REAL"), ("03.json", "TYPES"), ("04.json", "LATER")]
+    index = {}
+    for arc, (filename, module) in enumerate(files, start=1):
+        path = tmp_path / filename
+        path.parent.mkdir(exist_ok=True)
+        payload = _base_module(module=module)
+        oid = f"1.3.6.1.4.1.99999.{arc}"
+        payload["objects"] = {
+            "metric": {
+                "oid": oid,
+                "object_type": "OBJECT-TYPE",
+                "class": "objecttype",
+                "enums": {"up": 1},
+            }
+        }
+        if module == "REAL":
+            payload["types"] = {"Local": {"class": "type"}}
+            payload["imports"] = {"TYPES": ["Imported"]}
+        elif module == "TYPES":
+            payload["types"] = {"Imported": {"class": "type"}}
+        _write_json(path, payload)
+        index[oid] = {"module": module, "object": "metric"}
+    entries = [{"module": m, "file": f} if named else f for f, m in files]
+    _write_json(tmp_path / "manifest.json", {"modules": entries})
+    _write_json(tmp_path / "oid_index.json", {"oids": index})
+    eager = load_bundle(tmp_path)
+    expected = lookup(eager)
+    assert expected
+
+    reads = _watch_module_reads(tmp_path, monkeypatch)
+    bundle = load_bundle(tmp_path, lazy=True)
+    if named:
+        assert bundle.resolve_node("UNKNOWN", "metric") is None
+    if after_scan:
+        assert [n.name for n in bundle.search("", module="DECOY")] == ["metric"]
+    assert reads == ([first] if after_scan else [])
+    assert lookup(bundle) == expected
+    assert lookup(bundle) == expected
+    assert reads == [
+        *([first] if after_scan or not named else []),
+        target,
+        *(["03.json"] if needs_import else []),
+    ]
+    if after_scan:
+        assert list(bundle.modules) == list(eager.modules)
