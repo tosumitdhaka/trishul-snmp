@@ -22,6 +22,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, TypedDict, cast
 
 if TYPE_CHECKING:
+    from trishul_snmp.manager import V2cManager
+    from trishul_snmp.manager.pool import SnmpClientPool
     from trishul_snmp.types import OID, Response, VarBind
 
 HOST = "127.0.0.1"
@@ -32,6 +34,9 @@ PREFIX = (1, 3, 6, 1, 4, 1, 99999, 1)
 START = 750
 REPS = 25
 PORTS = 16
+STUDY_PORTS = 64
+WALK_PREFIX = (*PREFIX[:-1], 2)
+WALK_ROWS = 200
 PAIR_VERSIONS = {"A": "0.7.2", "B": "0.7.4"}
 LAUNCH_TIMEOUT = 120
 
@@ -47,6 +52,7 @@ class Report(TypedDict):
     module: str
     affinity: list[int]
     cases: dict[str, Case]
+    diagnostics: dict[str, object]
 
 
 def source_identity(source: Path, version: str) -> Path:
@@ -63,21 +69,29 @@ def source_identity(source: Path, version: str) -> Path:
     return origin / "__init__.py"
 
 
-async def serve(source: Path) -> None:
+async def serve(source: Path, study: bool) -> None:
     from trishul_snmp.responder.server import V2cResponder
     from trishul_snmp.responder.sources import InMemoryObjectSource
     from trishul_snmp.types import IntegerValue
 
     fixture = InMemoryObjectSource()
     fixture.set_objects(((*PREFIX, i), IntegerValue(i)) for i in range(1, 1501))
+    if study:
+        fixture.set_objects(((*WALK_PREFIX, i), IntegerValue(i)) for i in range(1, WALK_ROWS + 1))
+        fixture.set_object((*PREFIX[:-1], 3, 1), IntegerValue(0))
     ports = []
     tasks = []
     async with contextlib.AsyncExitStack() as stack:
-        for _ in range(PORTS):
+        count = STUDY_PORTS if study else PORTS
+        for i in range(count):
+            peer_source = fixture
+            if study and i:
+                peer_source = InMemoryObjectSource()
+                peer_source.set_object((*PREFIX, START), IntegerValue(START + i * 100000))
             responder = V2cResponder(
                 host=HOST,
                 port=0,
-                source=fixture,
+                source=peer_source,
                 communities=(COMMUNITY,),
                 max_response_bytes=4096,
             )
@@ -88,8 +102,8 @@ async def serve(source: Path) -> None:
                 raise RuntimeError(f"unexpected fixture address: {address}")
             ports.append(address[1])
             tasks.append(asyncio.create_task(responder.serve_forever()))
-        if len(set(ports)) != PORTS:
-            raise RuntimeError("the fixture must use 16 distinct loopback endpoints")
+        if len(set(ports)) != count:
+            raise RuntimeError("the fixture must use distinct loopback endpoints")
         source_identity(source, "0.7.4")
         print(json.dumps(ports), flush=True)
         await asyncio.gather(*tasks)
@@ -127,14 +141,28 @@ async def time_network(
             raise ValueError("unexpected number of SNMP responses")
         return [verify_response(response, expected) for response in replies]
 
+    return await time_action(action, verify, samples, 30)
+
+
+async def time_action(
+    action: Callable[[], Awaitable[object]],
+    verify: Callable[[], Awaitable[object]],
+    samples: int,
+    warmups: int,
+) -> Case:
     proof = await verify()
-    durations = []
+    durations: list[int] = []
     if samples:
-        for _ in range(30):
+        for _ in range(warmups):
             await action()
         for _ in range(samples):
             start = time.perf_counter_ns()
-            await action()
+            try:
+                await action()
+            except Exception as exc:
+                raise RuntimeError(
+                    f"sample {len(durations) + 1}/{samples} aborted: {type(exc).__name__}"
+                ) from exc
             durations.append(time.perf_counter_ns() - start)
         if await verify() != proof:
             raise ValueError("network replies changed after timing")
@@ -276,17 +304,164 @@ def builder_cases(version: str, measure: bool) -> dict[str, Case]:
     }
 
 
-def worker(source: Path, side: str, ports: list[int], measure: bool) -> Report:
+def study_fanout(
+    ports: list[int],
+    managers: Sequence[V2cManager],
+    pool: SnmpClientPool,
+    measure: bool,
+    name: str,
+    size: int,
+) -> Callable[[], Awaitable[Case]]:
+    from trishul_snmp.manager.pool import SnmpClientPool
+
+    first = (*PREFIX, START)
+
+    async def pool_get(p: SnmpClientPool) -> Sequence[Response]:
+        return await asyncio.gather(
+            *(p.get(HOST, first, port=n, community=COMMUNITY) for n in ports[:size])
+        )
+
+    async def action() -> Sequence[Response]:
+        if name == "pool_cold":
+            async with SnmpClientPool(retries=0, timeout=2) as cold:
+                return await pool_get(cold)
+        if name == "pool_reused":
+            return await pool_get(pool)
+        return await asyncio.gather(*(m.get(first) for m in managers[:size]))
+
+    async def verify() -> object:
+        replies = await action()
+        if len(replies) != size:
+            raise ValueError(f"unexpected fan-out count: {len(replies)}")
+        return [
+            verify_response(resp, [(first, "integer", START + i * 100000)])
+            for i, resp in enumerate(replies)
+        ]
+
+    async def measure_case() -> Case:
+        return await time_action(action, verify, (128 if size < 16 else 64) * measure, 16)
+
+    return measure_case
+
+
+async def study_network(ports: list[int], measure: bool, rotation: int) -> dict[str, Case]:
+    from trishul_snmp.manager import V2cManager
+    from trishul_snmp.manager.pool import SnmpClientPool
+
+    def client(port: int) -> V2cManager:
+        return V2cManager(host=HOST, port=port, community=COMMUNITY, retries=0, timeout=2)
+
+    async with contextlib.AsyncExitStack() as stack:
+        managers = [await stack.enter_async_context(client(p)) for p in ports]
+        manager = managers[0]
+        pool = await stack.enter_async_context(SnmpClientPool(retries=0, timeout=2))
+        first = (*PREFIX, START)
+        ten = tuple((*PREFIX, i) for i in range(START, START + 10))
+
+        async def get_one() -> Sequence[Response]:
+            return (await manager.get(first),)
+
+        async def get_ten() -> Sequence[Response]:
+            return (await manager.get(*ten),)
+
+        async def bulk() -> Sequence[Response]:
+            return (await manager.get_bulk(first, max_repetitions=REPS),)
+
+        async def walk_proof() -> object:
+            walk = await manager.bulkwalk(WALK_PREFIX, max_repetitions=REPS)
+            rows = [((vb.oid), vb.value.type_name, vb.value.to_display_string()) for vb in walk]
+            if rows != [((*WALK_PREFIX, i), "integer", str(i)) for i in range(1, WALK_ROWS + 1)]:
+                raise ValueError("unexpected BULKWALK rows")
+            return rows
+
+        async def walk_case() -> Case:
+            async def action() -> object:
+                return await manager.bulkwalk(WALK_PREFIX, max_repetitions=REPS)
+
+            return await time_action(action, walk_proof, 72 * measure, 12)
+
+        jobs: list[tuple[str, Callable[[], Awaitable[Case]]]] = [
+            ("get_1", lambda: time_network(get_one, expected_rows([START]), 1, 200 * measure)),
+            (
+                "get_10",
+                lambda: time_network(
+                    get_ten, expected_rows(range(START, START + 10)), 1, 200 * measure
+                ),
+            ),
+            (
+                "getbulk",
+                lambda: time_network(
+                    bulk, expected_rows(range(START + 1, START + REPS + 1)), 1, 200 * measure
+                ),
+            ),
+            ("bulkwalk", walk_case),
+        ]
+        jobs.extend(
+            (f"{mode}_{size}", study_fanout(ports, managers, pool, measure, mode, size))
+            for size in (1, 4, 16, 64)
+            for mode in ("pool_reused", "pool_cold", "managers_reused")
+        )
+        start = rotation % len(jobs)
+        result = {name: await action() for name, action in jobs[start:] + jobs[:start]}
+        if pool.socket_count != 1:
+            raise ValueError(f"expected one pooled IPv4 socket, got {pool.socket_count}")
+        return result
+
+
+def host_snapshot(cpus: Sequence[int]) -> dict[str, object]:
+    def read(path: str) -> str | None:
+        try:
+            return Path(path).read_text().strip()
+        except OSError:
+            return None
+
+    raw = read("/proc/stat") or ""
+    selected = {f"cpu{i}" for i in cpus}
+    return {
+        "loadavg": read("/proc/loadavg"),
+        "cpu_counters": [
+            line for line in raw.splitlines() if line.split()[:1] and line.split()[0] in selected
+        ],
+        "schedstat": read("/proc/self/schedstat"),
+        "cgroup_path": read("/proc/self/cgroup"),
+        "cgroup_cpu_max": read("/sys/fs/cgroup/cpu.max"),
+        "cgroup_cpu_stat": read("/sys/fs/cgroup/cpu.stat"),
+        "thread_siblings": {
+            str(cpu): read(f"/sys/devices/system/cpu/cpu{cpu}/topology/thread_siblings_list")
+            for cpu in cpus
+        },
+    }
+
+
+def worker(source: Path, side: str, ports: list[int], mode: str) -> Report:
     version = PAIR_VERSIONS[side]
     identity = source_identity(source, version)
-    cases = asyncio.run(network_cases(ports, measure))
+    affinity = sorted(os.sched_getaffinity(0))
+    study = mode.startswith("study-")
+    measure = "time" in mode
+    before = host_snapshot(affinity) if study else {}
+    start_wall, start_cpu = time.perf_counter_ns(), time.process_time_ns()
+    if study:
+        cases = asyncio.run(study_network(ports, measure, int(mode.rsplit(":", 1)[1])))
+    else:
+        cases = asyncio.run(network_cases(ports, measure))
     cases.update(builder_cases(version, measure))
     source_identity(source, version)
     return {
         "version": version,
         "module": str(identity),
-        "affinity": sorted(os.sched_getaffinity(0)),
+        "affinity": affinity,
         "cases": cases,
+        "diagnostics": {
+            "before": before,
+            "after": host_snapshot(affinity),
+            "wall_ns": time.perf_counter_ns() - start_wall,
+            "cpu_ns": time.process_time_ns() - start_cpu,
+            "timed_errors": 0,
+            "timed_timeouts": 0,
+        }
+        if study
+        else {},
     }
 
 
@@ -332,12 +507,12 @@ def read_worker(source: Path, side: str, cpu: int, ports: list[int], mode: str) 
     return result
 
 
-def equivalent(left: Report, right: Report) -> None:
+def equivalent(left: Report, right: Report, *, cross_version: bool = True) -> None:
     if left["cases"].keys() != right["cases"].keys():
         raise ValueError("case lists differ")
     for case, info in left["cases"].items():
         same = info["proof"] == right["cases"][case]["proof"]
-        if same == (case == "builder_changed"):
+        if same == (cross_version and case == "builder_changed"):
             raise ValueError(f"unexpected equivalence result for {case}: {same}")
 
 
@@ -350,23 +525,43 @@ def save_run(
     sources: dict[str, Path],
     ports: list[int],
     out: Path,
+    *,
+    control: bool = False,
+    blocks: int | None = None,
+    initial_reverse: bool = False,
 ) -> None:
+    if blocks is None:
+        blocks = int(args.pairs)
     preflight: dict[str, Report] = {}
     for side, source in sources.items():
-        preflight[side] = read_worker(source, side, args.client_cpu, ports, "check")
-    equivalent(preflight["A"], preflight["B"])
+        preflight[side] = read_worker(
+            sources["A"] if control else source,
+            "A" if control else side,
+            args.client_cpu,
+            ports,
+            "study-check:0" if args.study else "check",
+        )
+    equivalent(preflight["A"], preflight["B"], cross_version=not control)
     write_json(out / "preflight.json", preflight)
     summaries: list[dict[str, object]] = []
-    for pair in range(1, args.pairs + 1):
-        order = "AB" if pair % 2 else "BA"
-        pair_rows: dict[str, object] = {"pair": pair, "order": order}
+    for pair in range(1, blocks + 1):
+        order = "AB" if bool(pair % 2) != initial_reverse else "BA"
+        labels = {"A": "X", "B": "Y"} if control else {"A": "A", "B": "B"}
+        pair_rows: dict[str, object] = {"pair": pair, "order": "".join(labels[x] for x in order)}
         for side in order:
-            report = read_worker(sources[side], side, args.client_cpu, ports, "time")
+            report = read_worker(
+                sources["A"] if control else sources[side],
+                "A" if control else side,
+                args.client_cpu,
+                ports,
+                f"study-time:{(pair * 5 + int(initial_reverse)) % 16}" if args.study else "time",
+            )
             for name, result in report["cases"].items():
                 if result["proof"] != preflight[side]["cases"][name]["proof"]:
                     raise ValueError(f"{side} case {name} differs from its preflight")
-            write_json(out / f"{pair:02d}-{side}.json", report)
-            pair_rows[side] = {
+            label = labels[side]
+            write_json(out / f"{pair:02d}-{label}.json", report)
+            pair_rows[label] = {
                 name: {
                     "n": len(ns),
                     "median_us": statistics.median(ns) / 1000,
@@ -389,6 +584,8 @@ def run(args: argparse.Namespace) -> None:
         raise ValueError("provide two distinct allowed logical CPU numbers")
     if args.pairs < 6 or args.pairs % 2:
         raise ValueError("use an even number of pairs, at least six")
+    if args.study and (args.controls < 2 or args.controls % 2):
+        raise ValueError("use at least two A/A control pairs and an even count")
     out = Path(args.out)
     out.mkdir(parents=True)
     write_json(
@@ -403,7 +600,9 @@ def run(args: argparse.Namespace) -> None:
             "pairs": args.pairs,
         },
     )
-    cmd, env = command(sources["B"], args.fixture_cpu, "--fixture")
+    cmd, env = command(
+        sources["B"], args.fixture_cpu, "--fixture-study" if args.study else "--fixture"
+    )
     with subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, text=True) as fixture:
         try:
             if (
@@ -412,7 +611,28 @@ def run(args: argparse.Namespace) -> None:
             ):
                 raise RuntimeError("the loopback fixture did not start before timeout")
             ports = cast("list[int]", json.loads(fixture.stdout.readline()))
-            save_run(args, sources, ports, out)
+            if args.study:
+                write_json(out / "host-start.json", host_snapshot(sorted(cpus)))
+                for name, blocks, control, reverse in (
+                    ("AA", args.controls, True, False),
+                    ("AB1", args.pairs // 2, False, False),
+                    ("AB2", args.pairs // 2, False, True),
+                ):
+                    group = out / name
+                    group.mkdir()
+                    save_run(
+                        args,
+                        sources,
+                        ports,
+                        group,
+                        blocks=blocks,
+                        control=control,
+                        initial_reverse=reverse,
+                    )
+                    print(f"{name} complete", flush=True)
+                write_json(out / "host-end.json", host_snapshot(sorted(cpus)))
+            else:
+                save_run(args, sources, ports, out)
         finally:
             fixture.terminate()
             try:
@@ -420,16 +640,16 @@ def run(args: argparse.Namespace) -> None:
             except subprocess.TimeoutExpired:
                 fixture.kill()
                 fixture.wait()
-    print(out / "summary.json")
+    print(out if args.study else out / "summary.json")
 
 
 def main() -> None:
-    if len(sys.argv) == 3 and sys.argv[1] == "--fixture":
-        asyncio.run(serve(Path(sys.argv[2])))
+    if len(sys.argv) == 3 and sys.argv[1] in {"--fixture", "--fixture-study"}:
+        asyncio.run(serve(Path(sys.argv[2]), sys.argv[1] == "--fixture-study"))
         return
     if len(sys.argv) == 6 and sys.argv[1] == "--worker":
         _, _, side, ports, mode, source = sys.argv
-        print(json.dumps(worker(Path(source), side, json.loads(ports), mode == "time")))
+        print(json.dumps(worker(Path(source), side, json.loads(ports), mode)))
         return
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--baseline", required=True, help="clean v0.7.2 source worktree")
@@ -438,6 +658,10 @@ def main() -> None:
         "--out", required=True, help="new directory for JSON proofs and raw timings"
     )
     parser.add_argument("--pairs", type=int, default=6)
+    parser.add_argument(
+        "--study", action="store_true", help="run the 64-port pool study and A/A controls"
+    )
+    parser.add_argument("--controls", type=int, default=4, help="A/A pairs before the study")
     parser.add_argument("--client-cpu", type=int, required=True)
     parser.add_argument("--fixture-cpu", type=int, required=True)
     run(parser.parse_args())

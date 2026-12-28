@@ -2,7 +2,177 @@
 
 Historical performance measurements comparing `trishul-snmp 0.7.2` against `pysnmp 7.1.32` and Net-SNMP `5.9.3` C CLI tools (`snmpget`, `snmpwalk`, `snmpbulkwalk`).
 
-Start with the [paired 0.7.2 vs 0.7.4 release benchmark](#paired-release-benchmark). For the separate 0.7.3 baseline, see the [paired responder measurements](#paired-073-and-074-candidate-results). The older cross-library comparisons below report OID and value equivalence checks and were not rerun for 0.7.4.
+For pool and fleet behavior, see the [extended 64-endpoint release study](#extended-64-endpoint-release-study). The earlier [paired 0.7.2 vs 0.7.4 release benchmark](#paired-release-benchmark) used 16 endpoints. For the separate 0.7.3 baseline, see the [paired responder measurements](#paired-073-and-074-candidate-results). The older cross-library comparisons below report OID and value equivalence checks and were not rerun for 0.7.4.
+
+---
+
+## Extended 64-endpoint release study
+
+This is a follow-up to the [first paired release benchmark](#paired-release-benchmark),
+not a replacement for it. It compares [tagged v0.7.2](https://github.com/tosumitdhaka/trishul-snmp/commit/2402b901b3899a38f10c09fd8d7163423e63ee30)
+with the [0.7.4 candidate](https://github.com/tosumitdhaka/trishul-snmp/commit/e3fb464e60ee6ee08f3a2bee28eb8942e2d952cb).
+
+**Result:** On this shared VM, the candidate's median paired reused-pool
+batch latency was higher at every fan-out. At 64 endpoints it was **1.63×** the
+v0.7.2 median (pair ratios **0.68–2.17×**), compared with **1.34×** worst
+same-build drift. That warrants checking on a quieter host, but is not
+a stable pool-only regression: the direction reversed in two pairs, and
+the matching set of standalone managers also had higher median ratios at
+16 and 64 endpoints (**2.30× and 2.21×**). At 16 endpoints even the
+same-build pool controls diverged by up to **2.90×**. All 20 workers
+completed **68,480 timed operations** without a timed exception or timeout.
+The experiment also does not reproduce the earlier capped-builder speedup
+consistently; its median ratio **1.08×** is within the **1.37×** same-build
+drift. These are shared-host observations, not release-wide estimates.
+
+**Independent repeat:** A separate invocation used CPU 7 for the client
+and CPU 1 for the same fixture code and repeated one A/A control, then BA
+and AB. The candidate's reused-pool B/A was **1.52× / 1.62×** at 16
+endpoints and **1.70× / 2.84×** at 64 endpoints; corresponding same-build
+Y/X ratios were **1.14×** and **1.09×**. At one endpoint, B/A was **0.95× /
+0.90×**. That repeats the high-fan-out concern, not a regression at every
+load. The client VM CPU reported **26.5–48.3%** steal during those workers,
+so the size of the latency difference is still not established on a quiet
+host.
+
+### Controls and timing
+
+- Both workers use CPython 3.12.16 and the same dependency-free source
+  import procedure from clean pinned Git trees. No wheel-install timings are included.
+  One fixed 0.7.4 fixture process serves 64 distinct IPv4 loopback ports.
+  Each port supplies a distinct GET value so sending all requests to one
+  endpoint would fail validation. Each measurement excludes fixture startup.
+- Client processes use CPU 2 and the fixture CPU 5, two distinct cores in the
+  topology **reported by the VM**. This does not establish placement on
+  distinct physical host cores. The runner records CPU, wall, scheduling and
+  available throttle counters outside timing. Cgroup quotas and throttling
+  counters were unavailable; CI/cloud scheduling was not controlled.
+- First, four same-build control pairs (both workers v0.7.2, labeled X/Y)
+  measure drift at identical code. Then six A/B pairs across two sequential
+  three-pair blocks, AB/BA/AB followed by BA/AB/BA, sharing the same host and
+  fixture invocation. Workload order rotates between pairs but matches
+  within each pair. There is only one timed worker; concurrent UDP requests
+  inside a fan-out are the workload.
+- Reused pool = one opened `SnmpClientPool` transport; reused managers =
+  one open `V2cManager` per endpoint; cold pool = construct/open, one batch,
+  and close, all inside the timed boundary. All do the same one-OID GET on
+  each selected endpoint and await the whole batch. No retries; timeout is
+  2 seconds per request. The driver checks expected OID, integer type,
+  value, error fields and endpoint count around timed batches; a failed
+  timed call aborts the suite instead of entering latency statistics.
+- Samples per worker: 200 each for manager GET 1, GET 10, and GETBULK R25;
+  72 complete 200-OID bulkwalks with R25; 128 batches at fan-outs of 1 and
+  4 or 64 batches at fan-outs of 16 and 64; 800 calls per responder builder
+  case. Untimed warmup: 30 per single-PDU manager case, 12 bulkwalks, 16 per
+  fan-out case, and 100 builder calls. The builder validates the exact
+  bytes and decoded fitting/capped replies; the unequal integer-capped
+  reply is not timed or included in ratios.
+
+The first two numeric columns use the median of the six worker medians and
+the median of the six worker nearest-rank p95s, in µs per whole operation.
+Ratios use matched worker medians, with B/A above 1.00 meaning the candidate
+was slower. The same-build maximum is the worst larger/smaller median ratio
+across four controls. It is a drift check, **not** a confidence interval.
+
+| Workload | v0.7.2 median / p95 (µs) | 0.7.4 median / p95 (µs) | Median B/A (range) | Largest same-build drift |
+|---|---:|---:|---:|---:|
+| Manager GET 1 | 593.9 / 3,171.1 | 1,117.5 / 5,368.8 | 1.69× (1.01–7.76) | 1.43× |
+| Manager GET 10 | 1,415.8 / 5,497.8 | 1,784.5 / 6,663.9 | 1.55× (0.23–5.99) | 1.49× |
+| Manager GETBULK R25 | 1,936.9 / 6,791.7 | 2,509.0 / 11,078.2 | 1.21× (0.46–3.69) | 2.61× |
+| Manager 200-OID bulkwalk | 18,703.9 / 61,374.0 | 23,299.8 / 67,602.8 | 1.23× (0.48–2.78) | 1.57× |
+| Reused pool, 1 endpoint | 723.4 / 3,549.1 | 1,381.3 / 7,274.4 | 1.53× (0.94–4.38) | 4.39× |
+| Cold pool, 1 endpoint | 1,769.0 / 6,672.5 | 1,644.2 / 8,008.3 | 1.09× (0.19–2.02) | 4.69× |
+| Reused standalone managers, 1 endpoint | 594.7 / 4,752.6 | 1,063.8 / 4,602.9 | 1.36× (0.37–1.95) | 2.39× |
+| Reused pool, 4 endpoints | 1,046.2 / 4,389.3 | 1,689.8 / 9,867.1 | 1.28× (0.38–2.08) | 2.50× |
+| Cold pool, 4 endpoints | 1,437.5 / 5,300.6 | 2,098.8 / 7,351.1 | 1.86× (0.19–2.07) | 1.45× |
+| Reused standalone managers, 4 endpoints | 2,213.8 / 9,750.5 | 1,280.4 / 5,194.4 | 1.09× (0.10–1.58) | 1.49× |
+| Reused pool, 16 endpoints | 4,927.4 / 18,317.7 | 5,409.1 / 24,916.4 | 1.43× (0.30–3.44) | 2.90× |
+| Cold pool, 16 endpoints | 4,823.9 / 13,159.8 | 4,956.0 / 12,654.0 | 1.29× (0.36–2.50) | 1.32× |
+| Reused standalone managers, 16 endpoints | 2,445.6 / 6,697.9 | 5,669.2 / 20,322.3 | 2.30× (0.69–2.93) | 1.54× |
+| Reused pool, 64 endpoints | 13,274.2 / 31,692.3 | 18,760.1 / 50,286.6 | 1.63× (0.68–2.17) | 1.34× |
+| Cold pool, 64 endpoints | 15,733.7 / 35,897.2 | 21,948.2 / 58,725.7 | 1.57× (0.29–2.58) | 1.35× |
+| Reused standalone managers, 64 endpoints | 10,078.7 / 34,701.6 | 25,746.3 / 68,909.4 | 2.21× (0.85–4.16) | 1.43× |
+| Responder builder, fitting | 103.9 / 1,164.3 | 106.7 / 1,411.4 | 0.98× (0.92–1.16) | 1.14× |
+| Responder builder, matched cap | 137.4 / 1,052.0 | 151.9 / 1,714.1 | 1.08× (0.82–1.79) | 1.37× |
+
+<details>
+<summary>Pool ratios by launch order and block</summary>
+
+| Pool workload | AB | BA | Block 1 | Block 2 |
+|---|---:|---:|---:|---:|
+| Reused pool, 1 endpoint | 1.55× | 1.51× | 1.51× | 1.55× |
+| Cold pool, 1 endpoint | 0.49× | 1.21× | 0.49× | 1.85× |
+| Reused pool, 4 endpoints | 1.76× | 0.93× | 0.93× | 1.63× |
+| Cold pool, 4 endpoints | 1.93× | 1.79× | 1.79× | 1.93× |
+| Reused pool, 16 endpoints | 0.65× | 1.47× | 0.65× | 2.18× |
+| Cold pool, 16 endpoints | 1.05× | 1.60× | 1.05× | 1.53× |
+| Reused pool, 64 endpoints | 2.01× | 1.61× | 0.95× | 1.66× |
+| Cold pool, 64 endpoints | 2.11× | 1.33× | 0.45× | 1.82× |
+
+</details>
+
+Both packages also passed the study's response proofs after clean, untimed
+wheel installations built with the same CPython and Hatchling 1.33.0.
+The locally built 0.7.2 wheel was byte-for-byte identical to the published
+wheel (SHA-256 `333b8225691d1babfa5dde6aefc46d80781052b9978177e85c7eac7587dedd6d`).
+These checks verify artifact parity, not wheel latency.
+
+### Pool attribution (separate diagnostic)
+
+Unprofiled client process CPU time excludes descheduling, although it still
+depends on CPU frequency and kernel/VM behavior. For 96 warmed batches per
+worker, the 16-endpoint results were:
+
+| Client path (µs CPU per 16-request batch) | v0.7.2 same-build X / Y | AB: v0.7.2 → 0.7.4 | BA: v0.7.2 → 0.7.4 |
+|---|---:|---:|---:|
+| Reused pool | 3,449.9 / 3,697.1 | 2,403.3 → 4,715.7 | 3,347.5 → 4,499.0 |
+| Reused standalone managers | 4,045.7 / 3,220.8 | 1,943.3 → 4,358.3 | 2,427.7 → 4,600.7 |
+
+This supports extra client work at that load in the measured pairs, but it
+is not confined to the pool. The one-endpoint pool differences remained
+within the observed same-build variation. In separate cold-pool probes at
+16 endpoints (64 cycles per worker), median construction/open CPU was
+slightly lower on the candidate in both pairs (169.3 → 154.9 µs and
+175.6 → 168.5 µs). Closing took a little more CPU (93.5 → 113.5 µs and
+101.9 → 112.1 µs); the first exchange took less in both. This does not point
+to setup or teardown as an explanation for the warm-path signal.
+
+**One confirmed source of extra work:** v0.7.2 does not normalize the peer
+IP on this successful path. By [tagged v0.7.3](https://github.com/tosumitdhaka/trishul-snmp/commit/6458689a3c2ac7f6f902d695d03af66d651ec919),
+the pool normalizes both outbound and inbound IP addresses to validate
+the reply address as well as the port. The candidate retains that check.
+In a separate profile of 48 batches × 16 GETs, both v0.7.3 and the
+candidate called the normalizer and Python's IP parser **1,536 times
+each** (two per exchange); v0.7.2 did not. The same earlier change also
+replaced `asyncio.wait_for` with a timer and direct future wait. Profiling
+establishes that additional normalization runs, not that it causes the
+whole latency change. It cannot explain the standalone signal, and it
+was already present in 0.7.3. Keep the peer check when investigating
+optimizations.
+
+A separate client-only codec check used byte-identical GET requests,
+one-row GET replies and 25-row GETBULK replies, alternating release order
+and verifying the decoded objects. It timed nine blocks of 1,000
+operations for each direction. It did **not** establish a codec regression:
+same-build CPU variation reached **6.40×** on one GET case, and the weaker
+bulk decode differences were also inside the same-build variation. The
+cause of the shared manager-and-pool CPU change remains unresolved.
+
+### Reproduce the study
+
+```sh
+work=$(mktemp -d)
+git worktree add --detach "$work/v072" v0.7.2
+git worktree add --detach "$work/v074" e3fb464e60ee6ee08f3a2bee28eb8942e2d952cb
+python3 -B -P -S scripts/benchmark_release_pair.py --study \
+  --baseline "$work/v072" --candidate "$work/v074" \
+  --client-cpu 2 --fixture-cpu 5 --controls 4 --pairs 6 --out "$work/results"
+```
+
+Linux, CPython 3.12 and `taskset` are required. Substitute two CPU numbers
+available on your machine. The output has host snapshots, preflight replies,
+worker proofs and every per-operation duration, with A/A, first release
+block, and second release block in separate directories.
 
 ---
 
