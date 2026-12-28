@@ -6,13 +6,13 @@ import json
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
+
 from tests._bundle_fixtures import (
     _base_module,
     _write_json,
     write_scalar_instance_alias_bundle,
 )
-import pytest
-
 from trishul_snmp import BundleValidationError, load_bundle
 from trishul_snmp.mib import loader
 
