@@ -123,21 +123,20 @@ def test_filtered_scan_retries_without_loading_others(
     assert reads == [target, target]
 
 
-def test_discovery_error_is_retryable_without_caching_an_empty_enum(
+def test_filtered_discovery_retries_the_failed_module(
     lazy_bundle: tuple[MibBundle, list[str]],
 ) -> None:
     bundle, reads = lazy_bundle
     path = bundle.source / f"{MODULES[2]}.json"
     renamed = json.loads(path.read_bytes())
     renamed["module"] = "RENAMED"
-    renamed["objects"]["metric"]["enums"] = {"up": 1}
     path.write_bytes(b"{")
 
     with pytest.raises(BundleValidationError, match="Invalid JSON"):
-        bundle.reverse_enum_map("RENAMED", "metric")
+        bundle.search("", module="RENAMED")
     assert reads == MODULES[:3]
     _write_json(path, renamed)
-    assert bundle.reverse_enum_map("RENAMED", "metric") == {1: "up"}
+    assert [n.name for n in bundle.search("", module="RENAMED")] == ["root", "metric", "alert"]
     assert [n.name for n in bundle.iter_notifications(module="RENAMED")] == ["alert"]
     assert reads == [*MODULES[:3], MODULES[2]]
 
@@ -230,7 +229,7 @@ def test_legacy_filename_manifest_discovers_actual_module(
     assert [node.name for node in scan(lazy, "REAL")] == names
     expected = [
         "REAL.json",
-        "named.json",
+        *([] if named_entry else ["named.json"]),
         "file-01.json",
         "subdirectory/file-01.json",
     ]
@@ -239,9 +238,10 @@ def test_legacy_filename_manifest_discovers_actual_module(
     assert reads == expected
 
     assert list(scan(lazy, "UNKNOWN")) == []
-    assert reads == [*expected, "later.json"]
+    final_reads = [*expected, "later.json", *(["named.json"] if named_entry else [])]
+    assert reads == final_reads
     assert list(scan(lazy, "NAMED")) == list(scan(eager, "NAMED"))
-    assert reads == [*expected, "later.json"]
+    assert reads == final_reads
     assert list(lazy.modules) == list(eager.modules)
 
 
@@ -297,6 +297,8 @@ def test_qualified_lookup_discovers_actual_module(
 
     reads = _watch_module_reads(tmp_path, monkeypatch)
     bundle = load_bundle(tmp_path, lazy=True)
+    if named:
+        assert bundle.resolve_node("UNKNOWN", "metric") is None
     if after_scan:
         assert [n.name for n in bundle.search("", module="DECOY")] == ["metric"]
     assert reads == ([first] if after_scan else [])

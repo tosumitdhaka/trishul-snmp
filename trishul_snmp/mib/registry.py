@@ -149,11 +149,14 @@ class MibRegistry:
         self._module_paths: dict[str, Path] = dict(lazy_modules) if lazy_modules else {}
         manifest = manifest_modules or {}
         self._unloaded_modules = dict.fromkeys(chain(self._module_paths.values(), manifest))
+        self._filename_only_paths = dict.fromkeys(
+            path for path, name in manifest.items() if name is None
+        )
         for path, name in manifest.items():
-            if name is None:
-                self._module_paths.setdefault(path.stem, path)
-            else:
+            if name is not None:
                 self._module_paths[name] = path
+        for path in self._filename_only_paths:
+            self._module_paths.setdefault(path.stem, path)
         self._manifest_order = tuple(self._unloaded_modules)
         self._scan_tail: dict[Path, str] | None = None
         self._module_loader = module_loader
@@ -209,13 +212,13 @@ class MibRegistry:
         return path is not None and self._load_pending_module(path)
 
     def _find_module(self, module: str) -> MibModuleRecord | None:
-        """Prefer the hinted path; only module records establish membership."""
+        """Find a module by its actual name; legacy filename stems are only hints."""
         record = self._modules.get(module)
         if record is not None or not self._unloaded_modules or self._module_loader is None:
             return record
         self._load_module_hint(module)
         if module not in self._modules:
-            for path in tuple(self._unloaded_modules):
+            for path in tuple(self._filename_only_paths):
                 self._load_pending_module(path)
                 if module in self._modules:
                     break
@@ -229,6 +232,7 @@ class MibRegistry:
         if self._scan_tail is not None:
             self._scan_tail[path] = record.module
         del self._unloaded_modules[path]
+        self._filename_only_paths.pop(path, None)
         return True
 
     def _materialize_all(self) -> None:
@@ -281,6 +285,14 @@ class MibRegistry:
             # Keep that order after the prefix established by earlier qualified lookups.
             self._scan_tail = {}
         record = self._find_module(module)
+        if record is None:
+            # A declared name is only a hint, and the legacy filename-only
+            # candidates have already been checked. Verify the remaining files.
+            for path in tuple(self._unloaded_modules):
+                self._load_pending_module(path)
+                record = self._modules.get(module)
+                if record is not None:
+                    break
         if record is not None:
             yield record
 
@@ -345,11 +357,7 @@ class MibRegistry:
         if (
             self._unloaded_modules
             and self._module_loader is not None
-            and (
-                node is None
-                or node.oid != oid
-                or oid not in self._lazy_oid_index
-            )
+            and (node is None or node.oid != oid or oid not in self._lazy_oid_index)
         ):
             # Even a scalar instance can have a deeper, unindexed duplicate (RFCs 2981/2982).
             self._materialize_all()

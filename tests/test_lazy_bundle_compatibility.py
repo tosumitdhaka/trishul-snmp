@@ -11,7 +11,9 @@ from tests._bundle_fixtures import (
     _write_json,
     write_scalar_instance_alias_bundle,
 )
-from trishul_snmp import load_bundle
+import pytest
+
+from trishul_snmp import BundleValidationError, load_bundle
 from trishul_snmp.mib import loader
 
 
@@ -41,7 +43,9 @@ def test_duplicate_disman_instance_raw_lookup(tmp_path: Path) -> None:
     for target, suffix in [(instance, ()), (instance + ".7", (7,))]:
         expected = eager.lookup(target)
         assert (expected.module, expected.symbol, expected.suffix) == (
-            event, "sysUpTimeInstance", suffix,
+            event,
+            "sysUpTimeInstance",
+            suffix,
         )
         for preload in (None, expression, event, parent):
             with patch.object(loader, "_load_module_json", wraps=loader._load_module_json) as read:
@@ -92,9 +96,63 @@ def test_stale_named_manifest_and_apparently_complete_oid_index(tmp_path: Path) 
             query = getattr(lazy, scan)
             assert list(query(*args, module="B")) == expected
             assert [call.args[0].name for call in read.call_args_list] == [
-                "part-1.json", "part-2.json",
+                "part-1.json",
+                "part-2.json",
             ]
             assert list(query(*args, module="B")) == expected
             assert list(query(*args, module="C")) == []
             assert read.call_count == 2
             assert list(lazy.modules) == list(eager.modules)
+
+
+def _write_mixed_manifest(path: Path) -> None:
+    index = {}
+    for arc, (module, filename) in enumerate(
+        [("A", "a.json"), ("B", "other-name.json"), ("C", "c.json")], start=1
+    ):
+        oid = f"1.3.6.1.4.1.99999.{arc}"
+        payload = _base_module(module=module)
+        payload["objects"] = {
+            "metric": {"oid": oid, "object_type": "OBJECT-TYPE", "class": "objecttype"}
+        }
+        _write_json(path / filename, payload)
+        index[oid] = {"module": module, "object": "metric"}
+    _write_json(
+        path / "manifest.json",
+        {
+            "modules": [
+                {"module": "A", "file": "a.json"},
+                "other-name.json",
+                {"module": "C", "file": "c.json"},
+            ]
+        },
+    )
+    _write_json(path / "oid_index.json", {"oids": index})
+
+
+def test_qualified_legacy_discovery_preserves_first_search_result(tmp_path: Path) -> None:
+    _write_mixed_manifest(tmp_path)
+    with patch.object(loader, "_load_module_json", wraps=loader._load_module_json) as read:
+        lazy = load_bundle(tmp_path, lazy=True)
+        assert lazy.resolve("B::metric") == (1, 3, 6, 1, 4, 1, 99999, 2)
+        assert [call.args[0].name for call in read.call_args_list] == ["other-name.json"]
+        assert [node.module for node in lazy.search("", limit=1)] == ["B"]
+        assert [node.module for node in lazy.search("")] == ["B", "A", "C"]
+        assert [call.args[0].name for call in read.call_args_list] == [
+            "other-name.json",
+            "a.json",
+            "c.json",
+        ]
+
+
+def test_qualified_legacy_discovery_does_not_read_broken_named_file(tmp_path: Path) -> None:
+    _write_mixed_manifest(tmp_path)
+    (tmp_path / "a.json").write_bytes(b"{")
+    with patch.object(loader, "_load_module_json", wraps=loader._load_module_json) as read:
+        lazy = load_bundle(tmp_path, lazy=True)
+        assert lazy.resolve("B::metric") == (1, 3, 6, 1, 4, 1, 99999, 2)
+        assert [node.name for node in lazy.search("", module="B")] == ["metric"]
+        assert [call.args[0].name for call in read.call_args_list] == ["other-name.json"]
+        with pytest.raises(BundleValidationError, match="Invalid JSON"):
+            lazy.search("", limit=1)
+        assert [call.args[0].name for call in read.call_args_list] == ["other-name.json", "a.json"]

@@ -49,13 +49,14 @@ If `manifest.json` is present:
 
 - its module inventory is used
 - referenced module files must exist inside the bundle directory
-- for a lazy module-filtered scan or qualified lookup, an accurate manifest
-  name directs the reader to one file. Filename stems in legacy manifests are
-  hints too. If the hint misses or the file declares another name, the reader
-  searches unread files in manifest order until it finds the actual module.
-  A cold miss can read every file, even when all manifest entries have names:
-  neither sidecar proves which module a file contains. After a successful hit
-  or an exhaustive miss, repeating it reads no additional module files.
+- for lazy module-filtered iteration and search, an accurate manifest name
+  directs the reader to one file. The reader first tries the name hint (a
+  filename stem for a legacy unnamed entry), then searches pending unnamed
+  files. If those do not find the module, it checks unread named files in
+  manifest order until it finds the actual module. A cold filtered miss can
+  read every file: neither sidecar proves which module a file contains.
+  After a successful filtered hit or an exhaustive miss, repeating it reads
+  no additional module files.
 
 If `manifest.json` is absent:
 
