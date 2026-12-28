@@ -1,12 +1,12 @@
 # Benchmarks
 
-Verified performance measurements comparing `trishul-snmp 0.7.2` against `pysnmp 7.1.32` (latest PyPI) and Net-SNMP `5.9.3` C CLI tools (`snmpget`, `snmpwalk`, `snmpbulkwalk`).
+Historical performance measurements comparing `trishul-snmp 0.7.2` against `pysnmp 7.1.32` and Net-SNMP `5.9.3` C CLI tools (`snmpget`, `snmpwalk`, `snmpbulkwalk`).
 
-Every timed workload verifies exact OID and value equivalence across all compared implementations before measurement begins.
+The historical comparisons below report OID and value equivalence checks. For a workload you can run directly from this checkout, see the [responder byte-path benchmark](#responder-byte-path-benchmark).
 
 ---
 
-## Environment & Methodology
+## Historical Environment & Methodology
 
 - **Packages:** `trishul-snmp 0.7.2` (`trishul-snmp[v3]`), `pysnmp 7.1.32`, `pyasn1 0.6.5`, `cryptography 51.0.1`, Net-SNMP `5.9.3`
 - **Runtime:** CPython `3.11.2`, isolated virtualenv (no external `PYTHONPATH`)
@@ -46,12 +46,22 @@ All hot workloads reuse an open client/engine (`V2cManager` / `V3Manager` / `Snm
 | v2c `GET` 1 OID (cold setup+call) | **0.295** / 0.700 | **3,391** | 50.321 / 59.632 | **170.6×** |
 | v2c `GET` 10 OIDs in 1 PDU (hot) | **0.219** / 0.266 | **4,573** | 1.961 / 2.222 | **8.97×** |
 | v2c `GET` 16 concurrent (`asyncio.gather`) | **0.925** / 1.024 | **17,300 req/s** | 7.948 / 8.503 *(2,013 req/s)* | **8.59×** |
-| v2c **16-host fleet (`SnmpClientPool`, 1 sock)** | **0.873** / 0.966 | **18,321 req/s** | 8.022 / 8.296 *(1,995 req/s)* | **9.19×** |
+| v2c **16-host fleet (`SnmpClientPool`, 1 sock; historical)** | **0.873** / 0.966 | **18,321 req/s** | 8.022 / 8.296 *(1,995 req/s)* | **9.19×** |
 | v2c `GETBULK` (`max_rep=25`, hot) | **0.251** / 0.266 | **3,978** | 1.881 / 2.002 | **7.48×** |
 | v2c `bulkwalk` 200 OIDs (`-Cr25`, hot) | **2.384** / 2.652 | **419** | 18.618 / 19.479 | **7.81×** |
 | v2c `walk` (`GETNEXT`) 200 OIDs (hot) | **22.582** / 23.586 | **44.3** | 124.634 / 139.006 | **5.52×** |
 | v3 `authPriv` `GET` (cold: disc + KDF) | **3.304** / 3.636 | **303** | 62.063 / 78.370 | **18.79×** |
 | v3 `authPriv` `GET` (warm: cached keys) | **0.997** / 1.149 | **1,003** | 1.921 / 2.171 | **1.93×** |
+
+### Historical fleet comparisons
+
+The [README](../README.md#performance--benchmarks) reports **4.6×** (8,144 vs
+1,783 requests/s). The 16-host row above reports **9.19×** (18,321 vs 1,995
+requests/s). They are separate historical measurements, not two summaries of
+the same run. Neither paired comparison is reproducible from the checked-in
+harness. The `loopback_conc16_get` case sends 16 concurrent requests to **one**
+endpoint using trishul-snmp only; it is not a substitute for a 16-host run
+against both clients.
 
 ---
 
@@ -69,7 +79,50 @@ Each measurement spawns a fresh OS subprocess against the separate-process 1,000
 
 ---
 
+## Responder byte-path benchmark
+
+From the repository root:
+
+```sh
+PYTHONPATH=. python3 scripts/benchmark_hotpaths.py --responder-only
+```
+
+This in-process test measures `V2cResponder._build_response_bytes`, the builder
+whose output the UDP responder sends. It starts with a decoded request, so
+socket I/O, request decoding and community filtering are outside the timing.
+The harness does not encode the returned bytes a second time. GETBULK uses the
+same request and 1,500-row integer source in both cases: start after row 750
+and request 25 successors. Only the response byte limit changes.
+
+Before timing, the harness compares the decoded reply and its wire bytes with
+the expected response, including the ordered OIDs, values, request ID and error
+fields. For a capped reply it also verifies that adding the next row would
+exceed the byte limit.
+
+Each case runs five times in one process: one warmup, then 200 individually
+timed calls per run. Median and nearest-rank p95 are per-call latencies, not
+percentiles of batch averages. Peak memory is the `tracemalloc` peak for one
+separate, untimed call per run; it excludes fixture setup and is not process RSS.
+The command emits JSON with every run and the verified reply sizes.
+
+Example on CPython 3.12.16, Linux 6.18.64 x86_64, AMD EPYC 7763 virtualized
+host, with responder code at `c0ad9a1`. Each cell is **median µs / p95 µs /
+peak bytes**. The long tails on this shared host are part of the sample; these
+are not release thresholds or network latency estimates.
+
+| Run | GET, 4,096 B limit (1 row, 45 B) | GETBULK, 4,096 B limit (25 rows, 507 B) | GETBULK, 484 B limit (23 rows, 469 B) |
+|---:|---:|---:|---:|
+| 1 | 9.34 / 24.88 / 722 | 191.59 / 384.20 / 3,309 | 733.10 / 6,657.40 / 5,313 |
+| 2 | 8.70 / 14.58 / 722 | 188.34 / 434.56 / 3,309 | 693.83 / 2,299.68 / 5,313 |
+| 3 | 8.69 / 38.65 / 722 | 189.65 / 348.10 / 3,309 | 1,054.70 / 8,812.07 / 5,313 |
+| 4 | 8.29 / 18.15 / 722 | 196.13 / 540.99 / 3,309 | 2,361.03 / 21,813.65 / 5,313 |
+| 5 | 16.99 / 57.87 / 722 | 190.13 / 370.14 / 3,309 | 1,547.21 / 22,230.25 / 5,313 |
+
+---
+
 ## `v0.7.1` → `v0.7.2` Hot-Path & Lazy MIB Gains
+
+The responder rows below use the historical harness, not the byte-path benchmark above. Do not use those rows as a before/after baseline for the corrected measurement.
 
 Measured with `PYTHONPATH=. python3 scripts/benchmark_hotpaths.py` on CPython `3.11.2` (`x86_64`) before and after the four `v0.7.2` upgrades (inlined 7-bit OID fast paths + flat `bytearray` PDU/message buffers, single-pass lazy `VarBind` + walk `_request_oids` fast path, shared-socket `SnmpClientPool`, and lazy MIB loading + string interning):
 
@@ -111,6 +164,6 @@ Notes:
 ## Honest Engineering Notes
 
 - **Where Net-SNMP C tools win:** For one-shot shell commands (`snmpget`, `snmpwalk`, `snmpbulkwalk`), compiled C binaries finish in 1.5–17.1 ms because they pay zero CPython interpreter startup or `asyncio` import cost. `tsnmp get` (85.1 ms) and `tsnmp bulkwalk` of 200 OIDs (94.2 ms) take almost the same wall time: ~78 ms is Python + `asyncio` + manager import, while the SNMP wire exchange itself takes < 3 ms. For tight bash loops, Net-SNMP C tools remain the right choice.
-- **Where `trishul-snmp` wins:** Inside any long-lived Python process (async pollers, telemetry collectors, FastAPI/asyncio services, test harnesses, or simulators), `trishul-snmp` avoids per-call engine initialization overhead, multiplexes concurrent requests and multi-host fleets (`SnmpClientPool`) over a single `DatagramProtocol` socket (`O(1)` FDs), and uses a flat-buffer BER/ASN.1 codec—delivering **5.3× to 9.2×** higher hot v2c throughput (**18,321 req/s** across 16 hosts), **18.8×** faster cold v3 `authPriv`, and **37.7% lower** OS RSS than `pysnmp 7.1.32`.
+- **Where `trishul-snmp` wins:** Inside any long-lived Python process (async pollers, telemetry collectors, FastAPI/asyncio services, test harnesses, or simulators), `trishul-snmp` avoids per-call engine initialization overhead, multiplexes concurrent requests and multi-host fleets (`SnmpClientPool`) over a single `DatagramProtocol` socket (`O(1)` FDs), and uses a flat-buffer BER/ASN.1 codec—delivering **5.3× to 9.2×** higher hot v2c throughput in the historical comparison (**18,321 req/s** across 16 hosts), **18.8×** faster cold v3 `authPriv`, and **37.7% lower** OS RSS than `pysnmp 7.1.32`.
 - **Where `pysnmp` wins:** `pysnmp` has a much broader legacy feature set, including on-the-fly SMIv1/SMIv2 MIB compilation via `pysmi`, a full SNMPv3 command responder/agent engine with VACM, AgentX support, and decades of workarounds for obscure legacy devices. `trishul-snmp` intentionally separates MIB compilation into `trishul-smi` (`tsmi`) and focuses on a fast, strictly typed async runtime.
-- **Reproducing locally:** Run the repo's in-tree microbenchmarks with `python3 scripts/benchmark_hotpaths.py` (no external responder required) or live `snmpd` benchmarks with `python3 scripts/benchmark_snmpd.py`.
+- **Reproducing locally:** Run the repo's in-tree microbenchmarks with `PYTHONPATH=. python3 scripts/benchmark_hotpaths.py` (no external responder required; use `--responder-only` for the offline v2c builder) or live `snmpd` benchmarks with `python3 scripts/benchmark_snmpd.py`.

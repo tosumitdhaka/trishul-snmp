@@ -60,7 +60,7 @@ The async managers support read operations (`get`, `get_next`, `get_bulk`, `walk
 | **Core dependencies** | **None** (optional `cryptography>=40` for v3 `authPriv`) | `pyasn1`, `pysmi`, `cryptography` | System `libsnmp` + C compiler |
 | **Async fleet polling** | **1 shared UDP socket** (`SnmpClientPool`, `O(1)` FDs) | Shared `SnmpEngine` (`pyasn1` overhead) | Sync / thread-pool only |
 | **Hot v2c `GET` / `bulkwalk` (200 OIDs)** | **0.14 ms** / **2.81 ms** | 0.60 ms / 17.6 ms | Fast, but blocking |
-| **16 loopback endpoints (concurrent)** | **8,144 req/s** (**4.6× faster**) | 1,783 req/s | Requires threading |
+| **16 loopback endpoints ([historical](docs/benchmarks.md#historical-fleet-comparisons))** | **8,144 req/s** (**4.6× faster**) | 1,783 req/s | Requires threading |
 | **Cold `import` / heap** | **18.9 ms** (0.66 MiB, PEP 562 lazy) | 191.2 ms (18.3 MiB) | Fast, platform-specific wheels |
 | **Typing & static analysis** | **PEP 561 [`py.typed`](trishul_snmp/py.typed)**, `mypy --strict` clean | Partial | Minimal |
 | **MIB enrichment** | Optional pre-compiled JSON (`trishul-smi`), lazy load | Runtime SMI compiler | System Net-SNMP MIB dirs |
@@ -216,8 +216,10 @@ Apples-to-apples Python comparison across **pre-sprint `trishul-snmp v0.6.2`** (
 | SNMPv2c GET (1 OID, hot) | 0.18 ms | **0.14 ms** | 0.60 ms | **1.3×** | **4.4×** |
 | SNMPv2c GET (10 OIDs / PDU, hot) | 0.39 ms | **0.24 ms** | 1.24 ms | **1.6×** | **5.1×** |
 | SNMPv2c GET (16 concurrent) | 6.65 ms | **2.00 ms** | 8.73 ms | **3.3×** | **4.4×** |
-| 16-Endpoint Pool (`SnmpClientPool`, 1 socket) | — | **1.97 ms** | 8.98 ms | New | **4.6×** |
+| Historical 16-endpoint pool (`SnmpClientPool`, 1 socket) | — | **1.97 ms** | 8.98 ms | New | **4.6×** |
 | SNMPv2c `bulkwalk` (200 OIDs, hot) | 8.48 ms | **2.81 ms** | 17.6 ms | **3.0×** | **6.3×** |
+
+The **4.6× fleet speedup** in this table and the **9.19×** in [Benchmarks](docs/benchmarks.md#historical-fleet-comparisons) come from separate historical runs. The checked-in scripts do not reproduce either paired 16-host comparison.
 
 *Notes:* Peak `tracemalloc` heap on cold import is **0.66 MiB** in `v0.7.2` vs 7.57 MiB in `v0.6.2` (11.5× lower) and 18.31 MiB in `pysnmp` (27.7× lower). Current `v0.7.2` throughputs: 7,282 ops/s (1-OID GET), 4,145 ops/s (10-OID GET), 7,987 req/s (16 concurrent `asyncio.gather`), 8,144 req/s (16-endpoint `SnmpClientPool`), and 356 walks/s (`bulkwalk`, `max_rep=25`).
 

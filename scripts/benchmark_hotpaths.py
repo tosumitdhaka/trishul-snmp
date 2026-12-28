@@ -7,11 +7,16 @@ responder GET/GETBULK throughput, and loopback UDP sequential vs. concurrent GET
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 import contextlib
 import json
+import math
+import statistics
 import sys
 import time
+import tracemalloc
+from dataclasses import replace
 from typing import Any
 
 from trishul_snmp.manager import V2cManager
@@ -20,7 +25,7 @@ from trishul_snmp.mib.registry import MibRegistry
 from trishul_snmp.responder.server import V2cResponder
 from trishul_snmp.responder.sources import InMemoryObjectSource
 from trishul_snmp.security.usm import AuthProtocol, PrivProtocol, UsmModel, UsmUser
-from trishul_snmp.types import IntegerValue, OctetStringValue
+from trishul_snmp.types import NULL_VALUE, IntegerValue, OctetStringValue
 from trishul_snmp.wire.message import (
     SNMP_V2C_VERSION,
     SnmpMessage,
@@ -151,54 +156,101 @@ def _bench_mib_registry() -> dict[str, dict[str, float]]:
     }
 
 
-def _bench_responder() -> dict[str, dict[str, float]]:
+def _bench_reply(
+    responder: V2cResponder,
+    request: SnmpMessage,
+    full_reply: SnmpMessage,
+    byte_limit: int,
+    *,
+    capped: bool = False,
+) -> dict[str, Any]:
+    # Check the known OIDs, values, order and envelope before starting the clock.
+    # For a capped reply the next varbind must actually take it over the limit.
+    build = responder._build_response_bytes
+    raw = build(request)
+    if raw is None or len(raw) > byte_limit:
+        raise ValueError("responder dropped the request or exceeded the byte limit")
+    reply = decode_message(raw)
+    count = len(reply.pdu.varbinds)
+    rows = full_reply.pdu.varbinds
+    if capped:
+        if not 0 < count < len(rows):
+            raise ValueError("expected a nonempty truncated reply")
+        longer = replace(full_reply, pdu=replace(full_reply.pdu, varbinds=rows[: count + 1]))
+        if len(encode_message(longer)) <= byte_limit:
+            raise ValueError("another varbind fits in the capped reply")
+    elif count != len(rows):
+        raise ValueError("expected the complete reply")
+    expected = replace(full_reply, pdu=replace(full_reply.pdu, varbinds=rows[:count]))
+    if reply != expected or raw != encode_message(expected):
+        raise ValueError("responder reply does not match the expected wire bytes")
+
+    runs = []
+    samples_per_run = 200
+    for _ in range(5):
+        build(request)  # warmup
+        samples = []
+        for _ in range(samples_per_run):
+            start = time.perf_counter_ns()
+            build(request)
+            samples.append(time.perf_counter_ns() - start)
+        samples.sort()
+
+        # Trace a separate warmed call, excluding setup and timing samples.
+        tracemalloc.start()
+        try:
+            build(request)
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+        runs.append(
+            {
+                "median_us": round(statistics.median(samples) / 1_000, 2),
+                "p95_us": round(samples[math.ceil(0.95 * len(samples)) - 1] / 1_000, 2),
+                "peak_bytes": peak,
+            }
+        )
+    return {
+        "byte_limit": byte_limit,
+        "reply_bytes": len(raw),
+        "reply_varbinds": count,
+        "samples_per_run": samples_per_run,
+        "runs": runs,
+    }
+
+
+def _bench_responder() -> dict[str, Any]:
     source = InMemoryObjectSource()
-    entries = {(1, 3, 6, 1, 4, 1, 99999, 1, i): IntegerValue(i) for i in range(1, 1_501)}
+    prefix = (1, 3, 6, 1, 4, 1, 99999, 1)
+    entries = {(*prefix, i): IntegerValue(i) for i in range(1, 1_501)}
     t0 = time.perf_counter()
     source.set_objects(entries.items())
     load_elapsed = time.perf_counter() - t0
 
-    responder = V2cResponder(source=source, communities=("public",))
-    get_pdu = Pdu(
-        pdu_type=PduType.GET,
-        request_id=1,
-        error_status=0,
-        error_index=0,
-        varbinds=(RawVarBind((1, 3, 6, 1, 4, 1, 99999, 1, 750), IntegerValue(0)),),
+    fitting_limit, capped_limit = 4096, 484
+    fitting = V2cResponder(source=source, communities=("public",), max_response_bytes=fitting_limit)
+    capped = V2cResponder(source=source, communities=("public",), max_response_bytes=capped_limit)
+    oid = (*prefix, 750)
+    get_pdu = Pdu(PduType.GET, 1, 0, 0, (RawVarBind(oid, NULL_VALUE),))
+    get_msg = SnmpMessage(SNMP_V2C_VERSION, "public", get_pdu)
+    bulk_msg = replace(get_msg, pdu=replace(get_pdu, pdu_type=PduType.GET_BULK, error_index=25))
+    get_reply = replace(
+        get_msg,
+        pdu=replace(get_pdu, pdu_type=PduType.RESPONSE, varbinds=(RawVarBind(oid, entries[oid]),)),
     )
-    get_msg = SnmpMessage(version=SNMP_V2C_VERSION, community="public", pdu=get_pdu)
-    bulk_pdu = Pdu(
-        pdu_type=PduType.GET_BULK,
-        request_id=2,
-        error_status=0,
-        error_index=25,
-        varbinds=(RawVarBind((1, 3, 6, 1, 4, 1, 99999, 1, 1), IntegerValue(0)),),
-    )
-    bulk_msg = SnmpMessage(version=SNMP_V2C_VERSION, community="public", pdu=bulk_pdu)
+    bulk_rows = tuple(RawVarBind((*prefix, i), IntegerValue(i)) for i in range(751, 776))
+    bulk_reply = replace(get_reply, pdu=replace(get_reply.pdu, varbinds=bulk_rows))
 
     return {
         "responder_bulk_load_1500": {
             "us_per_op": round(load_elapsed * 1_000_000, 2),
             "ops_per_sec": round(1.0 / load_elapsed, 1),
         },
-        "responder_lookup_exact": _bench(
-            lambda: source.lookup_exact((1, 3, 6, 1, 4, 1, 99999, 1, 750)), 20_000
-        ),
-        "responder_get_1vb": _bench(
-            lambda: (
-                encode_message(resp)
-                if (resp := responder._build_response_message(get_msg)) is not None
-                else b""
-            ),
-            5_000,
-        ),
-        "responder_getbulk_r25": _bench(
-            lambda: (
-                encode_message(resp)
-                if (resp := responder._build_response_message(bulk_msg)) is not None
-                else b""
-            ),
-            1_000,
+        "responder_lookup_exact": _bench(lambda: source.lookup_exact(oid), 20_000),
+        "responder_get_1vb_fit": _bench_reply(fitting, get_msg, get_reply, fitting_limit),
+        "responder_getbulk_r25_fit": _bench_reply(fitting, bulk_msg, bulk_reply, fitting_limit),
+        "responder_getbulk_r25_capped": _bench_reply(
+            capped, bulk_msg, bulk_reply, capped_limit, capped=True
         ),
     }
 
@@ -249,14 +301,20 @@ async def _bench_async_loopback() -> dict[str, dict[str, float]]:
 
 
 def main() -> int:
-    results: dict[str, Any] = {
-        "python": sys.version.split()[0],
-        "wire_v2c": _bench_wire_v2c(),
-        "wire_v3": _bench_wire_v3(),
-        "mib": _bench_mib_registry(),
-        "responder": _bench_responder(),
-        "async_loopback": asyncio.run(_bench_async_loopback()),
-    }
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--responder-only", action="store_true", help="run without UDP or SNMPv3")
+    args = parser.parse_args()
+    results: dict[str, Any] = {"python": sys.version.split()[0]}
+    if args.responder_only:
+        results["responder"] = _bench_responder()
+    else:
+        results.update(
+            wire_v2c=_bench_wire_v2c(),
+            wire_v3=_bench_wire_v3(),
+            mib=_bench_mib_registry(),
+            responder=_bench_responder(),
+            async_loopback=asyncio.run(_bench_async_loopback()),
+        )
     print(json.dumps(results, indent=2))
     return 0
 
