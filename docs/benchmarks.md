@@ -149,8 +149,9 @@ release ran first versus when it ran after the numerator (three each).
 
 **Independent repeat:** Same installed wheels, a different VM core pair
 (client 8, fixture 7), one A/A control, then ABC and CBA for a smaller
-subset. The matched capped builder C/B was **0.48× and 0.41×** for both
-wall time and worker CPU (A/A about **1.00×**); traced heap was identical
+subset. The matched capped builder C/B wall ratios were **0.48× and 0.40×**;
+worker CPU ratios were **0.48× and 0.41×** (A/A about **1.00×** on both clocks).
+Traced heap was identical
 to the primary study. The pool comparison changed direction: C/B at 16
 endpoints was **1.70× then 0.54×**; at 64 it was **0.85× then 1.52×**.
 The repeat reported **30–57%** VM vCPU steal, so it corroborates the builder
