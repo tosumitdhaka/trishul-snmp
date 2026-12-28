@@ -6,6 +6,7 @@ from collections.abc import AsyncIterator, Sequence
 from types import TracebackType
 from typing import TypeVar
 
+from trishul_snmp.manager._v1_bulk import emulate_v1_bulk
 from trishul_snmp.manager.operations import (
     build_request_varbinds,
     normalize_targets,
@@ -13,20 +14,11 @@ from trishul_snmp.manager.operations import (
 )
 from trishul_snmp.manager.walk import iter_walk_subtree
 from trishul_snmp.mib.bundle import MibBundle
-from trishul_snmp.mib.render import enrich_varbinds
 from trishul_snmp.security.community import CommunityModel
 from trishul_snmp.security.model import SecurityModel
 from trishul_snmp.security.usm import UsmUser
 from trishul_snmp.session import SnmpSession
-from trishul_snmp.types import (
-    END_OF_MIB_VIEW_VALUE,
-    OID,
-    EndOfMibViewValue,
-    ErrorStatus,
-    Response,
-    SnmpValueType,
-    VarBind,
-)
+from trishul_snmp.types import OID, Response, SnmpValueType, VarBind
 from trishul_snmp.wire.pdu import PduType, RawVarBind
 
 _TManager = TypeVar("_TManager", bound="SnmpManager")
@@ -284,78 +276,6 @@ class V1Manager(SnmpManager):
             max_datagram_size=max_datagram_size,
         )
 
-    def _synthetic_eomv(self, oid: OID) -> VarBind:
-        return enrich_varbinds(
-            self._session.bundle,
-            (VarBind(oid=oid, value=END_OF_MIB_VIEW_VALUE),),
-        )[0]
-
-    async def _v1_bulk_non_repeaters(
-        self,
-        oids: tuple[OID, ...],
-        collected: list[VarBind],
-    ) -> tuple[int, Response | None]:
-        last_request_id = 0
-        for target_idx, oid in enumerate(oids):
-            response = await self.get_next(oid)
-            last_request_id = response.request_id
-            if response.error_status is not ErrorStatus.NO_ERROR:
-                if response.error_status is ErrorStatus.NO_SUCH_NAME:
-                    collected.append(self._synthetic_eomv(oid))
-                    continue
-                return last_request_id, Response(
-                    request_id=last_request_id,
-                    error_status=response.error_status,
-                    error_index=target_idx + 1,
-                    varbinds=tuple(collected),
-                )
-            if not response.varbinds:
-                continue
-            varbind = response.varbinds[0]
-            if not isinstance(varbind.value, EndOfMibViewValue) and varbind.oid <= oid:
-                collected.append(self._synthetic_eomv(oid))
-                continue
-            collected.append(varbind)
-        return last_request_id, None
-
-    async def _v1_bulk_fallback_columns(
-        self,
-        active: list[tuple[int, OID]],
-        current: list[OID | None],
-        collected: list[VarBind],
-        *,
-        split: int,
-        last_request_id: int,
-    ) -> tuple[int, Response | None]:
-        for col_idx, col_oid in active:
-            single = await self.get_next(col_oid)
-            last_request_id = single.request_id
-            if single.error_status is not ErrorStatus.NO_ERROR:
-                if single.error_status is ErrorStatus.NO_SUCH_NAME:
-                    collected.append(self._synthetic_eomv(col_oid))
-                    current[col_idx] = None
-                    continue
-                return last_request_id, Response(
-                    request_id=last_request_id,
-                    error_status=single.error_status,
-                    error_index=split + col_idx + 1,
-                    varbinds=tuple(collected),
-                )
-            if not single.varbinds:
-                current[col_idx] = None
-                continue
-            varbind = single.varbinds[0]
-            if isinstance(varbind.value, EndOfMibViewValue):
-                collected.append(varbind)
-                current[col_idx] = None
-            elif varbind.oid <= col_oid:
-                collected.append(self._synthetic_eomv(col_oid))
-                current[col_idx] = None
-            else:
-                collected.append(varbind)
-                current[col_idx] = varbind.oid
-        return last_request_id, None
-
     async def get_bulk(
         self,
         *targets: str | Sequence[int],
@@ -369,75 +289,12 @@ class V1Manager(SnmpManager):
             raise ValueError("max_repetitions cannot be negative")
 
         oids = normalize_targets(targets, bundle=self._session.bundle)
-        split = min(non_repeaters, len(oids))
-        collected: list[VarBind] = []
-
-        last_request_id, err = await self._v1_bulk_non_repeaters(oids[:split], collected)
-        if err is not None:
-            return err
-
-        current: list[OID | None] = list(oids[split:])
-        for _ in range(max_repetitions):
-            active = [
-                (col_idx, col_oid) for col_idx, col_oid in enumerate(current) if col_oid is not None
-            ]
-            if not active:
-                break
-
-            response = await self.get_next(*(col_oid for _, col_oid in active))
-            last_request_id = response.request_id
-
-            if response.error_status is ErrorStatus.NO_ERROR and len(response.varbinds) == len(
-                active
-            ):
-                for (col_idx, col_oid), varbind in zip(active, response.varbinds, strict=True):
-                    if isinstance(varbind.value, EndOfMibViewValue):
-                        collected.append(varbind)
-                        current[col_idx] = None
-                    elif varbind.oid <= col_oid:
-                        collected.append(self._synthetic_eomv(col_oid))
-                        current[col_idx] = None
-                    else:
-                        collected.append(varbind)
-                        current[col_idx] = varbind.oid
-                continue
-
-            if response.error_status not in (ErrorStatus.NO_ERROR, ErrorStatus.NO_SUCH_NAME) and (
-                not (response.error_status is ErrorStatus.TOO_BIG and len(active) > 1)
-            ):
-                if 1 <= response.error_index <= len(active):
-                    caller_index = split + active[response.error_index - 1][0] + 1
-                else:
-                    caller_index = 0
-                return Response(
-                    request_id=last_request_id,
-                    error_status=response.error_status,
-                    error_index=caller_index,
-                    varbinds=tuple(collected),
-                )
-
-            if len(active) == 1:
-                col_idx, col_oid = active[0]
-                if response.error_status is ErrorStatus.NO_SUCH_NAME:
-                    collected.append(self._synthetic_eomv(col_oid))
-                current[col_idx] = None
-                continue
-
-            last_request_id, err = await self._v1_bulk_fallback_columns(
-                active,
-                current,
-                collected,
-                split=split,
-                last_request_id=last_request_id,
-            )
-            if err is not None:
-                return err
-
-        return Response(
-            request_id=last_request_id,
-            error_status=ErrorStatus.NO_ERROR,
-            error_index=0,
-            varbinds=tuple(collected),
+        return await emulate_v1_bulk(
+            self.get_next,
+            oids,
+            non_repeaters=non_repeaters,
+            max_repetitions=max_repetitions,
+            bundle=self._session.bundle,
         )
 
     async def iter_walk(
