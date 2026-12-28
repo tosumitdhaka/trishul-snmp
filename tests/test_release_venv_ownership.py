@@ -19,9 +19,9 @@ class TestReleaseVenvOwnership(unittest.TestCase):
     def setUp(self) -> None:
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name)
+        self.root = Path(temp.name).resolve()
         # Keep every directory these tests create under the test's private root.
-        temp_root = patch.object(tempfile, "tempdir", temp.name)
+        temp_root = patch.object(tempfile, "tempdir", str(self.root))
         temp_root.start()
         self.addCleanup(temp_root.stop)
 
@@ -73,6 +73,20 @@ class TestReleaseVenvOwnership(unittest.TestCase):
             build.assert_not_called()
         assert sentinel.read_text(encoding="utf-8") == "keep"
 
+    def test_populated_default_venv_in_caller_work_dir_is_not_touched(self) -> None:
+        destination = self.root / "venv"
+        destination.mkdir()
+        sentinel = destination / "sentinel"
+        sentinel.touch()
+        with patch.object(shutil, "rmtree") as remove, patch.object(venv, "EnvBuilder") as build:
+            code, error = self.ecosystem("--work-dir", str(self.root))
+            assert code == 1
+            assert "new or empty directory" in error
+            remove.assert_not_called()
+            build.assert_not_called()
+        assert sentinel.is_file()
+        assert not (self.root / "worker-config.json").exists()
+
     def test_fresh_explicit_venvs_are_retained(self) -> None:
         wheel = self.root / "wheel"
         validator = self.root / "validator"
@@ -91,3 +105,59 @@ class TestReleaseVenvOwnership(unittest.TestCase):
             code, _ = self.ecosystem()
             assert code == 0
             assert not list(self.root.iterdir())
+
+    def make_symlink(self, alias: Path, target: Path) -> None:
+        try:
+            alias.symlink_to(target, target_is_directory=True)
+        except (NotImplementedError, OSError) as exc:
+            self.skipTest(f"directory symlinks unavailable: {exc}")
+
+    def assert_unsafe_paths_rejected(self, path: Path, detail: str) -> None:
+        with patch.object(shutil, "rmtree") as remove, patch.object(venv, "EnvBuilder") as build:
+            assert detail in self.wheel("--wheel-test-venv", str(path))
+            code, error = self.ecosystem("--work-dir", str(self.root), "--venv-dir", str(path))
+            assert code == 1
+            assert detail in error
+            code, error = self.ecosystem("--work-dir", str(path))
+            assert code == 1
+            assert detail in error
+            remove.assert_not_called()
+            build.assert_not_called()
+
+    def test_rejects_symlinked_paths_before_any_writes(self) -> None:
+        target = self.root / "caller-data"
+        target.mkdir()
+        alias = self.root / "alias"
+        self.make_symlink(alias, target)
+        for path in (alias, alias / "new-child"):
+            with self.subTest(path=path):
+                self.assert_unsafe_paths_rejected(path, "must not contain symlinks")
+        assert alias.is_symlink()
+        assert not list(target.iterdir())
+
+    def test_rejects_parent_traversal_before_normalization(self) -> None:
+        intermediate = self.root / "intermediate"
+        intermediate.mkdir()
+        destination = self.root / "would-create"
+        self.assert_unsafe_paths_rejected(
+            intermediate / ".." / destination.name, "must not contain '..'"
+        )
+        assert list(self.root.iterdir()) == [intermediate]
+        assert not list(intermediate.iterdir())
+
+    def test_owned_temporary_paths_accept_aliased_system_temp(self) -> None:
+        target = self.root / "system-temp"
+        target.mkdir()
+        sentinel = target / "sentinel"
+        sentinel.touch()
+        alias = self.root / "alias"
+        self.make_symlink(alias, target)
+        with (
+            patch.object(tempfile, "tempdir", str(alias)),
+            patch.object(venv.EnvBuilder, "_setup_pip"),
+        ):
+            assert "mock install failure" in self.wheel()
+            code, _ = self.ecosystem()
+            assert code == 0
+        assert alias.is_symlink()
+        assert list(target.iterdir()) == [sentinel]

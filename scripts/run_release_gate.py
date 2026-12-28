@@ -8,6 +8,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -85,7 +86,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--wheel-test-venv",
         type=Path,
         help=(
-            "New or empty directory for the wheel smoke-test venv. "
+            "New or empty directory for the wheel smoke-test venv; "
+            "no symlinks, junctions, or '..' in the path. "
             "If omitted, a temporary venv is created and cleaned up automatically."
         ),
     )
@@ -130,9 +132,7 @@ def main(argv: list[str] | None = None) -> int:
         tool_python=_resolve_tool_python(args.python),
         project_version=_read_project_version(REPO_ROOT / "pyproject.toml"),
         dist_dir=args.dist_dir.expanduser().resolve(),
-        wheel_test_venv=None
-        if args.wheel_test_venv is None
-        else args.wheel_test_venv.expanduser().absolute(),
+        wheel_test_venv=args.wheel_test_venv,
         keep_wheel_test_venv=args.keep_wheel_test_venv,
         smoke_host=args.smoke_host,
         smoke_port=args.smoke_port,
@@ -285,13 +285,12 @@ def _check_wheel_duplicates(report: ReleaseGateReport) -> str:
 def _wheel_smoke_test(settings: Settings, report: ReleaseGateReport) -> str:
     wheel_path = _require_wheel_path(report)
     wheel_test_venv, created_temp = _prepare_wheel_test_venv(settings.wheel_test_venv)
-    wheel_python = wheel_test_venv / _bin_dir_name() / _python_name()
-    wheel_tsnmp = wheel_test_venv / _bin_dir_name() / _executable_name("tsnmp")
-
     keep_venv = settings.keep_wheel_test_venv or not created_temp
     detail = ""
     try:
-        _create_venv(wheel_test_venv)
+        wheel_test_venv = _create_venv(wheel_test_venv)
+        wheel_python = wheel_test_venv / _bin_dir_name() / _python_name()
+        wheel_tsnmp = wheel_test_venv / _bin_dir_name() / _executable_name("tsnmp")
         _run_checked([str(wheel_python), "-m", "pip", "install", str(wheel_path)])
 
         version_result = _run_checked([str(wheel_tsnmp), "version"])
@@ -349,16 +348,39 @@ def _wheel_smoke_test(settings: Settings, report: ReleaseGateReport) -> str:
 
 def _prepare_wheel_test_venv(requested: Path | None) -> tuple[Path, bool]:
     if requested is not None:
-        return _abspath_no_resolve(requested), False
-    return _abspath_no_resolve(Path(tempfile.mkdtemp(prefix="tsnmp-release-gate-"))), True
+        return requested, False
+    # The system temp directory can legitimately have symlinked components.
+    return Path(tempfile.mkdtemp(prefix="tsnmp-release-gate-")).resolve(), True
 
 
-def _create_venv(venv_dir: Path) -> None:
-    if venv_dir.is_symlink() or (
-        venv_dir.exists() and (not venv_dir.is_dir() or any(venv_dir.iterdir()))
-    ):
+def _create_venv(venv_dir: Path) -> Path:
+    venv_dir = _checked_directory_path(venv_dir)
+    if venv_dir.exists() and (not venv_dir.is_dir() or any(venv_dir.iterdir())):
         raise ReleaseGateError(f"Venv destination must be a new or empty directory: {venv_dir}")
     venv.EnvBuilder(with_pip=True).create(venv_dir)
+    return venv_dir
+
+
+def _checked_directory_path(path: Path) -> Path:
+    path = path.expanduser()
+    if ".." in path.parts:
+        raise ReleaseGateError(f"Directory path must not contain '..': {path}")
+    # Use the same absolute path for validation and for EnvBuilder.
+    path = Path(os.path.abspath(path))
+    for component in (*reversed(path.parents), path):
+        try:
+            info = component.lstat()
+        except FileNotFoundError:
+            break
+        # Windows junctions can redirect directory writes just like symlinks.
+        if (
+            stat.S_ISLNK(info.st_mode)
+            or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+        ):
+            raise ReleaseGateError(
+                f"Directory path must not contain symlinks or junctions: {component}"
+            )
+    return path
 
 
 def _require_wheel_path(report: ReleaseGateReport) -> Path:
