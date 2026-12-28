@@ -26,6 +26,7 @@ class TestV1BulkParity(IsolatedAsyncioTestCase):
         *,
         status: ErrorStatus = _OK,
         error_index: int = 0,
+        non_repeaters: int = 1,
         max_repetitions: int = 3,
     ) -> None:
         for pooled in (False, True):
@@ -52,7 +53,7 @@ class TestV1BulkParity(IsolatedAsyncioTestCase):
                             port=1161,
                             timeout=0.25,
                             retries=0,
-                            non_repeaters=1,
+                            non_repeaters=non_repeaters,
                             max_repetitions=max_repetitions,
                         )
                     for call in send.await_args_list:
@@ -71,7 +72,7 @@ class TestV1BulkParity(IsolatedAsyncioTestCase):
                     manager = V1Manager(host="127.0.0.1", community="test")
                     with patch.object(manager._session, "send_with_engine_recovery", send):
                         result = await manager.get_bulk(
-                            *targets, non_repeaters=1, max_repetitions=max_repetitions
+                            *targets, non_repeaters=non_repeaters, max_repetitions=max_repetitions
                         )
                     wire = [c.args for c in send.await_args_list]
 
@@ -140,6 +141,28 @@ class TestV1BulkParity(IsolatedAsyncioTestCase):
             status=ErrorStatus.GEN_ERR,
             error_index=3,
         )
+
+    async def test_singleton_error_only_maps_a_valid_varbind_index(self) -> None:
+        a1 = _A + (1,)
+        for non_repeaters in (0, 2):
+            for status, pdu_index, caller_index in (
+                (ErrorStatus.TOO_BIG, 0, 0),
+                (ErrorStatus.GEN_ERR, 2, 0),  # a singleton has no second varbind
+                (ErrorStatus.GEN_ERR, 1, 2),
+            ):
+                with self.subTest(non_repeaters=non_repeaters, status=status, pdu_index=pdu_index):
+                    steps: list[_Step] = []
+                    if non_repeaters == 0:
+                        steps.append(((_A, _B), ErrorStatus.TOO_BIG, 0, ()))
+                    steps.extend([((_A,), _OK, 0, (a1,)), ((_B,), status, pdu_index, ())])
+                    await self.check_bulk(
+                        (_A, _B),
+                        steps,
+                        [(a1, _VALUE)],
+                        non_repeaters=non_repeaters,
+                        status=status,
+                        error_index=caller_index,
+                    )
 
     async def test_unsplittable_too_big_preserves_zero_index(self) -> None:
         await self.check_bulk(
