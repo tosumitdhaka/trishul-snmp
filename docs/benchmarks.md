@@ -2,7 +2,135 @@
 
 Historical performance measurements comparing `trishul-snmp 0.7.2` against `pysnmp 7.1.32` and Net-SNMP `5.9.3` C CLI tools (`snmpget`, `snmpwalk`, `snmpbulkwalk`).
 
-For the unreleased 0.7.4 candidate, see the [paired responder measurements](#paired-073-and-074-candidate-results) against 0.7.3. The older cross-library comparisons below report OID and value equivalence checks and were not rerun for 0.7.4.
+Start with the [paired 0.7.2 vs 0.7.4 release benchmark](#paired-release-benchmark). For the separate 0.7.3 baseline, see the [paired responder measurements](#paired-073-and-074-candidate-results). The older cross-library comparisons below report OID and value equivalence checks and were not rerun for 0.7.4.
+
+---
+
+## Paired release benchmark
+
+On 2026-12-28 we compared [tagged **v0.7.2** (A)](https://github.com/tosumitdhaka/trishul-snmp/commit/2402b901b3899a38f10c09fd8d7163423e63ee30)
+with the [unreleased **0.7.4 candidate** (B)](https://github.com/tosumitdhaka/trishul-snmp/commit/c78f9b400b75ac6575ad9ad80683bdd263cd3de9).
+This is separate from the earlier 0.7.3 → 0.7.4 responder-only benchmark and
+the historical PySNMP and Net-SNMP comparisons below.
+
+**Result:** The candidate built the byte-identical capped reply faster in
+all six pairs on this host (132.0 → 121.0 µs in the table; 39 more peak
+traced bytes). Fitting reply latency was mixed. The loopback results did
+not show an across-the-board gain: the candidate's GET 1 and GET 10 medians
+were higher in five of six pairs, and its fleet batch median was higher in
+four. GETBULK was sensitive to launch order: the candidate was slower in
+all three pairs where it ran second and faster in all three where it ran
+first. The loopback timings varied substantially across pairs, so these
+are local observations, not general regression or speedup estimates.
+
+| Matched workload | A median / p95 (µs) | B median / p95 (µs) | A → B peak traced heap (bytes) |
+|---|---:|---:|---:|
+| Loopback GET, 1 OID | 451.9 / 1,794.7 | 783.1 / 3,672.0 | Not measured |
+| Loopback GET, 10 OIDs | 1,026.9 / 3,925.0 | 1,168.6 / 4,881.8 | Not measured |
+| Loopback GETBULK, 25 rows | 1,370.3 / 6,010.3 | 1,470.0 / 7,496.9 | Not measured |
+| Loopback fleet, 16 GETs per batch | 4,170.3 / 20,954.5 | 6,222.8 / 17,662.8 | Not measured |
+| Responder builder, fitting GETBULK | 99.8 / 952.5 | 103.0 / 792.6 | 3,332 → 3,309 |
+| Responder builder, matched capped GETBULK | 132.0 / 1,266.8 | 121.0 / 1,066.7 | 4,682 → 4,721 |
+
+**Independent repeat (not included in the table):** Two more pairs, BA then
+AB, used the same fixture and preflight. Matched capped builder medians again
+fell (146.5 → 114.4 µs and 135.8 → 122.5 µs), with the same traced heaps.
+GET 1 instead favored the candidate in both repeat pairs (840.6 → 712.4 µs and
+602.2 → 495.8 µs), unlike five of the six primary pairs. The candidate's
+fleet batch median was higher in both repeat pairs (3,784 → 4,872 µs and
+3,187 → 5,459 µs).
+
+### What was held constant
+
+- **Execution:** Six sequential process pairs, AB/BA/AB/BA/AB/BA. One version
+  process ran at any time, with fresh imports, event loop and clients for
+  each launch. Both loaded directly from clean, pinned package source trees
+  (no installs, no third-party dependencies or site packages, hash seed 0).
+  The driver verified version, module paths and client CPU affinity.
+- **Host:** CPython 3.12.16, Linux 6.18.64 x86_64, AMD EPYC 7763 VM (nine
+  visible logical CPUs). Client or in-process builder on logical CPU 0,
+  loopback fixture on CPU 1. CPU frequency and shared-host scheduling noise
+  were not controlled.
+- **Public API over UDP:** One unchanged 0.7.4 fixture process served the
+  same 1,500 integer OIDs over 16 distinct IPv4 loopback ports throughout.
+  Both clients reused one open manager (GET 1, GET 10 and one GETBULK with
+  25 repetitions) and one open, one-socket pool (GET 1 on all 16 ports).
+  Fleet requests run concurrently *within one measured batch*. No two
+  release workers or workload timings ran in parallel. Median and p95 for
+  fleet are for a 16-request batch, **not** an individual request. Bulkwalk
+  was not timed: one-request GETBULK makes the same request and reply the
+  unit of comparison, without walk termination or request-count effects.
+- **Responder only:** In-process calls to the live `_build_response_bytes`
+  entry point, with the same predecoded request and limit for each release.
+  The fitting reply contains 25 integer varbinds (507 bytes, limit 4,096).
+  The matched capped reply uses fixed 20-byte OCTET STRING values: both
+  produce exactly the first 12 varbinds (476 bytes, limit 484), and 13 would
+  take 513 bytes. No request parsing, encoding of the output a second time,
+  or socket I/O is timed for these two rows.
+- **Equivalence and samples:** Before the first timed pair the driver
+  checked ordered OIDs, types, values and error status on the API, and
+  decoded content plus exact cross-version wire bytes for both matched
+  builder replies. It repeated the fixture checks in each worker outside
+  timing. Each worker measured 300 calls per single-request case, 120 fleet
+  batches, and 800 calls per builder case (six worker launches per version).
+  Before each case: 30 network or 100 builder warmups. Each worker records
+  a median and nearest-rank p95 of individual call or batch durations; the
+  table shows medians across the six worker summaries, not pooled p95s.
+  Builder heap peaks are from one additional untimed `tracemalloc` call per
+  worker, outside fixture setup and timing, not process RSS. All six peaks
+  agreed in each builder cell. No API heap measurement was taken.
+
+### Different result at the same integer cap (not timed)
+
+At a 484-byte limit, the same 25-row integer request produces **12 rows /
+257 bytes** on 0.7.2 and **23 rows / 469 bytes** on 0.7.4. In the old reply,
+another row would still fit (278 bytes); in the candidate, a 24th row would
+need 488 bytes. Both preserve the correct ordered prefix. This demonstrates
+response packing, not a latency comparison, because the replies differ.
+
+<details>
+<summary>Raw per-pair latency summaries</summary>
+
+Each cell is **A median / p95 → B median / p95** in µs. Each pair runs one
+worker at a time, in the launch order shown. No outliers were removed.
+
+| Pair (launch order) | GET 1 | GET 10 | GETBULK | Fleet batch |
+|---|---:|---:|---:|---:|
+| 1 (AB) | 299.7 / 504.9 → 819.7 / 3,693.7 | 830.2 / 3,267.8 → 1,062.1 / 3,977.1 | 1,200.0 / 4,541.7 → 1,602.1 / 6,715.5 | 3,152.5 / 13,091.1 → 5,742.4 / 15,240.2 |
+| 2 (BA) | 449.9 / 4,496.4 → 517.2 / 3,650.2 | 2,391.5 / 7,932.4 → 747.1 / 3,355.3 | 2,537.3 / 7,478.9 → 1,311.5 / 5,086.6 | 7,414.5 / 22,282.1 → 6,703.2 / 26,261.4 |
+| 3 (AB) | 407.7 / 1,836.6 → 1,151.6 / 5,865.9 | 747.8 / 3,210.9 → 1,428.7 / 4,535.0 | 835.1 / 3,559.5 → 1,917.3 / 8,278.4 | 7,810.7 / 31,429.6 → 9,700.8 / 20,085.3 |
+| 4 (BA) | 453.9 / 1,257.9 → 533.8 / 2,418.8 | 1,136.9 / 4,311.4 → 1,380.2 / 6,765.2 | 1,808.0 / 15,330.4 → 1,511.9 / 19,957.8 | 4,154.2 / 19,626.9 → 3,995.5 / 9,653.1 |
+| 5 (AB) | 493.5 / 1,752.8 → 1,072.0 / 4,595.3 | 1,091.5 / 3,801.3 → 1,151.5 / 5,974.0 | 1,087.2 / 3,523.5 → 1,428.1 / 9,623.9 | 3,048.9 / 18,483.5 → 5,468.8 / 11,810.8 |
+| 6 (BA) | 1,120.3 / 4,729.4 → 746.6 / 3,416.2 | 962.3 / 4,048.6 → 1,185.8 / 5,228.5 | 1,540.6 / 7,602.0 → 1,152.0 / 6,031.0 | 4,186.5 / 29,335.0 → 7,963.7 / 36,303.8 |
+
+| Pair (launch order) | Builder fits | Builder capped |
+|---|---:|---:|
+| 1 (AB) | 100.8 / 629.7 → 107.4 / 1,604.6 | 132.2 / 754.4 → 120.9 / 1,073.5 |
+| 2 (BA) | 100.5 / 1,363.8 → 106.3 / 991.8 | 131.7 / 2,042.8 → 128.6 / 1,447.9 |
+| 3 (AB) | 96.4 / 831.1 → 95.3 / 593.3 | 128.4 / 1,210.0 → 121.1 / 1,144.5 |
+| 4 (BA) | 125.5 / 1,073.9 → 95.9 / 298.8 | 154.5 / 819.4 → 120.7 / 769.1 |
+| 5 (AB) | 99.1 / 1,222.5 → 107.2 / 548.5 | 129.0 / 1,323.6 → 128.0 / 814.8 |
+| 6 (BA) | 96.9 / 408.0 → 99.8 / 1,709.7 | 137.2 / 1,877.3 → 119.6 / 1,059.9 |
+
+</details>
+
+### Reproduce the paired release run
+
+On Linux with Python 3.12 and `taskset`, from a checkout containing this
+benchmark driver, the release tag and the candidate commit:
+
+```sh
+work=$(mktemp -d)
+git worktree add --detach "$work/v072" v0.7.2
+git worktree add --detach "$work/v074" c78f9b400b75ac6575ad9ad80683bdd263cd3de9
+python3 -B -P -S scripts/benchmark_release_pair.py \
+  --baseline "$work/v072" --candidate "$work/v074" --pairs 6 \
+  --client-cpu 0 --fixture-cpu 1 --out "$work/results"
+```
+
+Use two distinct CPU numbers available to your process. The results directory
+contains the exact Git revisions, verified response proofs, each timed
+operation's duration (ns), and per-worker summaries. No external device is used.
 
 ---
 
