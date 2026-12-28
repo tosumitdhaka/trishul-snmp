@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
+from itertools import chain
 from pathlib import Path
 
 from trishul_snmp.errors import (
@@ -145,6 +146,8 @@ class MibRegistry:
         self._modules: dict[str, MibModuleRecord] = {}
         self._module_sources: dict[str, Path] = {}
         self._unloaded_modules: dict[str, Path] = dict(lazy_modules) if lazy_modules else {}
+        self._manifest_order = tuple(self._unloaded_modules.values())
+        self._scan_tail: dict[Path, str] | None = None
         self._module_loader = module_loader
         self._symbol_index: dict[tuple[str, str], MibNode] = {}
         self._exact_oid_index: dict[OID, MibNode] = {}
@@ -184,7 +187,7 @@ class MibRegistry:
                 )
             self._module_sources[module.module] = path
         self._modules[module.module] = module
-        for node in module.iter_nodes():
+        for node in chain(module.objects.values(), module.notifications.values()):
             self._symbol_index[(module.module, node.name)] = node
             existing = self._exact_oid_index.get(node.oid)
             if existing is None or _node_precedence_key(node) < _node_precedence_key(existing):
@@ -199,6 +202,8 @@ class MibRegistry:
             return False
         record = self._module_loader(path)
         self._register_module(record, path=path)
+        if self._scan_tail is not None:
+            self._scan_tail[path] = record.module
         del self._unloaded_modules[module_name]
         return True
 
@@ -233,7 +238,28 @@ class MibRegistry:
     @property
     def modules(self) -> Mapping[str, MibModuleRecord]:
         self._materialize_all()
+        if self._scan_tail is not None:
+            for path in self._manifest_order:
+                name = self._scan_tail.get(path)
+                if name is not None:
+                    self._modules[name] = self._modules.pop(name)
+            self._scan_tail = None
+        self._manifest_order = ()
         return self._modules
+
+    def iter_module_records(self, module: str | None) -> Iterator[MibModuleRecord]:
+        """A named scan loads at most one record; an unfiltered scan loads the catalog."""
+        if module is None:
+            yield from self.modules.values()
+            return
+        if self._scan_tail is None and self._unloaded_modules:
+            # Previously this scan loaded every pending module in manifest order.
+            # Keep that order after the prefix established by earlier qualified lookups.
+            self._scan_tail = {}
+        self._ensure_module_loaded(module)
+        record = self._modules.get(module)
+        if record is not None:
+            yield record
 
     def resolve_symbolic(self, target: str) -> OID:
         """Resolve MODULE::symbol[.suffix] to a numeric OID."""
@@ -253,13 +279,19 @@ class MibRegistry:
             return False
         loaded = self._ensure_module_loaded(entry.module)
         candidate = self._symbol_index.get((entry.module, entry.symbol))
-        if candidate is None or candidate.oid != oid:
-            # A stale hint gives us no reliable owner. Fall back to module records.
+        best = trie_node.node
+        if (
+            candidate is None
+            or candidate.oid != oid
+            or best is None
+            or _node_precedence_key(best)[0] != 0
+        ):
+            # A stale hint or a structural-only match can hide the real owner.
             self._materialize_all()
             loaded = True
         # Retire the hint only after successful loading (including fallback).
         trie_node.lazy_entry = None
-        del self._lazy_oid_index[oid]
+        # Keep OID membership: an unindexed loaded match may be an omitted duplicate.
         return loaded
 
     def _longest_prefix_node(self, oid: OID) -> MibNode | None:
@@ -291,10 +323,26 @@ class MibRegistry:
         """Fast path for already-parsed OID tuples using exact dict + arc trie."""
         if self._unloaded_modules and self._module_loader is not None:
             lazy_exact = self._lazy_oid_index.get(oid)
-            if lazy_exact is not None:
+            if lazy_exact is not None and lazy_exact.lazy_entry is not None:
                 self._load_indexed_candidate(oid, lazy_exact)
 
         node = self._exact_oid_index.get(oid) or self._longest_prefix_node(oid)
+        if (
+            self._unloaded_modules
+            and self._module_loader is not None
+            and (
+                node is None
+                or node.oid not in self._lazy_oid_index
+                or (
+                    node.oid != oid
+                    and node.object_type != "NOTIFICATION-TYPE"
+                    and node.nodetype not in ("scalar", "column")
+                )
+            )
+        ):
+            # A duplicate may be absent from the index, including below a table or row.
+            self._materialize_all()
+            return self._lookup_validated_oid(oid)
         if node is not None:
             return OidMatch(
                 oid=oid,
@@ -306,10 +354,6 @@ class MibRegistry:
                 object_type=node.object_type,
                 nodetype=node.nodetype,
             )
-
-        if self._unloaded_modules and self._module_loader is not None:
-            self._materialize_all()
-            return self._lookup_validated_oid(oid)
 
         raise UnknownOidError(f"Unknown numeric OID: {oid_to_string(oid)}")
 
@@ -437,7 +481,7 @@ class MibRegistry:
         parent_oid = match.oid[:-1]
         if self._unloaded_modules and self._module_loader is not None:
             lazy_parent = self._lazy_oid_index.get(parent_oid)
-            if lazy_parent is not None:
+            if lazy_parent is not None and lazy_parent.lazy_entry is not None:
                 self._load_indexed_candidate(parent_oid, lazy_parent)
 
         parent = self._exact_oid_index.get(parent_oid)

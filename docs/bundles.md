@@ -63,6 +63,26 @@ If `oid_index.json` is absent:
 
 - reverse lookup falls back to the loaded module records
 
+### Duplicate OIDs and lazy lookup
+
+Module records are authoritative. A producer can omit duplicate OIDs from the
+index. If it includes one, it must name the canonical record: prefer an `OBJECT-TYPE` or
+`NOTIFICATION-TYPE` over a structural node, then break ties by module name
+and symbol name in lexicographic order. Qualified names still resolve their own
+records.
+
+With `load_bundle(path, lazy=True)`, an unindexed matching record, an invalid
+index target, or a hint that leaves only a structural match triggers a scan of
+the remaining modules. A proper-prefix match on a table, row, or other
+nonterminal also triggers a scan: a deeper duplicate may be absent from the
+index. Indexed scalars, columns, and notifications can serve instance suffixes
+without loading unrelated modules.
+
+A stale entry that names a real, top-ranked record can still omit a
+lexicographically earlier alias in an unread module. A single index entry
+cannot reveal that omission. Use `load_bundle(path)` (eager mode) for a
+definitive lookup if the index may be out of date.
+
 ---
 
 ## Validation
