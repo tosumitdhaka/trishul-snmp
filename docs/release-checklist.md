@@ -33,10 +33,9 @@ Follow this checklist for every release. Steps should be completed in order.
 
 ## 2. Version bump
 
-- [ ] Update `version` in `pyproject.toml`
-- [ ] Update `__version__` in `trishul_snmp/__init__.py`
+- [ ] Update `__version__` in `trishul_snmp/__init__.py` and the package-version assertion. Hatch reads this module via `[tool.hatch.version]`; do not add a second version in `pyproject.toml`.
 - [ ] Add a new section to `docs/CHANGELOG.md` following the [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) format:
-  - Date in `YYYY-MM-DD`
+  - Mark the version unreleased during review; add its date in `YYYY-MM-DD` when released.
   - `### Added` / `### Changed` / `### Fixed` / `### Removed` as applicable
   - `### Known limitations` if deferred issues remain relevant
 - [ ] Update `docs/architecture.md` `Last updated` date if the architecture changed
@@ -60,7 +59,10 @@ Follow this checklist for every release. Steps should be completed in order.
   python3 scripts/run_release_gate.py
   ```
   This runs the local release gate end to end: lint, format check, mypy, pytest,
-  coverage, build, base-wheel smoke test, and temporary wheel-test venv cleanup.
+  coverage, build, and smoke tests of the new wheel and sdist. Each build goes
+  in a fresh subdirectory under `--dist-dir`. Installed imports are checked outside
+  the checkout in isolated mode. If you supply a test venv path, use a new
+  or empty directory; a populated one is refused, not replaced.
   It also checks that the base wheel exposes the public SNMPv3 symbols and CLI help
   surface without requiring `[v3]`. Use `--smoke-host 127.0.0.1` to add a live
   post-install `tsnmp get` smoke test against a reachable local agent. The explicit
