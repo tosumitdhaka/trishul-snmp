@@ -7,6 +7,7 @@ import argparse
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -147,12 +148,18 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--work-dir",
         type=Path,
-        help="Working directory for the temporary venv and compiled artifacts",
+        help=(
+            "Working directory for the venv and artifacts; "
+            "no symlinks, junctions, or '..' in the path"
+        ),
     )
     parser.add_argument(
         "--venv-dir",
         type=Path,
-        help="Override the virtualenv directory (default: <work-dir>/venv)",
+        help=(
+            "New or empty directory for the virtualenv (default: <work-dir>/venv); "
+            "no symlinks, junctions, or '..' in the path"
+        ),
     )
     parser.add_argument(
         "--keep-work-dir",
@@ -311,52 +318,55 @@ def _validate_parent_args(parser: argparse.ArgumentParser, args: argparse.Namesp
 
 
 def _run_parent(args: argparse.Namespace) -> int:
-    work_dir, created_temp = _prepare_work_dir(args.work_dir)
+    work_dir: Path | None = None
+    created_temp = False
     keep_work_dir = args.keep_work_dir
-    venv_dir = (args.venv_dir or (work_dir / "venv")).resolve()
     try:
-        try:
-            _create_venv(venv_dir)
-            python_bin = _venv_executable(_venv_bin_dir(venv_dir), "python")
-            _install_packages(
-                python_bin=python_bin,
-                tsnmp_spec=args.tsnmp_spec,
-                editable_tsnmp=args.editable_tsnmp,
-                tsmi_spec=_resolve_tsmi_spec(args),
-            )
+        requested_venv = _checked_directory_path(args.venv_dir) if args.venv_dir else None
+        work_dir, created_temp = _prepare_work_dir(args.work_dir)
+        venv_dir = _create_venv(requested_venv or (work_dir / "venv"))
+        python_bin = _venv_executable(_venv_bin_dir(venv_dir), "python")
+        _install_packages(
+            python_bin=python_bin,
+            tsnmp_spec=args.tsnmp_spec,
+            editable_tsnmp=args.editable_tsnmp,
+            tsmi_spec=_resolve_tsmi_spec(args),
+        )
 
-            config_path = work_dir / "worker-config.json"
-            config = _build_worker_config(args, work_dir=work_dir, venv_dir=venv_dir)
-            config_path.write_text(json.dumps(config, indent=2), encoding="utf-8")
+        config_path = work_dir / "worker-config.json"
+        config = _build_worker_config(args, work_dir=work_dir, venv_dir=venv_dir)
+        config_path.write_text(json.dumps(config, indent=2), encoding="utf-8")
 
-            worker_command = [
-                str(python_bin),
-                str(SCRIPT_PATH),
-                "--worker-config",
-                str(config_path),
-            ]
-            if args.json_output:
-                worker_command.append("--json")
-            completed = subprocess.run(worker_command, text=True, check=False)
-            if completed.returncode != 0:
-                keep_work_dir = True
-            return completed.returncode
-        except Exception as exc:
+        worker_command = [
+            str(python_bin),
+            str(SCRIPT_PATH),
+            "--worker-config",
+            str(config_path),
+        ]
+        if args.json_output:
+            worker_command.append("--json")
+        completed = subprocess.run(worker_command, text=True, check=False)
+        if completed.returncode != 0:
             keep_work_dir = True
-            print(f"validation bootstrap failed: {_format_exception(exc)}", file=sys.stderr)
-            return 1
+        return completed.returncode
+    except Exception as exc:
+        keep_work_dir = True
+        print(f"validation bootstrap failed: {_format_exception(exc)}", file=sys.stderr)
+        return 1
     finally:
-        if created_temp and not keep_work_dir:
-            shutil.rmtree(work_dir, ignore_errors=True)
-        else:
-            print(f"validation work dir: {work_dir}", file=sys.stderr)
+        if work_dir is not None:
+            if created_temp and not keep_work_dir:
+                shutil.rmtree(work_dir, ignore_errors=True)
+            else:
+                print(f"validation work dir: {work_dir}", file=sys.stderr)
 
 
 def _prepare_work_dir(requested: Path | None) -> tuple[Path, bool]:
     if requested is not None:
-        path = requested.expanduser().resolve()
+        path = _checked_directory_path(requested)
         path.mkdir(parents=True, exist_ok=True)
         return path, False
+    # The system temp directory can legitimately have symlinked components.
     return Path(tempfile.mkdtemp(prefix="trishul-ecosystem-")).resolve(), True
 
 
@@ -404,10 +414,34 @@ def _build_worker_config(
     }
 
 
-def _create_venv(venv_dir: Path) -> None:
-    if venv_dir.exists():
-        shutil.rmtree(venv_dir)
+def _create_venv(venv_dir: Path) -> Path:
+    venv_dir = _checked_directory_path(venv_dir)
+    if venv_dir.exists() and (not venv_dir.is_dir() or any(venv_dir.iterdir())):
+        raise ValidationError(f"Venv destination must be a new or empty directory: {venv_dir}")
     venv.EnvBuilder(with_pip=True).create(venv_dir)
+    return venv_dir
+
+
+def _checked_directory_path(path: Path) -> Path:
+    path = path.expanduser()
+    if ".." in path.parts:
+        raise ValidationError(f"Directory path must not contain '..': {path}")
+    # Use the same absolute path for validation and for EnvBuilder.
+    path = Path(os.path.abspath(path))
+    for component in (*reversed(path.parents), path):
+        try:
+            info = component.lstat()
+        except FileNotFoundError:
+            break
+        # Windows junctions can redirect directory writes just like symlinks.
+        if (
+            stat.S_ISLNK(info.st_mode)
+            or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+        ):
+            raise ValidationError(
+                f"Directory path must not contain symlinks or junctions: {component}"
+            )
+    return path
 
 
 def _install_packages(
