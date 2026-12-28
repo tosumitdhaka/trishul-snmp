@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Sequential, same-fixture A/B benchmarks for tagged 0.7.2 vs candidate 0.7.4."""
+"""Sequential fixed-fixture benchmarks for releases 0.7.2, 0.7.3 and candidate 0.7.4."""
 
 from __future__ import annotations
 
 import argparse
 import asyncio
 import contextlib
+import contextvars
+import hashlib
 import json
 import math
 import os
@@ -16,8 +18,10 @@ import subprocess
 import sys
 import time
 import tracemalloc
-from collections.abc import Awaitable, Callable, Sequence
+import zipfile
+from collections.abc import Awaitable, Callable, Iterator, Sequence
 from dataclasses import replace
+from importlib import metadata
 from pathlib import Path
 from typing import TYPE_CHECKING, TypedDict, cast
 
@@ -38,10 +42,17 @@ STUDY_PORTS = 64
 WALK_PREFIX = (*PREFIX[:-1], 2)
 WALK_ROWS = 200
 PAIR_VERSIONS = {"A": "0.7.2", "B": "0.7.4"}
+THREE_VERSIONS = {"A": "0.7.2", "B": "0.7.3", "C": "0.7.4"}
+THREE_ORDERS = ("ABC", "CBA", "BCA", "ACB", "CAB", "BAC")
+SAMPLE_CPU = contextvars.ContextVar("sample_cpu", default=False)
 LAUNCH_TIMEOUT = 120
 
 
-class Case(TypedDict):
+class CpuSamples(TypedDict, total=False):
+    cpu_ns: list[int]
+
+
+class Case(CpuSamples):
     proof: object
     ns: list[int]
     peak_bytes: int | None
@@ -66,6 +77,8 @@ def source_identity(source: Path, version: str) -> Path:
                 raise ValueError(f"{name} did not load from {origin}: {path}")
     if __version__ != version:
         raise ValueError(f"expected version {version}, got {__version__}")
+    if any(source.glob("trishul_snmp-*.dist-info")) and metadata.version("trishul-snmp") != version:
+        raise ValueError(f"installed distribution metadata does not match {version}")
     return origin / "__init__.py"
 
 
@@ -152,10 +165,13 @@ async def time_action(
 ) -> Case:
     proof = await verify()
     durations: list[int] = []
+    cpu_samples: list[int] = []
+    sample_cpu = SAMPLE_CPU.get()
     if samples:
         for _ in range(warmups):
             await action()
         for _ in range(samples):
+            cpu_start = time.process_time_ns() if sample_cpu else 0
             start = time.perf_counter_ns()
             try:
                 await action()
@@ -164,9 +180,14 @@ async def time_action(
                     f"sample {len(durations) + 1}/{samples} aborted: {type(exc).__name__}"
                 ) from exc
             durations.append(time.perf_counter_ns() - start)
+            if sample_cpu:
+                cpu_samples.append(time.process_time_ns() - cpu_start)
         if await verify() != proof:
             raise ValueError("network replies changed after timing")
-    return {"ns": durations, "proof": proof, "peak_bytes": None}
+    result: Case = {"ns": durations, "proof": proof, "peak_bytes": None}
+    if sample_cpu:
+        result["cpu_ns"] = cpu_samples
+    return result
 
 
 async def network_cases(ports: list[int], measure: bool) -> dict[str, Case]:
@@ -210,7 +231,10 @@ async def network_cases(ports: list[int], measure: bool) -> dict[str, Case]:
 
 
 def time_builder(
-    build: Callable[[], bytes | None], expected: bytes, samples: int
+    build: Callable[[], bytes | None],
+    expected: bytes,
+    samples: int,
+    cpu_samples: list[int] | None = None,
 ) -> tuple[list[int], int | None]:
     if build() != expected:
         raise ValueError("wire proof changed before timing")
@@ -220,9 +244,12 @@ def time_builder(
     for _ in range(100):
         build()
     for _ in range(samples):
+        cpu_start = time.process_time_ns() if cpu_samples is not None else 0
         start = time.perf_counter_ns()
         build()
         times.append(time.perf_counter_ns() - start)
+        if cpu_samples is not None:
+            cpu_samples.append(time.process_time_ns() - cpu_start)
     if build() != expected:
         raise ValueError("wire proof changed after timing")
     tracemalloc.start()
@@ -283,8 +310,9 @@ def builder_cases(version: str, measure: bool) -> dict[str, Case]:
             raise ValueError(f"bad reply for {version} at cap {cap}")
         if maximal and next_size is not None and next_size <= cap:
             raise ValueError(f"another varbind fits under cap {cap}")
-        ns, peak = time_builder(build, expected, samples)
-        return {
+        cpu_samples: list[int] | None = [] if SAMPLE_CPU.get() else None
+        ns, peak = time_builder(build, expected, samples, cpu_samples)
+        result: Case = {
             "proof": {
                 "wire_hex": raw.hex(),
                 "rows": count,
@@ -294,6 +322,9 @@ def builder_cases(version: str, measure: bool) -> dict[str, Case]:
             "ns": ns,
             "peak_bytes": peak,
         }
+        if cpu_samples is not None:
+            result["cpu_ns"] = cpu_samples
+        return result
 
     return {
         "builder_fit": one_case(4096, REPS, 800 * measure, maximal=True),
@@ -434,10 +465,12 @@ def host_snapshot(cpus: Sequence[int]) -> dict[str, object]:
 
 
 def worker(source: Path, side: str, ports: list[int], mode: str) -> Report:
-    version = PAIR_VERSIONS[side]
+    version = PAIR_VERSIONS.get(side, side)
     identity = source_identity(source, version)
     affinity = sorted(os.sched_getaffinity(0))
-    study = mode.startswith("study-")
+    three = mode.startswith("tri-")
+    SAMPLE_CPU.set(three)
+    study = three or mode.startswith("study-")
     measure = "time" in mode
     before = host_snapshot(affinity) if study else {}
     start_wall, start_cpu = time.perf_counter_ns(), time.process_time_ns()
@@ -561,18 +594,190 @@ def save_run(
                     raise ValueError(f"{side} case {name} differs from its preflight")
             label = labels[side]
             write_json(out / f"{pair:02d}-{label}.json", report)
-            pair_rows[label] = {
-                name: {
-                    "n": len(ns),
-                    "median_us": statistics.median(ns) / 1000,
-                    "p95_us": ns[math.ceil(0.95 * len(ns)) - 1] / 1000,
-                    "peak_bytes": data["peak_bytes"],
-                }
-                for name, data in report["cases"].items()
-                if (ns := sorted(data["ns"]))
-            }
+            pair_rows[label] = summarize(report)
         summaries.append(pair_rows)
     write_json(out / "summary.json", summaries)
+
+
+def summarize(report: Report) -> dict[str, object]:
+    summary: dict[str, object] = {}
+    for name, data in report["cases"].items():
+        ns = sorted(data["ns"])
+        if not ns:
+            continue
+        q = math.ceil(0.95 * len(ns)) - 1
+        row = {
+            "n": len(ns),
+            "median_us": statistics.median(ns) / 1000,
+            "p95_us": ns[q] / 1000,
+            "peak_bytes": data["peak_bytes"],
+        }
+        cpu = sorted(data.get("cpu_ns", []))
+        if cpu:
+            if len(cpu) != len(ns):
+                raise ValueError("CPU and wall sample counts must match")
+            row.update(median_cpu_us=statistics.median(cpu) / 1000, p95_cpu_us=cpu[q] / 1000)
+        summary[name] = row
+    return summary
+
+
+def install_wheels(
+    sources: dict[str, Path], wheelhouse: Path, out: Path
+) -> tuple[dict[str, Path], dict[str, str]]:
+    installed: dict[str, Path] = {}
+    hashes: dict[str, str] = {}
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("PYTHON", "PIP_"))}
+    env["PIP_DISABLE_PIP_VERSION_CHECK"] = "1"
+    for side, version in THREE_VERSIONS.items():
+        wheels = sorted(wheelhouse.glob(f"trishul_snmp-{version}-*.whl"))
+        if len(wheels) != 1:
+            raise ValueError(f"expected one wheel for {version} in {wheelhouse}")
+        wheel = wheels[0]
+        source = sources[side]
+        hashes[side] = hashlib.sha256(wheel.read_bytes()).hexdigest()
+        with zipfile.ZipFile(wheel) as archive:
+            shipped = {
+                p for p in archive.namelist() if p.startswith("trishul_snmp/") and p.endswith(".py")
+            }
+            tracked = {
+                p.relative_to(source).as_posix() for p in (source / "trishul_snmp").rglob("*.py")
+            }
+            if shipped != tracked or any(
+                archive.read(p) != (source / p).read_bytes() for p in shipped
+            ):
+                raise ValueError(
+                    f"wheel Python files do not match checked-out source for {version}"
+                )
+        target = out / "installed" / side
+        subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "pip",
+                "install",
+                "--no-index",
+                "--no-deps",
+                "--no-compile",
+                "--target",
+                str(target),
+                str(wheel),
+            ],
+            env=env,
+            check=True,
+            timeout=LAUNCH_TIMEOUT,
+            stdout=subprocess.DEVNULL,
+        )
+        installed[side] = target
+    return installed, hashes
+
+
+def three_worker(
+    args: argparse.Namespace, sources: dict[str, Path], ports: list[int], label: str, mode: str
+) -> Report:
+    side = "A" if label in {"X", "Y"} else label
+    return read_worker(sources[side], THREE_VERSIONS[side], args.client_cpu, ports, mode)
+
+
+def three_preflight(
+    args: argparse.Namespace, sources: dict[str, Path], ports: list[int]
+) -> dict[str, Report]:
+    proof = {label: three_worker(args, sources, ports, label, "tri-check:0") for label in "ABCXY"}
+    equivalent(proof["X"], proof["Y"], cross_version=False)
+    equivalent(proof["A"], proof["B"])
+    equivalent(proof["A"], proof["C"])
+    equivalent(proof["B"], proof["C"], cross_version=False)
+    return proof
+
+
+def save_permutations(
+    args: argparse.Namespace,
+    sources: dict[str, Path],
+    ports: list[int],
+    out: Path,
+    proof: dict[str, Report],
+    *,
+    control: bool,
+) -> None:
+    orders = ("XY", "YX") * (args.controls // 2) if control else THREE_ORDERS
+    preflight = {k: proof[k] for k in ("XY" if control else "ABC")}
+    write_json(out / "preflight.json", preflight)
+    summaries: list[dict[str, object]] = []
+    for block, order in enumerate(orders, 1):
+        block_rows: dict[str, object] = {"block": block, "order": order}
+        for label in order:
+            rotation = block * 5 + (0 if control else 3)
+            report = three_worker(args, sources, ports, label, f"tri-time:{rotation % 16}")
+            for name, result in report["cases"].items():
+                if result["proof"] != preflight[label]["cases"][name]["proof"]:
+                    raise ValueError(f"{label} case {name} differs from its preflight")
+            write_json(out / f"{block:02d}-{label}.json", report)
+            block_rows[label] = summarize(report)
+        summaries.append(block_rows)
+        print(f"{out.name} block {block} ({order}) complete", flush=True)
+    write_json(out / "summary.json", summaries)
+
+
+@contextlib.contextmanager
+def open_fixture(source: Path, cpu: int, study: bool) -> Iterator[list[int]]:
+    cmd, env = command(source, cpu, "--fixture-study" if study else "--fixture")
+    with subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, text=True) as fixture:
+        try:
+            if (
+                fixture.stdout is None
+                or not select.select([fixture.stdout], [], [], LAUNCH_TIMEOUT)[0]
+            ):
+                raise RuntimeError("the loopback fixture did not start before timeout")
+            yield cast("list[int]", json.loads(fixture.stdout.readline()))
+        finally:
+            fixture.terminate()
+            try:
+                fixture.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                fixture.kill()
+                fixture.wait()
+
+
+def run_three(args: argparse.Namespace) -> None:
+    sources = {
+        side: Path(path).resolve()
+        for side, path in {
+            "A": args.baseline,
+            "B": args.midpoint,
+            "C": args.candidate,
+        }.items()
+    }
+    cpus = [args.client_cpu, args.fixture_cpu]
+    out = Path(args.out).resolve()
+    out.mkdir(parents=True)
+    revisions = {side: revision(source) for side, source in sources.items()}
+    wheels: dict[str, str] = {}
+    if args.wheelhouse:
+        sources, wheels = install_wheels(sources, Path(args.wheelhouse).resolve(), out)
+    write_json(
+        out / "environment.json",
+        {
+            "versions": THREE_VERSIONS,
+            "revisions": revisions,
+            "wheel_sha256": wheels,
+            "runner_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+            "python": sys.version,
+            "system": platform.platform(),
+            "client_cpu": args.client_cpu,
+            "fixture_cpu": args.fixture_cpu,
+            "controls": args.controls,
+            "orders": THREE_ORDERS,
+        },
+    )
+    with open_fixture(sources["C"], args.fixture_cpu, study=True) as ports:
+        write_json(out / "host-start.json", host_snapshot(cpus))
+        proof = three_preflight(args, sources, ports)
+        print("All three release and control preflights matched", flush=True)
+        for name, control in (("AA", True), ("ABC", False)):
+            group = out / name
+            group.mkdir()
+            save_permutations(args, sources, ports, group, proof, control=control)
+        write_json(out / "host-end.json", host_snapshot(cpus))
+    print(out)
 
 
 def run(args: argparse.Namespace) -> None:
@@ -586,6 +791,13 @@ def run(args: argparse.Namespace) -> None:
         raise ValueError("use an even number of pairs, at least six")
     if args.study and (args.controls < 2 or args.controls % 2):
         raise ValueError("use at least two A/A control pairs and an even count")
+    if args.midpoint:
+        if not args.study or args.pairs != 6:
+            raise ValueError("the midpoint requires --study and exactly six balanced blocks")
+        run_three(args)
+        return
+    if args.wheelhouse:
+        raise ValueError("--wheelhouse requires --study and --midpoint")
     out = Path(args.out)
     out.mkdir(parents=True)
     write_json(
@@ -600,46 +812,29 @@ def run(args: argparse.Namespace) -> None:
             "pairs": args.pairs,
         },
     )
-    cmd, env = command(
-        sources["B"], args.fixture_cpu, "--fixture-study" if args.study else "--fixture"
-    )
-    with subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, text=True) as fixture:
-        try:
-            if (
-                fixture.stdout is None
-                or not select.select([fixture.stdout], [], [], LAUNCH_TIMEOUT)[0]
+    with open_fixture(sources["B"], args.fixture_cpu, args.study) as ports:
+        if args.study:
+            write_json(out / "host-start.json", host_snapshot(sorted(cpus)))
+            for name, blocks, control, reverse in (
+                ("AA", args.controls, True, False),
+                ("AB1", args.pairs // 2, False, False),
+                ("AB2", args.pairs // 2, False, True),
             ):
-                raise RuntimeError("the loopback fixture did not start before timeout")
-            ports = cast("list[int]", json.loads(fixture.stdout.readline()))
-            if args.study:
-                write_json(out / "host-start.json", host_snapshot(sorted(cpus)))
-                for name, blocks, control, reverse in (
-                    ("AA", args.controls, True, False),
-                    ("AB1", args.pairs // 2, False, False),
-                    ("AB2", args.pairs // 2, False, True),
-                ):
-                    group = out / name
-                    group.mkdir()
-                    save_run(
-                        args,
-                        sources,
-                        ports,
-                        group,
-                        blocks=blocks,
-                        control=control,
-                        initial_reverse=reverse,
-                    )
-                    print(f"{name} complete", flush=True)
-                write_json(out / "host-end.json", host_snapshot(sorted(cpus)))
-            else:
-                save_run(args, sources, ports, out)
-        finally:
-            fixture.terminate()
-            try:
-                fixture.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                fixture.kill()
-                fixture.wait()
+                group = out / name
+                group.mkdir()
+                save_run(
+                    args,
+                    sources,
+                    ports,
+                    group,
+                    blocks=blocks,
+                    control=control,
+                    initial_reverse=reverse,
+                )
+                print(f"{name} complete", flush=True)
+            write_json(out / "host-end.json", host_snapshot(sorted(cpus)))
+        else:
+            save_run(args, sources, ports, out)
     print(out if args.study else out / "summary.json")
 
 
@@ -654,6 +849,10 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--baseline", required=True, help="clean v0.7.2 source worktree")
     parser.add_argument("--candidate", required=True, help="clean v0.7.4 source worktree")
+    parser.add_argument("--midpoint", help="clean v0.7.3 source worktree for the three-way study")
+    parser.add_argument(
+        "--wheelhouse", help="use one offline wheel per release in the three-way study"
+    )
     parser.add_argument(
         "--out", required=True, help="new directory for JSON proofs and raw timings"
     )

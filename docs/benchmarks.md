@@ -2,7 +2,187 @@
 
 Historical performance measurements comparing `trishul-snmp 0.7.2` against `pysnmp 7.1.32` and Net-SNMP `5.9.3` C CLI tools (`snmpget`, `snmpwalk`, `snmpbulkwalk`).
 
-For pool and fleet behavior, see the [extended 64-endpoint release study](#extended-64-endpoint-release-study). The earlier [paired 0.7.2 vs 0.7.4 release benchmark](#paired-release-benchmark) used 16 endpoints. For the separate 0.7.3 baseline, see the [paired responder measurements](#paired-073-and-074-candidate-results). The older cross-library comparisons below report OID and value equivalence checks and were not rerun for 0.7.4.
+Start with the [three-release benchmark](#three-release-benchmark) for v0.7.2, v0.7.3 and the 0.7.4 candidate. For the earlier two-release pool and fleet measurements, see the [extended 64-endpoint release study](#extended-64-endpoint-release-study). The earlier [paired 0.7.2 vs 0.7.4 release benchmark](#paired-release-benchmark) used 16 endpoints. For the separate 0.7.3 baseline, see the [paired responder measurements](#paired-073-and-074-candidate-results). The older cross-library comparisons below report OID and value equivalence checks and were not rerun for 0.7.4.
+
+---
+
+## Three-release benchmark
+
+This fresh run includes [v0.7.2 (A)](https://github.com/tosumitdhaka/trishul-snmp/commit/2402b901b3899a38f10c09fd8d7163423e63ee30),
+[v0.7.3 (B)](https://github.com/tosumitdhaka/trishul-snmp/commit/6458689a3c2ac7f6f902d695d03af66d651ec919),
+and the [unreleased 0.7.4 candidate (C)](https://github.com/tosumitdhaka/trishul-snmp/commit/f57579f36c77c0d7533251a2c48c4db94707c4fc).
+It does not combine samples with the older two-release studies.
+
+**What 0.7.3 changes:** For the identical capped GETBULK reply, median
+wall time was **132 → 294 → 123 µs** across A, B and C. In every launch
+order, C took less time than B (median within-triplet ratio **0.43×**;
+range **0.38–0.48×**). Client CPU showed the same result. B re-encodes
+prefixes while searching for the largest reply that fits; C reuses the
+encoded bytes. The replies are identical: 12 rows / 476 bytes, with a
+13th row requiring 513 bytes. Peak traced Python heap from one separate
+untimed builder call was **4,682 → 6,342 → 4,721 bytes**; each release's
+peak was identical across its six workers.
+
+**Pool finding:** At 16 endpoints, reused pool wall ratios B/A, C/B and
+C/A were **1.05×, 0.97× and 1.08×**; at 64 they were **0.74×, 1.09× and
+0.86×**. The 64-endpoint C/A ratio ranged **0.61–1.69×**, and the
+same-build control reached **1.60×**. The previous high-fan-out slowdown
+therefore did not reproduce cleanly in this run. The 64-endpoint
+standalone managers had a similar C/B direction (**1.17×**). We cannot
+call a portable pool regression, equivalence, or a pool-specific cause
+from these noisy measurements. The peer-IP normalization documented in
+the earlier attribution was already present in 0.7.3, so it cannot by
+itself explain a 0.7.3 → 0.7.4 change. All **89,024 timed operations**
+finished without exceptions or timeouts.
+
+### Apples-to-apples method
+
+- Each release was built with CPython 3.12.16 and Hatchling 1.33.0.
+  Both older wheels were byte-for-byte identical to their published GitHub
+  wheels. The harness checked every installed wheel's package Python files
+  against its pinned checkout, then used the same fresh offline, no-deps
+  install procedure for all three. Each worker verified the distribution
+  version and module origins before and after running. Install, import,
+  and fixture setup times are outside the timed workloads.
+- One fixed candidate-wheel responder process served **64 IPv4 localhost
+  ports**; each endpoint returned a distinct known value. On the same Linux
+  6.18.64 x86-64 AMD EPYC 7763 VM, client workers were on virtual CPU 2 and
+  the fixture on 5; no physical-core placement was proven. All workers
+  ran one at a time. Host snapshots include scheduler counters where
+  available. The client vCPU reported **15–43%** steal in the release
+  workers; cgroup throttle counters were not exposed.
+- Four v0.7.2/v0.7.2 noise controls (XY/YX/XY/YX), then six fresh release
+  triplets: **ABC, CBA, BCA, ACB, CAB, BAC**. Each release appears twice in
+  each position. Within a triplet all releases run the same workload order;
+  that order rotates across triplets.
+- The proof checks exact ordered OIDs, types and values on both sides of
+  each timed case; the two matched builder cases also require byte-identical
+  replies. The old 484-byte integer-cap case is **not timed**: v0.7.2 gives
+  12 rows / 257 bytes, and v0.7.3 and 0.7.4 give the same 23 rows / 469 bytes.
+  Exceptions and timeouts abort a worker; there were no retries.
+- Per worker: 200 calls per GET 1/GET 10/GETBULK R25, 72 walks of 200 OIDs,
+  128 batches at 1/4 endpoints, 64 batches at 16/64 endpoints, and 800 calls
+  per fitting/capped builder. Warm-up counts were 30/12/16/100 for those
+  groups, respectively. One pool batch waits for each endpoint's one-OID GET.
+  The cold row includes pool construction, opening and closing; the warm row
+  reuses one pool. Standalone uses one reusable manager per endpoint.
+- Wall timings include loopback and scheduling; the same operations also
+  record **worker process CPU** (client, or the in-process builder; not fixture CPU), which excludes
+  descheduling but is not a fixed-cycle measurement. Neither is real-device
+  latency. SNMPv3, WAN traffic, import latency and third-party comparisons
+  are not part of this run.
+
+### Wall time
+
+Each release column gives the median worker p50 / p95, in µs per complete
+operation or batch. The three ratios are medians of the **within-triplet
+ratios** (above 1 is slower); they are not ratios of the displayed columns.
+A/A is the largest same-build fold difference across four controls, a drift
+check rather than a confidence interval.
+
+| Workload | A p50 / p95 | B p50 / p95 | C p50 / p95 | B/A · C/B · C/A | Max A/A |
+|---|---:|---:|---:|---:|---:|
+| Manager GET 1 | 340.8 / 1,467.6 | 269.4 / 606.1 | 265.5 / 447.0 | 0.92× · 0.97× · 0.84× | 3.16× |
+| Manager GET 10 | 713.2 / 3,398.4 | 653.7 / 2,083.0 | 606.8 / 2,660.9 | 0.93× · 0.94× · 0.77× | 1.46× |
+| Manager GETBULK R25 | 1,052.0 / 3,279.8 | 710.2 / 2,340.4 | 811.7 / 2,831.5 | 0.72× · 1.29× · 0.88× | 1.55× |
+| Manager bulkwalk, 200 OIDs | 9,216.3 / 22,741.3 | 9,722.0 / 24,091.3 | 9,871.7 / 28,083.1 | 0.94× · 1.11× · 1.06× | 1.26× |
+| Reused pool, 1 | 410.3 / 1,425.2 | 432.3 / 1,197.3 | 558.9 / 2,526.3 | 1.02× · 1.52× · 1.25× | 1.84× |
+| Cold pool, 1 | 712.0 / 2,688.9 | 998.1 / 4,300.8 | 747.8 / 2,830.7 | 1.54× · 0.77× · 0.91× | 1.71× |
+| Standalone managers, 1 | 387.9 / 1,279.1 | 602.8 / 2,168.4 | 417.4 / 2,288.4 | 1.34× · 1.16× · 1.24× | 1.59× |
+| Reused pool, 4 | 974.1 / 3,703.0 | 759.3 / 2,379.4 | 785.7 / 2,094.7 | 0.77× · 1.04× · 0.82× | 2.00× |
+| Cold pool, 4 | 1,227.1 / 3,817.1 | 1,043.7 / 2,565.1 | 1,109.6 / 3,648.0 | 1.10× · 0.87× · 0.92× | 1.84× |
+| Standalone managers, 4 | 696.7 / 2,190.9 | 750.4 / 2,132.8 | 724.0 / 1,803.4 | 1.01× · 1.02× · 0.97× | 1.64× |
+| Reused pool, 16 | 2,604.0 / 5,886.6 | 3,212.3 / 8,798.2 | 2,370.6 / 6,477.1 | 1.05× · 0.97× · 1.08× | 1.23× |
+| Cold pool, 16 | 2,537.1 / 7,491.7 | 3,580.3 / 6,966.7 | 4,068.4 / 9,775.7 | 1.22× · 1.35× · 1.32× | 1.35× |
+| Standalone managers, 16 | 2,227.8 / 5,294.9 | 2,007.7 / 4,309.7 | 1,947.6 / 4,654.8 | 0.81× · 1.15× · 0.90× | 1.61× |
+| Reused pool, 64 | 12,358.2 / 30,953.8 | 9,985.4 / 17,318.2 | 9,822.2 / 20,626.5 | 0.74× · 1.09× · 0.86× | 1.60× |
+| Cold pool, 64 | 11,710.5 / 23,478.7 | 11,200.7 / 28,367.8 | 11,669.5 / 22,420.7 | 1.08× · 1.04× · 1.05× | 2.52× |
+| Standalone managers, 64 | 8,291.1 / 20,226.1 | 6,873.1 / 15,257.8 | 8,025.5 / 12,751.4 | 0.76× · 1.17× · 0.81× | 1.24× |
+| Responder builder, fitting | 98.1 / 504.9 | 104.1 / 410.3 | 106.6 / 718.1 | 1.02× · 0.99× · 1.09× | 1.16× |
+| Responder builder, matched cap | 132.4 / 619.9 | 294.5 / 989.3 | 123.4 / 587.7 | 2.24× · 0.43× · 0.94× | 1.19× |
+
+<details>
+<summary>Worker process CPU, same operations</summary>
+
+Same units and summaries as for wall time. No fixture/server CPU is included.
+
+| Workload | A p50 / p95 | B p50 / p95 | C p50 / p95 | B/A · C/B · C/A | Max A/A |
+|---|---:|---:|---:|---:|---:|
+| Manager GET 1 | 182.9 / 654.5 | 153.0 / 332.3 | 148.1 / 261.8 | 0.85× · 0.98× · 0.85× | 2.42× |
+| Manager GET 10 | 330.6 / 1,603.4 | 343.3 / 1,327.2 | 306.5 / 1,049.6 | 1.02× · 0.93× · 0.87× | 1.41× |
+| Manager GETBULK R25 | 425.5 / 1,612.9 | 360.0 / 1,117.1 | 405.9 / 1,307.0 | 0.79× · 1.12× · 0.97× | 1.52× |
+| Manager bulkwalk, 200 OIDs | 4,336.8 / 11,632.9 | 4,735.1 / 10,322.3 | 4,845.2 / 13,013.7 | 1.01× · 1.08× · 1.06× | 1.11× |
+| Reused pool, 1 | 222.7 / 742.8 | 247.8 / 670.6 | 274.4 / 1,247.9 | 1.08× · 1.30× · 1.33× | 1.61× |
+| Cold pool, 1 | 407.9 / 1,849.2 | 592.6 / 2,669.9 | 488.5 / 1,846.2 | 1.52× · 0.83× · 1.03× | 1.62× |
+| Standalone managers, 1 | 207.8 / 608.7 | 245.9 / 1,483.3 | 227.1 / 929.4 | 1.12× · 1.13× · 1.12× | 1.48× |
+| Reused pool, 4 | 819.9 / 2,838.7 | 751.6 / 2,242.4 | 774.9 / 1,811.1 | 0.95× · 1.07× · 1.01× | 1.63× |
+| Cold pool, 4 | 1,085.7 / 3,524.0 | 1,022.9 / 2,462.7 | 1,056.1 / 2,700.5 | 1.13× · 0.92× · 0.99× | 1.69× |
+| Standalone managers, 4 | 693.9 / 1,663.9 | 676.8 / 1,711.6 | 668.4 / 1,711.3 | 0.93× · 1.00× · 0.87× | 1.16× |
+| Reused pool, 16 | 2,557.9 / 5,585.1 | 3,200.3 / 8,223.2 | 2,337.8 / 6,366.7 | 1.06× · 0.95× · 1.08× | 1.22× |
+| Cold pool, 16 | 2,480.4 / 7,225.0 | 3,452.1 / 6,613.6 | 3,858.0 / 9,720.5 | 1.20× · 1.31× · 1.31× | 1.27× |
+| Standalone managers, 16 | 2,214.3 / 5,213.6 | 1,986.3 / 4,313.0 | 1,922.0 / 4,657.6 | 0.81× · 1.12× · 0.90× | 1.58× |
+| Reused pool, 64 | 12,297.6 / 30,191.3 | 9,809.5 / 17,314.6 | 9,680.9 / 18,902.5 | 0.73× · 1.07× · 0.85× | 1.58× |
+| Cold pool, 64 | 11,702.5 / 22,865.2 | 11,042.8 / 28,371.5 | 11,632.9 / 21,765.4 | 1.06× · 1.05× · 1.04× | 2.45× |
+| Standalone managers, 64 | 8,294.2 / 19,305.6 | 6,876.3 / 14,474.2 | 7,893.4 / 12,754.7 | 0.76× · 1.15× · 0.80× | 1.23× |
+| Responder builder, fitting | 98.7 / 506.9 | 104.8 / 415.0 | 107.4 / 720.3 | 1.02× · 0.99× · 1.09× | 1.17× |
+| Responder builder, matched cap | 133.1 / 653.7 | 295.9 / 991.9 | 124.2 / 590.6 | 2.25× · 0.43× · 0.94× | 1.20× |
+
+</details>
+
+<details>
+<summary>Order sensitivity for the higher fan-outs</summary>
+
+Each cell compares the paired wall median ratio when the denominator
+release ran first versus when it ran after the numerator (three each).
+
+| Workload | B/A (first / second) | C/B (first / second) | C/A (first / second) |
+|---|---:|---:|---:|
+| Reused pool, 16 | 1.11× / 0.98× | 1.17× / 0.77× | 1.07× / 1.09× |
+| Cold pool, 16 | 0.89× / 1.55× | 1.37× / 1.33× | 1.44× / 1.19× |
+| Standalone managers, 16 | 0.85× / 0.77× | 1.28× / 1.01× | 1.15× / 0.78× |
+| Reused pool, 64 | 0.67× / 0.75× | 1.05× / 1.13× | 1.37× / 0.84× |
+| Cold pool, 64 | 0.98× / 1.19× | 1.14× / 0.91× | 1.28× / 0.93× |
+| Standalone managers, 64 | 0.72× / 0.81× | 1.06× / 1.27× | 1.54× / 0.77× |
+| Responder builder, matched cap | 2.31× / 2.14× | 0.45× / 0.39× | 0.91× / 0.97× |
+
+</details>
+
+**Independent repeat:** Same installed wheels, a different VM core pair
+(client 8, fixture 7), one A/A control, then ABC and CBA for a smaller
+subset. The matched capped builder C/B wall ratios were **0.48× and 0.40×**;
+worker CPU ratios were **0.48× and 0.41×** (A/A about **1.00×** on both clocks).
+Traced heap was identical
+to the primary study. The pool comparison changed direction: C/B at 16
+endpoints was **1.70× then 0.54×**; at 64 it was **0.85× then 1.52×**.
+The repeat reported **30–57%** VM vCPU steal, so it corroborates the builder
+result, not a portable wall-latency estimate for the pool.
+
+### Reproduce
+
+From a checkout containing this driver, create clean worktrees and build
+one wheel per revision using the same interpreter and backend:
+
+```sh
+work=$(mktemp -d)
+git worktree add --detach "$work/a" 2402b901b3899a38f10c09fd8d7163423e63ee30
+git worktree add --detach "$work/b" 6458689a3c2ac7f6f902d695d03af66d651ec919
+git worktree add --detach "$work/c" f57579f36c77c0d7533251a2c48c4db94707c4fc
+python3 -m venv "$work/build"
+"$work/build/bin/python" -m pip install hatchling==1.33.0
+for source in "$work/a" "$work/b" "$work/c"; do
+  "$work/build/bin/python" -m pip wheel --no-deps --no-build-isolation \
+    --wheel-dir "$work/wheels" "$source"
+done
+"$work/build/bin/python" -B -P -S scripts/benchmark_release_pair.py \
+  --study --baseline "$work/a" --midpoint "$work/b" --candidate "$work/c" \
+  --wheelhouse "$work/wheels" --client-cpu 2 --fixture-cpu 5 \
+  --controls 4 --pairs 6 --out "$work/results"
+```
+
+Use Linux and two available CPU numbers. See `environment.json` for artifact
+and driver hashes; `AA` and `ABC` contain per-call wall/CPU samples and per-worker
+summaries. Omit `--wheelhouse` to reproduce with matched source imports
+instead of wheels. Prior paired commands still work without `--midpoint`.
 
 ---
 
