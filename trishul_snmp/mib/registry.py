@@ -150,7 +150,7 @@ class MibRegistry:
         self._exact_oid_index: dict[OID, MibNode] = {}
         self._type_index: dict[tuple[str, str], MibTypeRecord] = {}
         self._oid_index: dict[OID, _OidIndexEntry] = {}
-        self._lazy_oid_index: dict[OID, _OidIndexEntry] = {}
+        self._lazy_oid_index: dict[OID, _TrieNode] = {}
         self._trie_root = _TrieNode()
         self._reverse_enum_cache: dict[tuple[str, str], dict[int, str]] = {}
 
@@ -159,9 +159,7 @@ class MibRegistry:
 
         if self._unloaded_modules and oid_index:
             for oid, entry in oid_index.items():
-                self._lazy_oid_index[oid] = entry
-                if oid not in self._exact_oid_index:
-                    self._insert_trie_lazy(oid, entry)
+                self._insert_trie_lazy(oid, entry)
         elif oid_index:
             for oid, entry in oid_index.items():
                 accel_node = self._symbol_index.get((entry.module, entry.symbol))
@@ -218,8 +216,8 @@ class MibRegistry:
                 nxt = _TrieNode()
                 cur.children[arc] = nxt
             cur = nxt
+        # A loaded alias and a still-pending sidecar candidate can coexist.
         cur.node = node
-        cur.lazy_entry = None
 
     def _insert_trie_lazy(self, oid: OID, entry: _OidIndexEntry) -> None:
         cur = self._trie_root
@@ -229,8 +227,8 @@ class MibRegistry:
                 nxt = _TrieNode()
                 cur.children[arc] = nxt
             cur = nxt
-        if cur.node is None:
-            cur.lazy_entry = entry
+        cur.lazy_entry = entry
+        self._lazy_oid_index[oid] = cur
 
     @property
     def modules(self) -> Mapping[str, MibModuleRecord]:
@@ -248,59 +246,65 @@ class MibRegistry:
             raise UnknownSymbolError(f"Unknown symbolic target: {target}")
         return node.oid + suffix
 
-    def _lookup_validated_oid(self, oid: OID) -> OidMatch:
-        """Fast path for already-parsed OID tuples using exact dict + arc trie."""
-        if self._unloaded_modules:
-            lazy_exact = self._lazy_oid_index.get(oid)
-            if lazy_exact is not None and lazy_exact.module in self._unloaded_modules:
-                self._ensure_module_loaded(lazy_exact.module)
+    def _load_indexed_candidate(self, oid: OID, trie_node: _TrieNode) -> bool:
+        """Load a hint, never substituting the named symbol for its actual OID."""
+        entry = trie_node.lazy_entry
+        if entry is None:
+            return False
+        loaded = self._ensure_module_loaded(entry.module)
+        candidate = self._symbol_index.get((entry.module, entry.symbol))
+        if candidate is None or candidate.oid != oid:
+            # A stale hint gives us no reliable owner. Fall back to module records.
+            self._materialize_all()
+            loaded = True
+        # Retire the hint only after successful loading (including fallback).
+        trie_node.lazy_entry = None
+        del self._lazy_oid_index[oid]
+        return loaded
 
-        node = self._exact_oid_index.get(oid)
-        if node is not None:
-            return OidMatch(
-                oid=oid,
-                module=node.module,
-                symbol=node.name,
-                matched_oid=node.oid,
-                class_name=node.class_name,
-                object_type=node.object_type,
-                nodetype=node.nodetype,
-            )
-
+    def _longest_prefix_node(self, oid: OID) -> MibNode | None:
+        can_load = bool(self._unloaded_modules) and self._module_loader is not None
         cur = self._trie_root
-        best_node: MibNode | None = None
-        best_lazy: _OidIndexEntry | None = None
+        best: _TrieNode | None = None
         best_len = 0
         for idx, arc in enumerate(oid, 1):
             nxt = cur.children.get(arc)
             if nxt is None:
                 break
             cur = nxt
-            if cur.node is not None:
-                best_node = cur.node
-                best_lazy = None
-                best_len = idx
-            elif cur.lazy_entry is not None:
-                best_node = None
-                best_lazy = cur.lazy_entry
+            if cur.node is not None or (can_load and cur.lazy_entry is not None):
+                best = cur
                 best_len = idx
 
-        if best_lazy is not None:
-            self._ensure_module_loaded(best_lazy.module)
-            best_node = self._exact_oid_index.get(oid[:best_len]) or self._symbol_index.get(
-                (best_lazy.module, best_lazy.symbol)
-            )
+        if best is None:
+            return None
+        if (
+            can_load
+            and best.lazy_entry is not None
+            and self._load_indexed_candidate(oid[:best_len], best)
+        ):
+            # The load may have revealed a deeper, unindexed prefix.
+            return self._longest_prefix_node(oid)
+        return best.node
 
-        if best_node is not None:
+    def _lookup_validated_oid(self, oid: OID) -> OidMatch:
+        """Fast path for already-parsed OID tuples using exact dict + arc trie."""
+        if self._unloaded_modules and self._module_loader is not None:
+            lazy_exact = self._lazy_oid_index.get(oid)
+            if lazy_exact is not None:
+                self._load_indexed_candidate(oid, lazy_exact)
+
+        node = self._exact_oid_index.get(oid) or self._longest_prefix_node(oid)
+        if node is not None:
             return OidMatch(
                 oid=oid,
-                module=best_node.module,
-                symbol=best_node.name,
-                matched_oid=best_node.oid,
-                suffix=oid[best_len:],
-                class_name=best_node.class_name,
-                object_type=best_node.object_type,
-                nodetype=best_node.nodetype,
+                module=node.module,
+                symbol=node.name,
+                matched_oid=node.oid,
+                suffix=oid[len(node.oid) :],
+                class_name=node.class_name,
+                object_type=node.object_type,
+                nodetype=node.nodetype,
             )
 
         if self._unloaded_modules and self._module_loader is not None:
@@ -431,10 +435,10 @@ class MibRegistry:
             return match
 
         parent_oid = match.oid[:-1]
-        if self._unloaded_modules:
+        if self._unloaded_modules and self._module_loader is not None:
             lazy_parent = self._lazy_oid_index.get(parent_oid)
-            if lazy_parent is not None and lazy_parent.module in self._unloaded_modules:
-                self._ensure_module_loaded(lazy_parent.module)
+            if lazy_parent is not None:
+                self._load_indexed_candidate(parent_oid, lazy_parent)
 
         parent = self._exact_oid_index.get(parent_oid)
         if parent is None or parent.object_type != "OBJECT-TYPE" or parent.nodetype != "scalar":
