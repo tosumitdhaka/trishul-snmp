@@ -21,8 +21,13 @@ class FakeUdpClient:
         self.opened = False
         self.closed = False
 
+    @property
+    def is_open(self) -> bool:
+        return self.opened and not self.closed
+
     async def open(self) -> None:
         self.opened = True
+        self.closed = False
 
     async def close(self) -> None:
         self.closed = True

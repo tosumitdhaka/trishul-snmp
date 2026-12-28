@@ -249,13 +249,14 @@ class SharedUdpTransport:
 
         self._fail_all_pending(TransportError("Shared UDP pool transport is closed"))
 
-        for transport, closed in ((v4_transport, v4_closed), (v6_transport, v6_closed)):
-            if transport is None:
-                continue
-            transport.close()
+        # Start both closes before cancellation can interrupt a wait for either family.
+        for transport in (v4_transport, v6_transport):
+            if transport is not None:
+                transport.close()
+        for closed in (v4_closed, v6_closed):
             if closed is not None:
                 with contextlib.suppress(Exception):
-                    await closed
+                    await asyncio.shield(closed)
 
     async def _open_family_socket(
         self, family: int

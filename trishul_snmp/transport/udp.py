@@ -586,21 +586,22 @@ class UdpServer:
 
     async def close(self) -> None:
         """Close the bound UDP server socket."""
-        transport = self._transport
-        closed = self._closed
-        self._transport = None
-        self._queue = None
-        self._closed = None
+        async with self._open_lock:
+            transport = self._transport
+            closed = self._closed
+            self._transport = None
+            self._queue = None
+            self._closed = None
 
-        if transport is None:
-            return
-
-        transport.close()
-        if closed is not None:
-            try:
-                await closed
-            except Exception:
+            if transport is None:
                 return
+
+            transport.close()
+            if closed is not None:
+                try:
+                    await closed
+                except Exception:
+                    return
 
     async def sendto(self, data: bytes, addr: SocketAddress) -> None:
         """Send a datagram to a specific remote peer."""
