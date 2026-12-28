@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import replace
 from pathlib import Path
@@ -79,7 +80,9 @@ def test_filtered_scan_io_and_unfiltered_order(
     assert reads == [target]
     assert [node.name for node in scan(bundle, target)] == names
     assert list(scan(bundle, "UNKNOWN-MIB")) == []
-    assert reads == [target]
+    # Manifest declarations cannot prove absence; verify the remaining files once.
+    assert reads == [target, *(m for m in MODULES if m != target)]
+    assert list(scan(bundle, "ANOTHER-UNKNOWN-MIB")) == []
     assert [(node.module, node.name) for node in scan(bundle, None)] == [
         (module, name) for module in MODULES for name in names
     ]
@@ -118,6 +121,24 @@ def test_filtered_scan_retries_without_loading_others(
     path.write_bytes(saved)
     assert [n.name for n in bundle.search("", module=target)] == ["root", "metric", "alert"]
     assert reads == [target, target]
+
+
+def test_filtered_discovery_retries_the_failed_module(
+    lazy_bundle: tuple[MibBundle, list[str]],
+) -> None:
+    bundle, reads = lazy_bundle
+    path = bundle.source / f"{MODULES[2]}.json"
+    renamed = json.loads(path.read_bytes())
+    renamed["module"] = "RENAMED"
+    path.write_bytes(b"{")
+
+    with pytest.raises(BundleValidationError, match="Invalid JSON"):
+        bundle.search("", module="RENAMED")
+    assert reads == MODULES[:3]
+    _write_json(path, renamed)
+    assert [n.name for n in bundle.search("", module="RENAMED")] == ["root", "metric", "alert"]
+    assert [n.name for n in bundle.iter_notifications(module="RENAMED")] == ["alert"]
+    assert reads == [*MODULES[:3], MODULES[2]]
 
 
 def test_limited_search_stops_reading_candidates(lazy_bundle: tuple[MibBundle, list[str]]) -> None:
@@ -217,9 +238,10 @@ def test_legacy_filename_manifest_discovers_actual_module(
     assert reads == expected
 
     assert list(scan(lazy, "UNKNOWN")) == []
-    assert reads == [*expected, "later.json"]
+    final_reads = [*expected, "later.json", *(["named.json"] if named_entry else [])]
+    assert reads == final_reads
     assert list(scan(lazy, "NAMED")) == list(scan(eager, "NAMED"))
-    assert reads == [*expected, "later.json", *(["named.json"] if named_entry else [])]
+    assert reads == final_reads
     assert list(lazy.modules) == list(eager.modules)
 
 

@@ -276,7 +276,7 @@ class MibRegistry:
         return self._modules
 
     def iter_module_records(self, module: str | None) -> Iterator[MibModuleRecord]:
-        """Scan one module, discovering filename-only entries on a name miss."""
+        """Scan one module, discovering its actual name if the hint misses."""
         if module is None:
             yield from self.modules.values()
             return
@@ -285,6 +285,14 @@ class MibRegistry:
             # Keep that order after the prefix established by earlier qualified lookups.
             self._scan_tail = {}
         record = self._find_module(module)
+        if record is None:
+            # A declared name is only a hint, and the legacy filename-only
+            # candidates have already been checked. Verify the remaining files.
+            for path in tuple(self._unloaded_modules):
+                self._load_pending_module(path)
+                record = self._modules.get(module)
+                if record is not None:
+                    break
         if record is not None:
             yield record
 
@@ -349,17 +357,9 @@ class MibRegistry:
         if (
             self._unloaded_modules
             and self._module_loader is not None
-            and (
-                node is None
-                or node.oid not in self._lazy_oid_index
-                or (
-                    node.oid != oid
-                    and node.object_type != "NOTIFICATION-TYPE"
-                    and node.nodetype not in ("scalar", "column")
-                )
-            )
+            and (node is None or node.oid != oid or oid not in self._lazy_oid_index)
         ):
-            # A duplicate may be absent from the index, including below a table or row.
+            # Even a scalar instance can have a deeper, unindexed duplicate (RFCs 2981/2982).
             self._materialize_all()
             return self._lookup_validated_oid(oid)
         if node is not None:

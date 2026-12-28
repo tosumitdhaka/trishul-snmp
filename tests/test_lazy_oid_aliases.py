@@ -51,14 +51,12 @@ def test_qualified_alias_order_keeps_eager_numeric_winner(
     write_aliases(tmp_path, first_type=kind, indexed=winner)
     eager = load_bundle(tmp_path)
     lazy = load_bundle(tmp_path, lazy=True)
-    # Neither resolving an alias nor choosing its canonical numeric owner needs this file.
-    (tmp_path / "UNRELATED-MIB.json").write_bytes(b"{")
 
     for module in order:
         alias = lazy.resolve_node(module, "alias")
         assert alias is not None and alias.module == module and alias.units == module
         assert lazy.translate(f"{module}::alias.3.0") == f"{OID}.3.0"
-        # A prefix lookup must work before an exact lookup has pulled in the winner.
+        # Prefix lookup must find the winner even before a prior exact hit.
         for suffix in (".3.0", ""):
             target = OID + suffix
             assert lazy.lookup(target) == eager.lookup(target)
