@@ -183,8 +183,8 @@ def _sample_bundle() -> MibBundle:
     return MibBundle(registry, source=Path("sample.json"))
 
 
-def test_version_bumped_to_0_7_0() -> None:
-    assert trishul_snmp.__version__ == "0.7.3"
+def test_package_version() -> None:
+    assert trishul_snmp.__version__ == "0.7.4"
 
 
 def test_modularization_reexports_backward_compatible() -> None:

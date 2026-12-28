@@ -6,7 +6,27 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
 
-## [Unreleased]
+## [0.7.4] — Unreleased
+
+### Fixed
+
+- **Lazy MIB bundles (#50, #51, #72):** A failed module load remains pending for retry; already loaded modules are reused. With named manifest entries, iteration and search filtered to a module no longer load the entire bundle. With legacy filename-only manifests, qualified lookups use the declared module name even when it differs from the filename. Duplicate OIDs use the same canonical ordering in lazy and eager lookup when the index is valid; qualified names still resolve their own records. See the [bundle contract](bundles.md) for filename-only manifests and stale indexes.
+- **SNMPv1 bulk requests (#52):** A pooled GETBULK emulated with GETNEXT keeps returning results from longer columns when another column ends, like the standalone manager. Positive error indices in a reduced batch refer to the original request positions. When a single-column fallback returns `tooBig` with error index zero, zero is preserved; it does not identify a failed column.
+- **UDP lifecycle (#71):** Closing a dual-stack pool starts shutdown for both socket families before waiting. Server shutdown coordinates with an in-progress bind, and opening a manager again after endpoint loss no longer trusts a stale open flag.
+- **Release checks (#70):** The release gate and ecosystem validator refuse populated virtualenv destinations. The release gate builds into a fresh directory under `--dist-dir` and tests that run’s wheel and sdist outside the checkout, verifying the installed module and version.
+
+### Added
+
+- **Notification drop metrics (#73):** Both listener classes expose `udp_queue_drops` for datagrams discarded before the listener could dequeue them. Existing `dropped` and `drop_counts` still count listener rejections only. Queue overflows do not trigger `on_error`.
+
+### Changed
+
+- **Size-capped GETBULK replies (#75):** The responder reuses encoded varbinds when fitting a reply to its byte limit. It preserves the ordered prefix and the wire bytes; this is not a general latency or throughput claim. OID-table insertion and missing-instance lookup were profiled but left unchanged.
+- **Benchmark interpretation (#74):** The [responder benchmark](benchmarks.md#responder-byte-path-benchmark) times the bytes the responder sends, checks them before timing, and reports fitting and capped replies separately. The two published 16-host comparisons are historical; neither has a paired runner in this checkout.
+
+---
+
+## [0.7.3] — 2026-12-21
 
 Security hardening, correctness fixes, and hot-path optimizations covering issues #56–#65.
 
