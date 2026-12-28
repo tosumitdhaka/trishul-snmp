@@ -49,6 +49,11 @@ If `manifest.json` is present:
 
 - its module inventory is used
 - referenced module files must exist inside the bundle directory
+- for lazy module-filtered iteration or search, a manifest that names each
+  module lets the filter read at most one module file. In a legacy manifest
+  that lists filenames without module names, the loader tries the filename
+  stem first and may read other unnamed files to discover the requested name.
+  A repeated match uses the already loaded record.
 
 If `manifest.json` is absent:
 
@@ -62,6 +67,28 @@ If `oid_index.json` is present:
 If `oid_index.json` is absent:
 
 - reverse lookup falls back to the loaded module records
+
+### Duplicate OIDs and lazy lookup
+
+Module records are authoritative. A producer can omit duplicate OIDs from the
+index. If it includes one, it must name the canonical record: prefer an
+`OBJECT-TYPE` or `NOTIFICATION-TYPE` over a structural node, then break ties by
+module name and symbol name in lexicographic order. Qualified names still
+resolve their own records.
+
+With `load_bundle(path, lazy=True)`, an unindexed matching record, an invalid
+index target, or a hint that names a structural node triggers a scan of
+the remaining modules. A proper-prefix match on a table, row, or other
+nonterminal also triggers a scan: a deeper duplicate may be absent from the
+index. Indexed scalars, columns, and notifications can serve instance suffixes
+without loading unrelated modules. This assumes there are no deeper records
+beneath those terminal nodes; use eager mode for legacy bundles with
+hand-authored descendants of terminals.
+
+A stale entry that names a real, top-ranked record can still omit a
+lexicographically earlier alias in an unread module. A single index entry
+cannot reveal that omission. Use `load_bundle(path)` (eager mode) for a
+definitive lookup if the index may be out of date.
 
 ---
 

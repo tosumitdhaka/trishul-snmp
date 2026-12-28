@@ -25,7 +25,13 @@ def write_aliases(
     ]:
         payload = _base_module(module=module)
         payload["objects"] = {
-            "alias": {"oid": oid, "object_type": kind, "class": "object", "units": module},
+            "alias": {
+                "oid": oid,
+                "object_type": kind,
+                "class": "object",
+                "nodetype": "scalar" if kind == "OBJECT-TYPE" else None,
+                "units": module,
+            },
         }
         _write_json(path / f"{module}.json", payload)
     _write_json(
@@ -62,13 +68,108 @@ def test_qualified_alias_order_keeps_eager_numeric_winner(
             assert metadata is not None and metadata.units == winner
 
 
-def test_sidecar_does_not_override_higher_ranked_loaded_alias(tmp_path: Path) -> None:
+@pytest.mark.parametrize("order", [("A-MIB", "Z-MIB"), ("Z-MIB", "A-MIB")])
+@pytest.mark.parametrize("suffix", ["", ".8"])
+def test_structural_hint_finds_higher_ranked_owner(
+    tmp_path: Path, order: tuple[str, str], suffix: str
+) -> None:
     write_aliases(tmp_path, indexed="A-MIB")
     eager = load_bundle(tmp_path)
     lazy = load_bundle(tmp_path, lazy=True)
-    assert lazy.translate("Z-MIB::alias") == OID
-    assert lazy.lookup(OID + ".8") == eager.lookup(OID + ".8")
-    assert lazy.translate(OID) == "Z-MIB::alias"
+    for module in order:
+        assert lazy.translate(f"{module}::alias") == OID
+        assert lazy.lookup(OID + suffix) == eager.lookup(OID + suffix)
+        assert lazy.translate(OID + suffix) == f"Z-MIB::alias{suffix}"
+        assert lazy.lookup_metadata(OID + suffix) == eager.lookup_metadata(OID + suffix)
+
+
+@pytest.mark.parametrize("preload", ["B-MIB", "Z-MIB"])
+@pytest.mark.parametrize("suffix", ["", ".7"])
+def test_structural_hint_does_not_trust_a_preloaded_owner(
+    tmp_path: Path, preload: str, suffix: str
+) -> None:
+    for name in ("STRUCT-MIB", "B-MIB", "Z-MIB"):
+        structural = name == "STRUCT-MIB"
+        payload = _base_module(module=name)
+        payload["objects"] = {
+            "x": {
+                "oid": OID,
+                "object_type": "OBJECT IDENTIFIER" if structural else "OBJECT-TYPE",
+                "class": "objectidentifier" if structural else "objecttype",
+                "nodetype": None if structural else "scalar",
+                "units": name,
+            }
+        }
+        _write_json(tmp_path / f"{name}.json", payload)
+    _write_json(
+        tmp_path / "manifest.json", {"modules": ["Z-MIB.json", "STRUCT-MIB.json", "B-MIB.json"]}
+    )
+    _write_json(
+        tmp_path / "oid_index.json", {"oids": {OID: {"module": "STRUCT-MIB", "object": "x"}}}
+    )
+    eager = load_bundle(tmp_path)
+    lazy = load_bundle(tmp_path, lazy=True)
+
+    assert lazy.translate(f"{preload}::x") == OID
+    assert lazy.lookup(OID + suffix) == eager.lookup(OID + suffix)
+    assert lazy.translate(OID + suffix) == f"B-MIB::x{suffix}"
+    assert lazy.lookup_metadata(OID + suffix) == eager.lookup_metadata(OID + suffix)
+
+
+@pytest.mark.parametrize(
+    ("kind", "winner"), [("OBJECT IDENTIFIER", "Z-MIB"), ("OBJECT-TYPE", "A-MIB")]
+)
+@pytest.mark.parametrize("order", [("A-MIB", "Z-MIB"), ("Z-MIB", "A-MIB")])
+@pytest.mark.parametrize("suffix", ["", ".8"])
+def test_loaded_alias_omitted_from_index_uses_eager_owner(
+    tmp_path: Path, kind: str, winner: str, order: tuple[str, str], suffix: str
+) -> None:
+    write_aliases(tmp_path, first_type=kind)
+    # Producer-style sidecar: skip the duplicate OID; retain an unrelated unique OID.
+    _write_json(
+        tmp_path / "oid_index.json",
+        {"oids": {"1.3.6.1.4.1.99999.8": {"module": "UNRELATED-MIB", "object": "alias"}}},
+    )
+    eager = load_bundle(tmp_path)
+    lazy = load_bundle(tmp_path, lazy=True)
+    for module in order:
+        assert lazy.resolve_node(module, "alias") == eager.resolve_node(module, "alias")
+        assert lazy.lookup(OID + suffix) == eager.lookup(OID + suffix)
+        assert lazy.translate(OID + suffix) == f"{winner}::alias{suffix}"
+        assert lazy.lookup_metadata(OID + suffix) == eager.lookup_metadata(OID + suffix)
+
+
+@pytest.mark.parametrize("nodetype", ["table", "row", None])
+@pytest.mark.parametrize("preload", [None, "A-MIB", "Z-MIB"])
+@pytest.mark.parametrize("suffix", ["", ".8"])
+def test_indexed_nonterminal_ancestor_does_not_hide_omitted_child(
+    tmp_path: Path, nodetype: str | None, preload: str | None, suffix: str
+) -> None:
+    write_aliases(tmp_path)
+    parent_oid = OID.rpartition(".")[0]
+    parent = _base_module(module="PARENT-MIB")
+    parent["objects"] = {
+        "parent": {
+            "oid": parent_oid,
+            "object_type": "OBJECT-TYPE",
+            "class": "object",
+            "nodetype": nodetype,
+        }
+    }
+    _write_json(tmp_path / "PARENT-MIB.json", parent)
+    _write_json(
+        tmp_path / "manifest.json", {"modules": ["PARENT-MIB.json", "A-MIB.json", "Z-MIB.json"]}
+    )
+    _write_json(
+        tmp_path / "oid_index.json",
+        {"oids": {parent_oid: {"module": "PARENT-MIB", "object": "parent"}}},
+    )
+    eager = load_bundle(tmp_path)
+    lazy = load_bundle(tmp_path, lazy=True)
+    if preload is not None:
+        assert lazy.resolve_node(preload, "alias") == eager.resolve_node(preload, "alias")
+    assert lazy.lookup(OID + suffix) == eager.lookup(OID + suffix)
+    assert lazy.translate(OID + suffix) == f"Z-MIB::alias{suffix}"
 
 
 @pytest.mark.parametrize(
