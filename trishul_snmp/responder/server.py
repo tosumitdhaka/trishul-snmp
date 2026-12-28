@@ -28,6 +28,7 @@ from trishul_snmp.types import (
 from trishul_snmp.wire.message import (
     SNMP_V2C_VERSION,
     SnmpMessage,
+    _fit_encoded_bulk_response,
     decode_message,
     encode_message,
 )
@@ -294,34 +295,15 @@ class V2cResponder:
         if len(encoded) <= self._max_response_bytes:
             return response, encoded
 
-        varbinds = response.pdu.varbinds
-        empty_msg = SnmpMessage(
-            version=response.version,
-            community=response.community,
-            pdu=replace(response.pdu, varbinds=()),
-        )
-        empty_encoded = encode_message(empty_msg)
-        if len(empty_encoded) > self._max_response_bytes:
-            # Even an empty PDU exceeds max_response_bytes (e.g. oversized community).
+        # The complete encode above validates even the discarded tail, as on
+        # the fitting path. Reuse those bytes rather than invoking the encoder
+        # (or looking up values) again for candidate prefixes.
+        fitted = _fit_encoded_bulk_response(encoded, self._max_response_bytes)
+        if fitted is None:
             return None
-
-        best: tuple[SnmpMessage, bytes] = (empty_msg, empty_encoded)
-        lo = 1
-        hi = len(varbinds) - 1
-        while lo <= hi:
-            mid = (lo + hi) // 2
-            candidate = SnmpMessage(
-                version=response.version,
-                community=response.community,
-                pdu=replace(response.pdu, varbinds=varbinds[:mid]),
-            )
-            candidate_encoded = encode_message(candidate)
-            if len(candidate_encoded) <= self._max_response_bytes:
-                best = (candidate, candidate_encoded)
-                lo = mid + 1
-            else:
-                hi = mid - 1
-        return best
+        count, prefix_bytes = fitted
+        pdu = replace(response.pdu, varbinds=response.pdu.varbinds[:count])
+        return replace(response, pdu=pdu), prefix_bytes
 
     def _truncate_bulk_response(self, response: SnmpMessage) -> SnmpMessage | None:
         truncated = self._truncate_bulk_response_with_bytes(response)
