@@ -26,7 +26,7 @@ _SIDECAR_FILENAMES = {"manifest.json", "oid_index.json"}
 @dataclass(frozen=True, slots=True)
 class _LoadedDirectory:
     module_paths: tuple[Path, ...]
-    oid_index: dict[OID, _OidIndexEntry]
+    oid_index: dict[OID, _OidIndexEntry] | None
     manifest_modules: dict[Path, str | None] | None = None
 
 
@@ -46,7 +46,8 @@ def load_bundle(path: str | Path, *, lazy: bool = False) -> MibBundle:
 
     if source.is_dir():
         loaded = _discover_directory(source)
-        if lazy and loaded.manifest_modules and loaded.oid_index:
+        # A valid, empty index can describe a catalog with only duplicate OIDs.
+        if lazy and loaded.manifest_modules and loaded.oid_index is not None:
             registry = MibRegistry(
                 {},
                 oid_index=loaded.oid_index,
@@ -63,7 +64,7 @@ def load_bundle(path: str | Path, *, lazy: bool = False) -> MibBundle:
 def _build_registry(
     module_paths: tuple[Path, ...],
     *,
-    oid_index: dict[OID, _OidIndexEntry],
+    oid_index: dict[OID, _OidIndexEntry] | None,
 ) -> MibRegistry:
     """Load module files into a registry, rejecting duplicate module names.
 
@@ -115,7 +116,7 @@ def _discover_directory(path: Path) -> _LoadedDirectory:
         )
 
     oid_index_path = path / "oid_index.json"
-    oid_index = _load_oid_index(oid_index_path) if oid_index_path.exists() else {}
+    oid_index = _load_oid_index(oid_index_path) if oid_index_path.exists() else None
     return _LoadedDirectory(
         module_paths=module_paths,
         oid_index=oid_index,

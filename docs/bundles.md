@@ -66,13 +66,10 @@ If `manifest.json` is absent:
 - `tsnmp` scans `*.json` files in the directory
 - `manifest.json` and `oid_index.json` are ignored as module candidates
 
-If `oid_index.json` is present:
-
-- it is validated and used as a lookup accelerator
-
-If `oid_index.json` is absent:
-
-- reverse lookup falls back to the loaded module records
+The loader validates `oid_index.json` when present. With a manifest and
+`lazy=True`, even an empty index enables demand loading. For instance,
+a producer may omit all OIDs because every OID is a duplicate. Without
+either sidecar, the loader reads the modules eagerly.
 
 ### Duplicate OIDs and lazy lookup
 

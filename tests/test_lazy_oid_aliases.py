@@ -8,6 +8,7 @@ import pytest
 
 from tests._bundle_fixtures import _base_module, _write_json
 from trishul_snmp import BundleValidationError, load_bundle
+from trishul_snmp.mib import loader
 
 OID = "1.3.6.1.4.1.99999.7"
 
@@ -38,6 +39,41 @@ def write_aliases(
         path / "manifest.json", {"modules": ["Z-MIB.json", "A-MIB.json", "UNRELATED-MIB.json"]}
     )
     _write_json(path / "oid_index.json", {"oids": {OID: {"module": indexed, "object": "alias"}}})
+
+
+def test_empty_index_keeps_duplicate_only_catalog_lazy_and_retryable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write_aliases(tmp_path)
+    _write_json(tmp_path / "manifest.json", {"modules": ["A-MIB.json", "Z-MIB.json"]})
+    _write_json(tmp_path / "oid_index.json", {"oids": {}})
+    expected = load_bundle(tmp_path).lookup(OID)
+    owner = tmp_path / "Z-MIB.json"
+    original = owner.read_bytes()
+    owner.write_bytes(b"{")
+    reads = []
+    load = loader._load_module_json
+
+    def record(path):
+        reads.append(path.name)
+        return load(path)
+
+    monkeypatch.setattr(loader, "_load_module_json", record)
+    lazy = load_bundle(tmp_path, lazy=True)
+    assert not reads
+    assert [n.name for n in lazy.search("", module="A-MIB")] == ["alias"]
+    assert reads == ["A-MIB.json"]
+    with pytest.raises(BundleValidationError, match="Invalid JSON"):
+        lazy.lookup(OID)
+    owner.write_bytes(original)
+    assert lazy.lookup(OID) == expected
+    assert reads == ["A-MIB.json", "Z-MIB.json", "Z-MIB.json"]
+
+    # The absence of an index still selects the eager fallback.
+    reads.clear()
+    (tmp_path / "oid_index.json").unlink()
+    load_bundle(tmp_path, lazy=True)
+    assert reads == ["A-MIB.json", "Z-MIB.json"]
 
 
 @pytest.mark.parametrize(
