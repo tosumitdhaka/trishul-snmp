@@ -16,6 +16,7 @@ import select
 import statistics
 import subprocess
 import sys
+import tempfile
 import time
 import tracemalloc
 import zipfile
@@ -23,11 +24,12 @@ from collections.abc import Awaitable, Callable, Iterator, Sequence
 from dataclasses import replace
 from importlib import metadata
 from pathlib import Path
-from typing import TYPE_CHECKING, TypedDict, cast
+from typing import TYPE_CHECKING, TypedDict, TypeVar, cast
 
 if TYPE_CHECKING:
     from trishul_snmp.manager import V2cManager
     from trishul_snmp.manager.pool import SnmpClientPool
+    from trishul_snmp.mib.bundle import MibBundle
     from trishul_snmp.types import OID, Response, VarBind
 
 HOST = "127.0.0.1"
@@ -46,13 +48,16 @@ THREE_VERSIONS = {"A": "0.7.2", "B": "0.7.3", "C": "0.7.4"}
 THREE_ORDERS = ("ABC", "CBA", "BCA", "ACB", "CAB", "BAC")
 SAMPLE_CPU = contextvars.ContextVar("sample_cpu", default=False)
 LAUNCH_TIMEOUT = 120
+_Result = TypeVar("_Result")
 
 
-class CpuSamples(TypedDict, total=False):
+class OptionalMetrics(TypedDict, total=False):
     cpu_ns: list[int]
+    module_reads: int
+    repeat_reads: int
 
 
-class Case(CpuSamples):
+class Case(OptionalMetrics):
     proof: object
     ns: list[int]
     peak_bytes: int | None
@@ -148,8 +153,7 @@ async def time_network(
     replies_per_call: int,
     samples: int,
 ) -> Case:
-    async def verify() -> object:
-        replies = await action()
+    def verify(replies: Sequence[Response]) -> object:
         if len(replies) != replies_per_call:
             raise ValueError("unexpected number of SNMP responses")
         return [verify_response(response, expected) for response in replies]
@@ -158,12 +162,12 @@ async def time_network(
 
 
 async def time_action(
-    action: Callable[[], Awaitable[object]],
-    verify: Callable[[], Awaitable[object]],
+    action: Callable[[], Awaitable[_Result]],
+    verify: Callable[[_Result], object],
     samples: int,
     warmups: int,
 ) -> Case:
-    proof = await verify()
+    proof = verify(await action())
     durations: list[int] = []
     cpu_samples: list[int] = []
     sample_cpu = SAMPLE_CPU.get()
@@ -174,7 +178,7 @@ async def time_action(
             cpu_start = time.process_time_ns() if sample_cpu else 0
             start = time.perf_counter_ns()
             try:
-                await action()
+                reply = await action()
             except Exception as exc:
                 raise RuntimeError(
                     f"sample {len(durations) + 1}/{samples} aborted: {type(exc).__name__}"
@@ -182,8 +186,9 @@ async def time_action(
             durations.append(time.perf_counter_ns() - start)
             if sample_cpu:
                 cpu_samples.append(time.process_time_ns() - cpu_start)
-        if await verify() != proof:
-            raise ValueError("network replies changed after timing")
+            if verify(reply) != proof:
+                raise ValueError(f"network reply changed at sample {len(durations)}")
+            del reply
     result: Case = {"ns": durations, "proof": proof, "peak_bytes": None}
     if sample_cpu:
         result["cpu_ns"] = cpu_samples
@@ -230,31 +235,34 @@ async def network_cases(ports: list[int], measure: bool) -> dict[str, Case]:
         return results
 
 
-def time_builder(
-    build: Callable[[], bytes | None],
-    expected: bytes,
+def time_sync(
+    action: Callable[[], object],
+    expected: object,
     samples: int,
     cpu_samples: list[int] | None = None,
+    *,
+    warmups: int = 100,
 ) -> tuple[list[int], int | None]:
-    if build() != expected:
-        raise ValueError("wire proof changed before timing")
+    if action() != expected:
+        raise ValueError("result changed before timing")
     times: list[int] = []
     if not samples:
         return times, None
-    for _ in range(100):
-        build()
+    for _ in range(warmups):
+        action()
     for _ in range(samples):
         cpu_start = time.process_time_ns() if cpu_samples is not None else 0
         start = time.perf_counter_ns()
-        build()
+        actual = action()
         times.append(time.perf_counter_ns() - start)
         if cpu_samples is not None:
             cpu_samples.append(time.process_time_ns() - cpu_start)
-    if build() != expected:
-        raise ValueError("wire proof changed after timing")
+        if actual != expected:
+            raise ValueError(f"result changed at sample {len(times)}")
+        del actual
     tracemalloc.start()
     try:
-        build()
+        action()
         _, peak = tracemalloc.get_traced_memory()
     finally:
         tracemalloc.stop()
@@ -311,7 +319,7 @@ def builder_cases(version: str, measure: bool) -> dict[str, Case]:
         if maximal and next_size is not None and next_size <= cap:
             raise ValueError(f"another varbind fits under cap {cap}")
         cpu_samples: list[int] | None = [] if SAMPLE_CPU.get() else None
-        ns, peak = time_builder(build, expected, samples, cpu_samples)
+        ns, peak = time_sync(build, expected, samples, cpu_samples)
         result: Case = {
             "proof": {
                 "wire_hex": raw.hex(),
@@ -333,6 +341,87 @@ def builder_cases(version: str, measure: bool) -> dict[str, Case]:
             484, 12 if version == "0.7.2" else 23, 0, maximal=version != "0.7.2"
         ),
     }
+
+
+def mib_cases(measure: bool) -> dict[str, Case]:
+    """Time a fresh lazy load and first query on the same ten-file catalog."""
+    from unittest.mock import patch
+
+    from trishul_snmp import load_bundle
+    from trishul_snmp.mib import loader
+
+    target = "BENCH-8-MIB"
+    oid = "1.3.6.1.4.1.99999.8"
+
+    def filtered(bundle: MibBundle) -> list[str]:
+        return [n.symbolic for n in bundle.search("mode", module=target)]
+
+    def imported(bundle: MibBundle) -> tuple[list[str], str | None]:
+        return filtered(bundle), bundle.reverse_enum_map(target, "mode").get(1)
+
+    def run(query: Callable[[MibBundle], object], expected: object) -> Case:
+        # Keep the loader spy and the repeated lookup outside all timed calls.
+        with patch.object(loader, "_load_module_json", wraps=loader._load_module_json) as read:
+            bundle = load_bundle(root, lazy=True)
+            first = query(bundle)
+            reads = read.call_count
+            if first != expected or query(bundle) != expected:
+                raise ValueError(f"unexpected lazy MIB result for {query.__name__}")
+            repeat = read.call_count - reads
+        cpu: list[int] = []
+        ns, peak = time_sync(
+            lambda: query(load_bundle(root, lazy=True)), expected, 100 * measure, cpu, warmups=10
+        )
+        return {
+            "ns": ns,
+            "cpu_ns": cpu,
+            "proof": expected,
+            "peak_bytes": peak,
+            "module_reads": reads,
+            "repeat_reads": repeat,
+        }
+
+    with tempfile.TemporaryDirectory(prefix="tsnmp-bench-") as directory:
+        root = Path(directory)
+        entries = []
+        index = {}
+        for i in range(1, 11):
+            name = f"BENCH-{i}-MIB"
+            filename = f"part-{i}.json"
+            address = f"1.3.6.1.4.1.99999.{i}"
+            payload: dict[str, object] = {"module": name, "generated_by": "trishul-smi"}
+            if i == 5:
+                # Only the manifest label is stale. The type has no OID of its own.
+                payload["types"] = {
+                    "State": {
+                        "class": "type",
+                        "constraints": {"kind": "enum", "data": [["ready", 1]]},
+                    }
+                }
+            else:
+                payload["imports"] = {"BENCH-5-MIB": ["State"]}
+                payload["objects"] = {
+                    "mode": {
+                        "class": "objecttype",
+                        "object_type": "OBJECT-TYPE",
+                        "nodetype": "scalar",
+                        "syntax": "State",
+                        "oid": address,
+                    }
+                }
+                index[address] = {"module": name, "object": "mode"}
+            entries.append({"file": filename, "module": "OLD-MIB" if i == 5 else name})
+            write_json(root / filename, payload)
+        write_json(root / "manifest.json", {"modules": entries})
+        write_json(root / "oid_index.json", {"oids": index})
+        hit = [f"{target}::mode"]
+        return {
+            "mib_filtered": run(filtered, hit),
+            "mib_import": run(imported, (hit, "ready")),
+            "mib_filter_miss": run(lambda b: b.search("", module="MISSING-MIB"), []),
+            "mib_qualified_miss": run(lambda b: b.resolve_node("MISSING-MIB", "mode"), None),
+            "mib_scalar": run(lambda b: b.lookup(oid + ".0").symbolic, f"{target}::mode.0"),
+        }
 
 
 def study_fanout(
@@ -360,8 +449,7 @@ def study_fanout(
             return await pool_get(pool)
         return await asyncio.gather(*(m.get(first) for m in managers[:size]))
 
-    async def verify() -> object:
-        replies = await action()
+    def verify(replies: Sequence[Response]) -> object:
         if len(replies) != size:
             raise ValueError(f"unexpected fan-out count: {len(replies)}")
         return [
@@ -398,15 +486,14 @@ async def study_network(ports: list[int], measure: bool, rotation: int) -> dict[
         async def bulk() -> Sequence[Response]:
             return (await manager.get_bulk(first, max_repetitions=REPS),)
 
-        async def walk_proof() -> object:
-            walk = await manager.bulkwalk(WALK_PREFIX, max_repetitions=REPS)
+        def walk_proof(walk: tuple[VarBind, ...]) -> object:
             rows = [((vb.oid), vb.value.type_name, vb.value.to_display_string()) for vb in walk]
             if rows != [((*WALK_PREFIX, i), "integer", str(i)) for i in range(1, WALK_ROWS + 1)]:
                 raise ValueError("unexpected BULKWALK rows")
             return rows
 
         async def walk_case() -> Case:
-            async def action() -> object:
+            async def action() -> tuple[VarBind, ...]:
                 return await manager.bulkwalk(WALK_PREFIX, max_repetitions=REPS)
 
             return await time_action(action, walk_proof, 72 * measure, 12)
@@ -479,6 +566,8 @@ def worker(source: Path, side: str, ports: list[int], mode: str) -> Report:
     else:
         cases = asyncio.run(network_cases(ports, measure))
     cases.update(builder_cases(version, measure))
+    if three:
+        cases.update(mib_cases(measure))
     source_identity(source, version)
     return {
         "version": version,
@@ -617,6 +706,8 @@ def summarize(report: Report) -> dict[str, object]:
             if len(cpu) != len(ns):
                 raise ValueError("CPU and wall sample counts must match")
             row.update(median_cpu_us=statistics.median(cpu) / 1000, p95_cpu_us=cpu[q] / 1000)
+        if "module_reads" in data:
+            row.update(module_reads=data["module_reads"], repeat_reads=data["repeat_reads"])
         summary[name] = row
     return summary
 
