@@ -1,14 +1,21 @@
 # Benchmarks
 
-Historical performance measurements comparing `trishul-snmp 0.7.2` against `pysnmp 7.1.32` and Net-SNMP `5.9.3` C CLI tools (`snmpget`, `snmpwalk`, `snmpbulkwalk`).
+**Latest results** are in the [December 29 installed-wheel comparison](benchmarks-0.7.4.md).
+It covers the revised 0.7.4 candidate, both preceding releases, two complete
+runs, and the cost of verifying lazy MIB lookups. The studies below used
+earlier snapshots. Their timings remain separate.
 
-Start with the [three-release benchmark](#three-release-benchmark) for v0.7.2, v0.7.3 and the 0.7.4 candidate. For the earlier two-release pool and fleet measurements, see the [extended 64-endpoint release study](#extended-64-endpoint-release-study). The earlier [paired 0.7.2 vs 0.7.4 release benchmark](#paired-release-benchmark) used 16 endpoints. For the separate 0.7.3 baseline, see the [paired responder measurements](#paired-073-and-074-candidate-results). The older cross-library comparisons below report OID and value equivalence checks and were not rerun for 0.7.4.
+Earlier studies include the [three-release benchmark](#three-release-benchmark),
+the [64-endpoint release study](#extended-64-endpoint-release-study), the
+[16-endpoint comparison](#paired-release-benchmark) and the
+[paired responder measurements](#paired-073-and-074-candidate-results).
+The comparisons with `pysnmp 7.1.32` and Net-SNMP `5.9.3` used 0.7.2.
 
 ---
 
 ## Three-release benchmark
 
-This fresh run includes [v0.7.2 (A)](https://github.com/tosumitdhaka/trishul-snmp/commit/2402b901b3899a38f10c09fd8d7163423e63ee30),
+This earlier run includes [v0.7.2 (A)](https://github.com/tosumitdhaka/trishul-snmp/commit/2402b901b3899a38f10c09fd8d7163423e63ee30),
 [v0.7.3 (B)](https://github.com/tosumitdhaka/trishul-snmp/commit/6458689a3c2ac7f6f902d695d03af66d651ec919),
 and the [unreleased 0.7.4 candidate (C)](https://github.com/tosumitdhaka/trishul-snmp/commit/f57579f36c77c0d7533251a2c48c4db94707c4fc).
 It does not combine samples with the older two-release studies.
@@ -159,21 +166,23 @@ result, not a portable wall-latency estimate for the pool.
 
 ### Reproduce
 
-From a checkout containing this driver, create clean worktrees and build
-one wheel per revision using the same interpreter and backend:
+To replay this earlier study, use the [original driver at 1668e93](https://github.com/tosumitdhaka/trishul-snmp/blob/1668e93eb1984106c23f5033cf3985780180435c/scripts/benchmark_release_pair.py).
+The current driver adds five MIB cases and checks each timed reply.
 
 ```sh
 work=$(mktemp -d)
+git show 1668e93eb1984106c23f5033cf3985780180435c:scripts/benchmark_release_pair.py > "$work/driver.py"
 git worktree add --detach "$work/a" 2402b901b3899a38f10c09fd8d7163423e63ee30
 git worktree add --detach "$work/b" 6458689a3c2ac7f6f902d695d03af66d651ec919
 git worktree add --detach "$work/c" f57579f36c77c0d7533251a2c48c4db94707c4fc
 python3 -m venv "$work/build"
+"$work/build/bin/python" -m pip install --upgrade pip
 "$work/build/bin/python" -m pip install hatchling==1.33.0
 for source in "$work/a" "$work/b" "$work/c"; do
   "$work/build/bin/python" -m pip wheel --no-deps --no-build-isolation \
     --wheel-dir "$work/wheels" "$source"
 done
-"$work/build/bin/python" -B -P -S scripts/benchmark_release_pair.py \
+"$work/build/bin/python" -B -P -S "$work/driver.py" \
   --study --baseline "$work/a" --midpoint "$work/b" --candidate "$work/c" \
   --wheelhouse "$work/wheels" --client-cpu 2 --fixture-cpu 5 \
   --controls 4 --pairs 6 --out "$work/results"

@@ -48,7 +48,8 @@ Follow this checklist for every release. Steps should be completed in order.
 
 - [ ] Run the full quality gate on a clean editable install:
   ```bash
-  pip install -e ".[dev,v3]"
+  python3 -m pip install --upgrade pip
+  python3 -m pip install -e ".[dev,v3]"
   ruff check trishul_snmp tests scripts
   ruff format trishul_snmp tests scripts --check
   mypy trishul_snmp
@@ -56,7 +57,7 @@ Follow this checklist for every release. Steps should be completed in order.
   ```
   To run the local gate with its build tool installed, use
   ```bash
-  python3 -m pip install --upgrade pip hatch
+  python3 -m pip install hatch
   python3 scripts/run_release_gate.py
   ```
   Each build goes in a fresh subdirectory under `--dist-dir`. The gate upgrades

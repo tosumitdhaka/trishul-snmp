@@ -36,6 +36,7 @@
 Use `trishul-snmp` to poll devices asynchronously or handle traps and informs. In a Python 3.10+ virtual environment:
 
 ```sh
+python -m pip install --upgrade pip
 python -m pip install trishul-snmp==0.7.3
 trishul-snmp version
 ```
@@ -209,6 +210,10 @@ trishul-snmp listen --port 1162 --community-env SNMP_COMM --json
 ```
 
 ## Performance & Benchmarks
+
+The [0.7.4 candidate comparison](docs/benchmarks-0.7.4.md) uses installed wheels for 0.7.2, 0.7.3 and 0.7.4. For the same 476-byte capped GETBULK reply, the 0.7.4 builder took about **58% less time** than 0.7.3 in both runs. A filtered MIB hit read one of ten files. Verifying a missing module or a scalar instance could read all ten. Loopback pool timings varied with the workload and host.
+
+### Historical cross-library comparison
 
 Apples-to-apples Python comparison across **pre-sprint `trishul-snmp v0.6.2`** (`2026-09-29`), **`trishul-snmp v0.7.2`**, and **`pysnmp 7.1.32`** on the same host (`CPython 3.11.2`, `Linux 6.12.105+` `x86_64`, Intel Xeon 6985P-C 2 vCPUs). Each implementation ran in an isolated subprocess against the same separate-process 16-port UDP loopback responder (`127.0.0.1`, 1,000 OIDs), verifying exact OID/value equivalence before timing (`lookupMib=False` and reused `SnmpEngine` for `pysnmp`). The 16-endpoint pool test uses **16 loopback ports** to isolate client/codec overhead rather than network latency.
 

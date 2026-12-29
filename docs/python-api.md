@@ -325,6 +325,12 @@ stays byte-identical when the bundle has no metadata, and older bundles whose
 
 ## Bundle helpers
 
+Use `load_bundle(path, lazy=True)` to defer reading module files in a directory
+with both sidecars. Qualified names, imported types and filtered queries use
+the module names in the files. A stale manifest label or an unknown module
+can require scanning the remaining files. See [bundle discovery](bundles.md#directory-discovery-rules)
+for the lookup rules and [measured file reads](benchmarks-0.7.4.md#lazy-mib-lookups).
+
 ```python
 from trishul_snmp import load_bundle
 

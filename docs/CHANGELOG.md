@@ -22,6 +22,7 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- The [installed-wheel comparison](benchmarks-0.7.4.md) now checks each measured reply and includes first-use costs for filtered search, imported enum labels, missing modules and scalar instances.
 - **Size-capped GETBULK replies (#75):** The responder reuses encoded varbinds when fitting a reply to its byte limit. It preserves the ordered prefix and the wire bytes; this is not a general latency or throughput claim. OID-table insertion and missing-instance lookup were profiled but left unchanged.
 - **Benchmark interpretation (#74):** The [responder benchmark](benchmarks.md#responder-byte-path-benchmark) times the bytes the responder sends, checks them before timing, and reports fitting and capped replies separately. The two published 16-host comparisons are historical; neither has a paired runner in this checkout.
 
