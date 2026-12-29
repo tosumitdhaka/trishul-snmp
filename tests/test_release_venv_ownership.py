@@ -17,6 +17,25 @@ from scripts import run_release_gate as gate
 from scripts import validate_ecosystem as ecosystem
 
 
+def test_ecosystem_worker_and_launchers_ignore_caller_import_paths(tmp_path, monkeypatch):
+    monkeypatch.setenv("PYTHONPATH", str(ecosystem.REPO_ROOT))
+    monkeypatch.setenv("PYTHONHOME", str(tmp_path))
+    monkeypatch.setenv("PIP_NO_INDEX", "1")
+    with (
+        patch.object(venv, "EnvBuilder"),
+        patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as run,
+    ):
+        assert ecosystem.main(["--mib-dir", str(tmp_path)]) == 0
+        worker = run.call_args.args[0]
+        assert worker[1:4] == ["-I", str(ecosystem.SCRIPT_PATH), "--worker-config"]
+        ecosystem._run_checked(["tsnmp", "version"], cwd=tmp_path)
+        for call in run.call_args_list:
+            env = call.kwargs["env"]
+            assert "PYTHONPATH" not in env
+            assert "PYTHONHOME" not in env
+            assert env["PIP_NO_INDEX"] == "1"
+
+
 class TestReleaseVenvOwnership(unittest.TestCase):
     def setUp(self) -> None:
         temp = tempfile.TemporaryDirectory()

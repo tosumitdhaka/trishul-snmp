@@ -346,13 +346,14 @@ def _run_parent(args: argparse.Namespace) -> int:
 
         worker_command = [
             str(python_bin),
+            "-I",
             str(SCRIPT_PATH),
             "--worker-config",
             str(config_path),
         ]
         if args.json_output:
             worker_command.append("--json")
-        completed = subprocess.run(worker_command, text=True, check=False)
+        completed = subprocess.run(worker_command, text=True, check=False, env=_subprocess_env())
         if completed.returncode != 0:
             keep_work_dir = True
         return completed.returncode
@@ -1191,6 +1192,9 @@ def _run_checked(command: list[str], *, cwd: Path) -> subprocess.CompletedProces
 
 def _subprocess_env() -> dict[str, str]:
     env = os.environ.copy()
+    # Console launchers cannot use -I. A caller's checkout can mask the installed build.
+    env.pop("PYTHONPATH", None)
+    env.pop("PYTHONHOME", None)
     env.setdefault("PYTHONUNBUFFERED", "1")
     return env
 

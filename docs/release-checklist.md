@@ -85,17 +85,21 @@ Follow this checklist for every release. Steps should be completed in order.
 
 - [ ] Smoke-test the built wheel from a clean venv:
   ```bash
-  python -m venv /tmp/tsnmp-release-test
-  /tmp/tsnmp-release-test/bin/python -I -m pip install --upgrade pip
   unset PYTHONPATH PYTHONHOME
-  /tmp/tsnmp-release-test/bin/pip install "dist/trishul_snmp-x.y.z-py3-none-any.whl[v3]"
-  /tmp/tsnmp-release-test/bin/tsnmp version
-  /tmp/tsnmp-release-test/bin/trishul-snmp version
-  /tmp/tsnmp-release-test/bin/python -I -c "from trishul_snmp import UsmLocalEngine, V2cManager, V3Manager, V3Notifier, load_bundle; print('import ok')"
-  /tmp/tsnmp-release-test/bin/tsnmp get --help >/dev/null
-  /tmp/tsnmp-release-test/bin/tsnmp get --snmp-version 3 --help >/dev/null
-  /tmp/tsnmp-release-test/bin/tsnmp trap --snmp-version 3 --help >/dev/null
+  smoke=$(mktemp -d)
+  wheel="$PWD/dist/trishul_snmp-x.y.z-py3-none-any.whl"
+  python -m venv "$smoke"
+  "$smoke/bin/python" -I -m pip install --upgrade pip
+  "$smoke/bin/python" -I -m pip install "${wheel}[v3]"
+  "$smoke/bin/tsnmp" version
+  "$smoke/bin/trishul-snmp" version
+  "$smoke/bin/python" -I -c "from trishul_snmp import UsmLocalEngine, V2cManager, V3Manager, V3Notifier, load_bundle"
+  "$smoke/bin/tsnmp" get --help >/dev/null
+  "$smoke/bin/tsnmp" get --snmp-version 3 --help >/dev/null
+  "$smoke/bin/tsnmp" trap --snmp-version 3 --help >/dev/null
   ```
+  Keep this shell open for the following checks so `$smoke` and `$wheel` still
+  refer to this run.
 
 - [ ] Verify the wheel has no duplicate entries:
   ```bash
@@ -110,6 +114,7 @@ Follow this checklist for every release. Steps should be completed in order.
 - [ ] Run ecosystem validation against the intended `tsmi` pairing:
   ```bash
   python3 scripts/validate_ecosystem.py \
+    --no-editable-tsnmp --tsnmp-spec "$wheel" \
     --tsmi-version 0.5.2 \
     --mib-dir /var/lib/mibs/ietf \
     --mib-dir /var/lib/mibs/iana \
@@ -125,21 +130,21 @@ Follow this checklist for every release. Steps should be completed in order.
 
 - [ ] If a reachable test SNMP agent is available, do one live smoke test from the clean venv:
   ```bash
-  /tmp/tsnmp-release-test/bin/tsnmp get --host 127.0.0.1 1.3.6.1.2.1.1.3.0
+  "$smoke/bin/tsnmp" get --host 127.0.0.1 1.3.6.1.2.1.1.3.0
   ```
   This is optional but useful for catching packaging or runtime issues that unit tests may miss.
 
 - [ ] If a reachable SNMPv3 test agent/receiver is available, do one CLI v3 smoke test as well:
   ```bash
-  /tmp/tsnmp-release-test/bin/tsnmp get --host 127.0.0.1 --snmp-version 3 --username testuser 1.3.6.1.2.1.1.3.0
-  /tmp/tsnmp-release-test/bin/tsnmp trap --host 127.0.0.1 --snmp-version 3 --username testuser \
+  "$smoke/bin/tsnmp" get --host 127.0.0.1 --snmp-version 3 --username testuser 1.3.6.1.2.1.1.3.0
+  "$smoke/bin/tsnmp" trap --host 127.0.0.1 --snmp-version 3 --username testuser \
     --local-engine-id 8000010203 --local-engine-boots 1 --local-engine-time 1 1.3.6.1.6.3.1.1.5.3
   ```
   For `v0.4.2+`, add one inbound/offline v3 smoke as well when a local receiver is available:
   ```bash
-  /tmp/tsnmp-release-test/bin/tsnmp listen --snmp-version 3 --username testuser \
+  "$smoke/bin/tsnmp" listen --snmp-version 3 --username testuser \
     --local-engine-id 8000010203 --local-engine-boots 1 --local-engine-time 1 --count 1
-  /tmp/tsnmp-release-test/bin/tsnmp decode-notification --snmp-version 3 --username testuser \
+  "$smoke/bin/tsnmp" decode-notification --snmp-version 3 --username testuser \
     --file ./capture-v3-notification.ber
   ```
 

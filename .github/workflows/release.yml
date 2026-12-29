@@ -123,8 +123,11 @@ jobs:
           sdist/bin/pip install --quiet --no-cache-dir "$dist"/trishul_snmp-*.tar.gz
           sdist/bin/python -I "$verifier" --verify-installed-version "$TAG_VERSION"
           # The wheel venv is still active. Check the sdist launchers explicitly.
-          test "$(sdist/bin/tsnmp version)" = "$TAG_VERSION"
-          test "$(sdist/bin/trishul-snmp version)" = "$TAG_VERSION"
+          # Standalone assignments propagate a failing launcher's exit code.
+          SDIST_TSNMP_VERSION="$(sdist/bin/tsnmp version)"
+          SDIST_TRISHUL_VERSION="$(sdist/bin/trishul-snmp version)"
+          test "$SDIST_TSNMP_VERSION" = "$TAG_VERSION"
+          test "$SDIST_TRISHUL_VERSION" = "$TAG_VERSION"
 
   # ------------------------------------------------------------------ #
   # Publish to PyPI via OIDC trusted publishing (no API token needed).
