@@ -308,25 +308,13 @@ def _wheel_smoke_test(settings: Settings, report: ReleaseGateReport) -> str:
     detail = ""
     try:
         wheel_test_venv = _create_venv(wheel_test_venv)
-        wheel_python = wheel_test_venv / _bin_dir_name() / _python_name()
         wheel_tsnmp = wheel_test_venv / _bin_dir_name() / _executable_name("tsnmp")
-        _run_checked([str(wheel_python), "-m", "pip", "install", str(wheel_path)])
+        result = _install_and_check(wheel_test_venv, wheel_path, settings.project_version)
+        _run_checked([str(wheel_tsnmp), "get", "--help"], installed=True)
+        _run_checked([str(wheel_tsnmp), "get", "--snmp-version", "3", "--help"], installed=True)
+        _run_checked([str(wheel_tsnmp), "trap", "--snmp-version", "3", "--help"], installed=True)
 
-        version_result = _run_checked([str(wheel_tsnmp), "version"])
-        installed_version = version_result.stdout.strip()
-        if installed_version != settings.project_version:
-            raise ReleaseGateError(
-                f"Wheel smoke test version mismatch: expected {settings.project_version}, "
-                f"got {installed_version}"
-            )
-
-        import_output = _check_install(wheel_python, settings.project_version)
-
-        _run_checked([str(wheel_tsnmp), "get", "--help"])
-        _run_checked([str(wheel_tsnmp), "get", "--snmp-version", "3", "--help"])
-        _run_checked([str(wheel_tsnmp), "trap", "--snmp-version", "3", "--help"])
-
-        detail_parts = [f"tsnmp version={installed_version}", import_output, "cli help ok"]
+        detail_parts = [result, "cli help ok"]
         if settings.smoke_host is not None:
             live_result = _run_checked(
                 [
@@ -339,7 +327,8 @@ def _wheel_smoke_test(settings: Settings, report: ReleaseGateReport) -> str:
                     "--community",
                     settings.smoke_community,
                     "1.3.6.1.2.1.1.3.0",
-                ]
+                ],
+                installed=True,
             )
             detail_parts.append(f"live={live_result.stdout.strip()}")
 
@@ -357,11 +346,24 @@ def _sdist_smoke_test(settings: Settings, report: ReleaseGateReport) -> str:
         raise ReleaseGateError("Sdist path is not available; build step must succeed first")
     with tempfile.TemporaryDirectory(prefix="tsnmp-sdist-smoke-") as tmp:
         env = _create_venv(Path(tmp).resolve())
-        python = env / _bin_dir_name() / _python_name()
-        _run_checked(
-            [str(python), "-I", "-m", "pip", "install", "--no-cache-dir", report.sdist_path]
-        )
-        return _check_install(python, settings.project_version)
+        return _install_and_check(env, Path(report.sdist_path), settings.project_version)
+
+
+def _install_and_check(env: Path, artifact: Path, expected: str) -> str:
+    bin_dir = env / _bin_dir_name()
+    python = bin_dir / _python_name()
+    # Match the tag workflow. Some ensurepip versions (including pip 25.0.1)
+    # parse our "dev" extra as a version when evaluating the "v3" marker.
+    install = [str(python), "-I", "-m", "pip", "install", "--no-cache-dir"]
+    _run_checked([*install, "--upgrade", "pip"], installed=True)
+    _run_checked([*install, str(artifact)], installed=True)
+    result = _check_install(python, expected)
+    for name in ("tsnmp", "trishul-snmp"):
+        cli = bin_dir / _executable_name(name)
+        version = _run_checked([str(cli), "version"], installed=True).stdout.strip()
+        if version != expected:
+            raise ReleaseGateError(f"{name} version mismatch: expected {expected}, got {version}")
+    return f"{result}; both CLI versions={expected}"
 
 
 def _check_install(python: Path, expected: str) -> str:
@@ -372,7 +374,7 @@ def _check_install(python: Path, expected: str) -> str:
         "--verify-installed-version",
         expected,
     ]
-    return _run_checked(command, cwd=REPO_ROOT.parent).stdout.strip()
+    return _run_checked(command, installed=True).stdout.strip()
 
 
 def _verify_installed_version(expected: str) -> str:
@@ -446,22 +448,22 @@ def _require_wheel_path(report: ReleaseGateReport) -> Path:
 
 
 def _run_checked(
-    command: list[str], *, cwd: Path | None = None
+    command: list[str], *, installed: bool = False
 ) -> subprocess.CompletedProcess[str]:
+    env = os.environ.copy()
+    env.setdefault("PYTHONUNBUFFERED", "1")
+    if installed:
+        # Console-script launchers cannot pass -I to their interpreter.
+        env.pop("PYTHONPATH", None)
+        env.pop("PYTHONHOME", None)
     return subprocess.run(
         command,
-        cwd=REPO_ROOT if cwd is None else cwd,
+        cwd=REPO_ROOT.parent if installed else REPO_ROOT,
         text=True,
         capture_output=True,
         check=True,
-        env=_subprocess_env(),
+        env=env,
     )
-
-
-def _subprocess_env() -> dict[str, str]:
-    env = os.environ.copy()
-    env.setdefault("PYTHONUNBUFFERED", "1")
-    return env
 
 
 def _render_report(report: ReleaseGateReport) -> str:

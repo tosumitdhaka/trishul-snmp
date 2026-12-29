@@ -54,15 +54,22 @@ Follow this checklist for every release. Steps should be completed in order.
   mypy trishul_snmp
   pytest --cov=trishul_snmp --cov-report=term-missing:skip-covered --cov-fail-under=95 -q
   ```
-  Helper:
+  To run the local gate with its build tool installed, use
   ```bash
+  python3 -m pip install --upgrade pip hatch
   python3 scripts/run_release_gate.py
   ```
-  This runs the local release gate end to end: lint, format check, mypy, pytest,
-  coverage, build, and smoke tests of the new wheel and sdist. Each build goes
-  in a fresh subdirectory under `--dist-dir`. Installed imports are checked outside
-  the checkout in isolated mode. If you supply a test venv path, use a new
-  or empty directory; a populated one is refused, not replaced.
+  Each build goes in a fresh subdirectory under `--dist-dir`. The gate upgrades
+  pip in separate wheel and sdist environments before installation. The pip
+  25.0.1 bundled with some Python builds can fail on the package extras with
+  `InvalidVersion: 'dev'`. For offline checks, make a recent pip wheel and
+  Hatchling with its dependencies available via an absolute `PIP_FIND_LINKS`
+  path and set `PIP_NO_INDEX=1`.
+
+  Both installations must pass isolated imports and report the expected version
+  through both CLI names. These checks run outside the checkout with
+  `PYTHONPATH` and `PYTHONHOME` unset. Supply a new or empty directory for
+  `--wheel-test-venv`. The gate refuses populated directories.
   It also checks that the base wheel exposes the public SNMPv3 symbols and CLI help
   surface without requiring `[v3]`. Use `--smoke-host 127.0.0.1` to add a live
   post-install `tsnmp get` smoke test against a reachable local agent. The explicit
@@ -78,10 +85,12 @@ Follow this checklist for every release. Steps should be completed in order.
 - [ ] Smoke-test the built wheel from a clean venv:
   ```bash
   python -m venv /tmp/tsnmp-release-test
+  /tmp/tsnmp-release-test/bin/python -I -m pip install --upgrade pip
+  unset PYTHONPATH PYTHONHOME
   /tmp/tsnmp-release-test/bin/pip install "dist/trishul_snmp-x.y.z-py3-none-any.whl[v3]"
   /tmp/tsnmp-release-test/bin/tsnmp version
   /tmp/tsnmp-release-test/bin/trishul-snmp version
-  /tmp/tsnmp-release-test/bin/python -c "from trishul_snmp import UsmLocalEngine, V2cManager, V3Manager, V3Notifier, load_bundle; print('import ok')"
+  /tmp/tsnmp-release-test/bin/python -I -c "from trishul_snmp import UsmLocalEngine, V2cManager, V3Manager, V3Notifier, load_bundle; print('import ok')"
   /tmp/tsnmp-release-test/bin/tsnmp get --help >/dev/null
   /tmp/tsnmp-release-test/bin/tsnmp get --snmp-version 3 --help >/dev/null
   /tmp/tsnmp-release-test/bin/tsnmp trap --snmp-version 3 --help >/dev/null

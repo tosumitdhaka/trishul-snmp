@@ -30,8 +30,10 @@ class TestReleaseVenvOwnership(unittest.TestCase):
             report.wheel_path = str(settings.dist_dir / "unused.whl")
             return "mock build"
 
-        def fake_command(command: list[str]) -> subprocess.CompletedProcess[str]:
-            if command[1:4] == ["-m", "pip", "install"]:
+        def fake_command(
+            command: list[str], *, installed=False
+        ) -> subprocess.CompletedProcess[str]:
+            if installed and command[-1].endswith(".whl"):
                 raise RuntimeError("mock install failure")
             return subprocess.CompletedProcess(command, 0, stdout="")
 

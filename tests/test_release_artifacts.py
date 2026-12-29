@@ -67,9 +67,7 @@ def test_gate_uses_only_this_builds_artifacts(tmp_path, monkeypatch, capsys):
     assert all((dist / name).read_bytes() == b"caller-owned stale file" for name in (WHEEL, SDIST))
 
 
-def make_broken_sdist(path):
-    # A valid, installable sdist whose self-contained PEP 517 backend returns
-    # a metadata-only wheel. It needs no index, build dependencies or compiler.
+def _incomplete_wheel(*, include_package):
     wheel = io.BytesIO()
     with zipfile.ZipFile(wheel, "w") as archive:
         archive.writestr(
@@ -78,8 +76,21 @@ def make_broken_sdist(path):
         archive.writestr(
             f"{INFO}/WHEEL", "Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n"
         )
+        if include_package:
+            archive.writestr(PACKAGE, MODULE)
+            archive.writestr(
+                f"{INFO}/entry_points.txt",
+                "[console_scripts]\ntsnmp = trishul_snmp.cli.main:run\n"
+                "trishul-snmp = trishul_snmp.cli.main:run\n",
+            )
         records = [*archive.namelist(), f"{INFO}/RECORD"]
         archive.writestr(f"{INFO}/RECORD", "".join(f"{name},,\n" for name in records))
+    return wheel.getvalue()
+
+
+def make_broken_sdist(path):
+    # A valid, installable sdist whose self-contained PEP 517 backend returns
+    # a metadata-only wheel. It needs no index, build dependencies or compiler.
     backend = (
         "import shutil\nfrom pathlib import Path\n"
         "def build_wheel(wheel_directory, config_settings=None, metadata_directory=None):\n"
@@ -91,7 +102,7 @@ def make_broken_sdist(path):
         for name, data in (
             ("pyproject.toml", pyproject.encode()),
             ("backend.py", backend.encode()),
-            (WHEEL, wheel.getvalue()),
+            (WHEEL, _incomplete_wheel(include_package=False)),
         ):
             info = tarfile.TarInfo(f"trishul_snmp-{VERSION}/{name}")
             info.size = len(data)
@@ -121,6 +132,47 @@ def test_sdist_missing_package_fails_despite_healthy_checkout(tmp_path, monkeypa
         gate._sdist_smoke_test(settings, report)
     assert "--verify-installed-version" in failed.value.cmd
     assert "No module named 'trishul_snmp'" in failed.value.stderr
+
+
+def test_missing_cli_fails_despite_checkout_on_pythonpath(tmp_path, monkeypatch):
+    checkout = tmp_path / "checkout"
+    cli = checkout / "trishul_snmp" / "cli"
+    cli.mkdir(parents=True)
+    (checkout / PACKAGE).write_text(MODULE, encoding="utf-8")
+    (cli / "main.py").write_text(f"def run(): print('{VERSION}')\n", encoding="utf-8")
+    monkeypatch.setenv("PYTHONPATH", str(checkout))
+    monkeypatch.setenv("PIP_NO_INDEX", "1")
+    monkeypatch.setenv("PIP_DISABLE_PIP_VERSION_CHECK", "1")
+    wheel = tmp_path / WHEEL
+    wheel.write_bytes(_incomplete_wheel(include_package=True))
+    report = gate.ReleaseGateReport(sys.executable, VERSION, wheel_path=str(wheel))
+    settings = gate.Settings(
+        Path(sys.executable), VERSION, tmp_path, None, False, None, 161, "", False
+    )
+    with pytest.raises(subprocess.CalledProcessError) as failed:
+        gate._wheel_smoke_test(settings, report)
+    assert failed.value.cmd[-1] == "version"
+    assert "trishul_snmp.cli" in failed.value.stderr
+
+
+def test_installed_commands_use_clean_environment_and_upgrade_pip(tmp_path, monkeypatch):
+    monkeypatch.setenv("PYTHONPATH", str(gate.REPO_ROOT))
+    monkeypatch.setenv("PYTHONHOME", str(gate.REPO_ROOT))
+    commands = []
+
+    def run(command, *, cwd, env, **kwargs):
+        assert not cwd.is_relative_to(gate.REPO_ROOT)
+        assert "PYTHONPATH" not in env and "PYTHONHOME" not in env
+        commands.append(command)
+        return subprocess.CompletedProcess(command, 0, stdout=VERSION)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    gate._install_and_check(tmp_path, tmp_path / SDIST, VERSION)
+    pip = ["-I", "-m", "pip", "install", "--no-cache-dir"]
+    assert commands[0][1:] == [*pip, "--upgrade", "pip"]
+    assert commands[1][1:] == [*pip, str(tmp_path / SDIST)]
+    assert "--verify-installed-version" in commands[2]
+    assert [Path(cmd[0]).stem for cmd in commands[3:]] == ["tsnmp", "trishul-snmp"]
 
 
 def test_install_probe_checks_module_metadata_and_origin(tmp_path):
