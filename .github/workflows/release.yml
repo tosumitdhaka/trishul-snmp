@@ -88,7 +88,7 @@ jobs:
       - name: Verify the installed wheel and sdist
         run: |
           cd "$(mktemp -d "$RUNNER_TEMP/release-smoke.XXXXXXXX")"
-          unset PYTHONPATH
+          unset PYTHONPATH PYTHONHOME
           dist="$RUNNER_TEMP/release-input"
           verifier="$GITHUB_WORKSPACE/scripts/run_release_gate.py"
           python -m venv wheel
@@ -122,6 +122,9 @@ jobs:
           sdist/bin/pip install --quiet --upgrade pip
           sdist/bin/pip install --quiet --no-cache-dir "$dist"/trishul_snmp-*.tar.gz
           sdist/bin/python -I "$verifier" --verify-installed-version "$TAG_VERSION"
+          # The wheel venv is still active. Check the sdist launchers explicitly.
+          test "$(sdist/bin/tsnmp version)" = "$TAG_VERSION"
+          test "$(sdist/bin/trishul-snmp version)" = "$TAG_VERSION"
 
   # ------------------------------------------------------------------ #
   # Publish to PyPI via OIDC trusted publishing (no API token needed).
