@@ -117,6 +117,11 @@ Follow this checklist for every release. Steps should be completed in order.
   ```
   This validates `tsmi` CLI output shapes, standalone module JSON loading, directory sidecar loading, live manager calls against a real agent, local trap/inform send/listen/decode, and local responder behavior.
 
+  When choosing `--work-dir`, leave `worker-config.json`, `compile-plain`,
+  `compile-manifest` and `compile-full` unused. The validator refuses
+  collisions and keeps existing data intact. Place any explicit `--venv-dir`
+  outside these four paths.
+
 - [ ] If a reachable test SNMP agent is available, do one live smoke test from the clean venv:
   ```bash
   /tmp/tsnmp-release-test/bin/tsnmp get --host 127.0.0.1 1.3.6.1.2.1.1.3.0

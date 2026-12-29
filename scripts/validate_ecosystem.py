@@ -149,7 +149,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--work-dir",
         type=Path,
         help=(
-            "Working directory for the venv and artifacts; "
+            "Working directory with unused worker-config.json and compile output paths; "
             "no symlinks, junctions, or '..' in the path"
         ),
     )
@@ -324,6 +324,12 @@ def _run_parent(args: argparse.Namespace) -> int:
     try:
         requested_venv = _checked_directory_path(args.venv_dir) if args.venv_dir else None
         work_dir, created_temp = _prepare_work_dir(args.work_dir)
+        for name in ("worker-config.json", "compile-plain", "compile-manifest", "compile-full"):
+            output = work_dir / name
+            if os.path.lexists(output):
+                raise ValidationError(f"Validation output already exists: {output}")
+            if requested_venv is not None and requested_venv.is_relative_to(output):
+                raise ValidationError(f"Venv destination overlaps validation output: {output}")
         venv_dir = _create_venv(requested_venv or (work_dir / "venv"))
         python_bin = _venv_executable(_venv_bin_dir(venv_dir), "python")
         _install_packages(
@@ -335,7 +341,8 @@ def _run_parent(args: argparse.Namespace) -> int:
 
         config_path = work_dir / "worker-config.json"
         config = _build_worker_config(args, work_dir=work_dir, venv_dir=venv_dir)
-        config_path.write_text(json.dumps(config, indent=2), encoding="utf-8")
+        with config_path.open("x", encoding="utf-8") as stream:
+            json.dump(config, stream, indent=2)
 
         worker_command = [
             str(python_bin),
@@ -451,7 +458,8 @@ def _install_packages(
     editable_tsnmp: bool,
     tsmi_spec: str,
 ) -> None:
-    pip_base = [str(python_bin), "-m", "pip", "install"]
+    pip_base = [str(python_bin), "-I", "-m", "pip", "install"]
+    _run_checked([*pip_base, "--upgrade", "pip"], cwd=REPO_ROOT)
     if editable_tsnmp:
         tsnmp_target = str(Path(tsnmp_spec).expanduser().resolve())
         _run_checked([*pip_base, "-e", tsnmp_target], cwd=REPO_ROOT)
@@ -597,9 +605,8 @@ def _compile_bundle(
     emit_manifest: bool = False,
     emit_oid_index: bool = False,
 ) -> str:
-    if output_dir.exists():
-        shutil.rmtree(output_dir)
-    output_dir.mkdir(parents=True, exist_ok=True)
+    # Also reject collisions introduced after the parent checked the paths.
+    output_dir.mkdir()
 
     command = [str(ctx.tsmi_bin), "compile", *ctx.settings.mibs, "-o", str(output_dir)]
     for mib_dir in ctx.settings.mib_dirs:

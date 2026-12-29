@@ -14,6 +14,7 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **SNMPv1 bulk requests (#52):** A pooled GETBULK emulated with GETNEXT keeps returning results from longer columns when another column ends, like the standalone manager. Positive error indices in a reduced batch refer to the original request positions. When a single-column fallback returns `tooBig` with error index zero, zero is preserved; it does not identify a failed column.
 - **UDP lifecycle (#71):** Closing a dual-stack pool starts shutdown for both socket families before waiting. Server shutdown coordinates with an in-progress bind, and opening a manager again after endpoint loss no longer trusts a stale open flag. A delayed callback from a retired pool socket no longer fails requests after the pool reopens (#90).
 - **Release checks (#70)** refuse populated virtualenv destinations. The local gate builds into a fresh directory under `--dist-dir`, upgrades pip in each smoke environment and checks both CLI versions and the installed module for each artifact outside the checkout. A checkout on `PYTHONPATH` can no longer hide missing CLI files.
+- **Ecosystem validation** preserves existing worker configuration and compile directories when a caller reuses a work directory.
 
 ### Added
 

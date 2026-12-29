@@ -9,7 +9,9 @@ import unittest
 import venv
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
+
+import pytest
 
 from scripts import run_release_gate as gate
 from scripts import validate_ecosystem as ecosystem
@@ -99,6 +101,38 @@ class TestReleaseVenvOwnership(unittest.TestCase):
             assert code == 0
         for destination in (wheel, validator):
             assert (destination / "pyvenv.cfg").is_file()
+
+    def test_validator_preserves_existing_outputs_before_install(self) -> None:
+        for name in ("worker-config.json", "compile-plain", "compile-manifest", "compile-full"):
+            work = self.root / f"work-{name}"
+            output = work / name
+            sentinel = output if name.endswith(".json") else output / "keep"
+            sentinel.parent.mkdir(parents=True)
+            sentinel.write_text("original", encoding="utf-8")
+            with self.subTest(name=name), patch.object(venv, "EnvBuilder") as build:
+                code, error = self.ecosystem("--work-dir", str(work))
+                assert code == 1
+                assert "output already exists" in error
+                build.assert_not_called()
+                assert sentinel.read_text(encoding="utf-8") == "original"
+
+    def test_validator_rejects_venv_nested_in_output(self) -> None:
+        target = self.root / "compile-full" / "venv"
+        with patch.object(venv, "EnvBuilder") as build:
+            code, error = self.ecosystem("--work-dir", str(self.root), "--venv-dir", str(target))
+            assert code == 1
+            assert "overlaps validation output" in error
+            build.assert_not_called()
+        assert not list(self.root.iterdir())
+
+    def test_worker_never_replaces_a_late_output_collision(self) -> None:
+        target = self.root / "compile-full"
+        target.mkdir()
+        sentinel = target / "keep"
+        sentinel.touch()
+        with pytest.raises(FileExistsError):
+            ecosystem._compile_bundle(Mock(), target)
+        assert sentinel.exists()
 
     def test_owned_temporary_directories_are_cleaned(self) -> None:
         with patch.object(venv.EnvBuilder, "_setup_pip"):
