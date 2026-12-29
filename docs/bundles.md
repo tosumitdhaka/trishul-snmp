@@ -49,14 +49,17 @@ If `manifest.json` is present:
 
 - its module inventory is used
 - referenced module files must exist inside the bundle directory
-- for lazy module-filtered iteration and search, an accurate manifest name
-  directs the reader to one file. The reader first tries the name hint (a
-  filename stem for a legacy unnamed entry), then searches pending unnamed
-  files. If those do not find the module, it checks unread named files in
-  manifest order until it finds the actual module. A cold filtered miss can
-  read every file: neither sidecar proves which module a file contains.
-  After a successful filtered hit or an exhaustive miss, repeating it reads
-  no additional module files.
+- lazy searches, filtered iteration, qualified names and type imports use the
+  same discovery rules. An accurate name directs the reader to one file.
+  The reader first tries the name hint (a filename stem for a legacy unnamed
+  entry), then searches pending unnamed files. If necessary, it checks unread
+  named files in manifest order until it finds the actual module. This also
+  finds type-only modules that have no OID index entries.
+- a cold lookup for an absent module can read every file because a label may
+  be stale. A missing symbol in an already loaded module costs no extra reads.
+  Repeating a resolved lookup or an exhaustive miss needs no further file I/O.
+  If a read fails, fix the file and retry on the same bundle. The failed file
+  stays pending and a failed type import leaves the enum cache unpopulated.
 
 If `manifest.json` is absent:
 

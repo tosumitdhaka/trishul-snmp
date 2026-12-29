@@ -297,13 +297,13 @@ def test_qualified_lookup_discovers_actual_module(
 
     reads = _watch_module_reads(tmp_path, monkeypatch)
     bundle = load_bundle(tmp_path, lazy=True)
-    if named:
-        assert bundle.resolve_node("UNKNOWN", "metric") is None
     if after_scan:
         assert [n.name for n in bundle.search("", module="DECOY")] == ["metric"]
     assert reads == ([first] if after_scan else [])
     assert lookup(bundle) == expected
     assert lookup(bundle) == expected
+    # A missing symbol in a known module never needs an unrelated file.
+    assert bundle.resolve_node("REAL", "missing") is None
     assert reads == [
         *([first] if after_scan or not named else []),
         target,
@@ -311,3 +311,14 @@ def test_qualified_lookup_discovers_actual_module(
     ]
     if after_scan:
         assert list(bundle.modules) == list(eager.modules)
+
+
+def test_unknown_qualified_module_verifies_unread_files_once(
+    lazy_bundle: tuple[MibBundle, list[str]],
+) -> None:
+    bundle, reads = lazy_bundle
+    assert bundle.resolve_node("UNKNOWN", "metric") is None
+    assert reads == MODULES
+    assert bundle.resolve_node("UNKNOWN", "metric") is None
+    assert bundle.reverse_enum_map("UNKNOWN", "metric") == {}
+    assert reads == MODULES

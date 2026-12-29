@@ -212,13 +212,17 @@ class MibRegistry:
         return path is not None and self._load_pending_module(path)
 
     def _find_module(self, module: str) -> MibModuleRecord | None:
-        """Find a module by its actual name; legacy filename stems are only hints."""
+        """Verify the actual name before accepting a hit or caching a miss."""
         record = self._modules.get(module)
         if record is not None or not self._unloaded_modules or self._module_loader is None:
             return record
         self._load_module_hint(module)
-        if module not in self._modules:
-            for path in tuple(self._filename_only_paths):
+        # Prefer legacy files before scanning other named entries. A stale label
+        # can hide even a type-only module with no entries in the OID index.
+        for pending in (self._filename_only_paths, self._unloaded_modules):
+            if module in self._modules:
+                break
+            for path in tuple(pending):
                 self._load_pending_module(path)
                 if module in self._modules:
                     break
@@ -285,14 +289,6 @@ class MibRegistry:
             # Keep that order after the prefix established by earlier qualified lookups.
             self._scan_tail = {}
         record = self._find_module(module)
-        if record is None:
-            # A declared name is only a hint, and the legacy filename-only
-            # candidates have already been checked. Verify the remaining files.
-            for path in tuple(self._unloaded_modules):
-                self._load_pending_module(path)
-                record = self._modules.get(module)
-                if record is not None:
-                    break
         if record is not None:
             yield record
 

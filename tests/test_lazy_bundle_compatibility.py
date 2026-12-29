@@ -15,6 +15,8 @@ from tests._bundle_fixtures import (
 )
 from trishul_snmp import BundleValidationError, load_bundle
 from trishul_snmp.mib import loader
+from trishul_snmp.mib.render import enrich_varbinds
+from trishul_snmp.types import IntegerValue, VarBind
 
 
 def test_duplicate_disman_instance_raw_lookup(tmp_path: Path) -> None:
@@ -87,6 +89,13 @@ def test_stale_named_manifest_and_apparently_complete_oid_index(tmp_path: Path) 
     _write_json(tmp_path / "oid_index.json", {"oids": index})
     eager = load_bundle(tmp_path)
 
+    for filtered_first in (False, True):
+        lazy = load_bundle(tmp_path, lazy=True)
+        if filtered_first:
+            assert lazy.search("", module="A") == eager.search("", module="A")
+        assert lazy.resolve("B::metric") == eager.resolve("B::metric")
+        assert lazy.resolve_node("B", "alert") == eager.resolve_node("B", "alert")
+
     for scan in ("iter_objects", "iter_notifications", "search"):
         args = ("",) if scan == "search" else ()
         expected = list(getattr(eager, scan)(*args, module="B"))
@@ -103,6 +112,47 @@ def test_stale_named_manifest_and_apparently_complete_oid_index(tmp_path: Path) 
             assert list(query(*args, module="C")) == []
             assert read.call_count == 2
             assert list(lazy.modules) == list(eager.modules)
+
+
+@pytest.mark.parametrize("fail_once", [False, True])
+def test_stale_type_only_module_supplies_enums_before_and_after_scan(
+    tmp_path: Path, fail_once: bool
+) -> None:
+    oid = "1.3.6.1.4.1.99999.1"
+    source = _base_module(module="A-MIB", imports={"B-MIB": ["State"]})
+    source["objects"] = {
+        "mode": {"oid": oid, "object_type": "OBJECT-TYPE", "class": "objecttype", "syntax": "State"}
+    }
+    types = _base_module(module="B-MIB")
+    types["types"] = {
+        "State": {"class": "type", "constraints": {"kind": "enum", "data": [["ready", 1]]}}
+    }
+    _write_json(tmp_path / "a.json", source)
+    _write_json(tmp_path / "b.json", types)
+    _write_json(tmp_path / "c.json", _base_module(module="C-MIB"))
+    entries = [
+        {"file": "a.json", "module": "A-MIB"},
+        {"file": "b.json", "module": "OLD-MIB"},
+        {"file": "c.json", "module": "C-MIB"},
+    ]
+    _write_json(tmp_path / "manifest.json", {"modules": entries})
+    _write_json(tmp_path / "oid_index.json", {"oids": {oid: {"module": "A-MIB", "object": "mode"}}})
+    eager = load_bundle(tmp_path)
+    vb = VarBind(oid=eager.resolve("A-MIB::mode"), value=IntegerValue(1))
+    with patch.object(loader, "_load_module_json", wraps=loader._load_module_json) as read:
+        lazy = load_bundle(tmp_path, lazy=True)
+        assert lazy.search("", module="A-MIB") == eager.search("", module="A-MIB")
+        if fail_once:
+            (tmp_path / "b.json").write_bytes(b"{")
+            with pytest.raises(BundleValidationError, match="Invalid JSON"):
+                lazy.reverse_enum_map("A-MIB", "mode")
+            _write_json(tmp_path / "b.json", types)
+        assert enrich_varbinds(lazy, (vb,))[0].display_value == "ready(1)"
+        assert lazy.resolve_type("A-MIB", "State") == eager.resolve_type("A-MIB", "State")
+        assert read.call_count == 2 + int(fail_once)
+        assert list(lazy.modules) == list(eager.modules)
+        assert enrich_varbinds(lazy, (vb,)) == enrich_varbinds(eager, (vb,))
+        assert read.call_count == 3 + int(fail_once)
 
 
 def _write_mixed_manifest(path: Path) -> None:
