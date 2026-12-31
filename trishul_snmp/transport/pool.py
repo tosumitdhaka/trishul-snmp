@@ -22,6 +22,7 @@ from trishul_snmp.errors import (
     TransportError,
 )
 from trishul_snmp.security.usm import UsmModel
+from trishul_snmp.transport._timeout import _expire_request
 from trishul_snmp.transport.udp import (
     _IGNORED_UDP_ERRNOS,
     _SOCKET_CLS,
@@ -61,11 +62,7 @@ def _arm_timeout(
     timeout: float,
     message: str,
 ) -> asyncio.TimerHandle:
-    def _on_timeout() -> None:
-        if not future.done():
-            future.set_exception(RequestTimeoutError(message))
-
-    return loop.call_later(timeout, _on_timeout)
+    return loop.call_later(timeout, _expire_request, future, message)
 
 
 def _peek_snmp_version(data: bytes) -> int | None:
@@ -84,7 +81,6 @@ def _peek_snmp_version(data: bytes) -> int | None:
 
 @dataclass(slots=True)
 class _PendingCommunityRequest:
-    request_id: int
     peer_ip: str
     peer_port: int
     expected_version: int
@@ -96,9 +92,6 @@ class _PendingCommunityRequest:
 @dataclass(slots=True)
 class _PendingV3Request:
     request_id: int
-    msg_id: int
-    peer_ip: str
-    peer_port: int
     model: UsmModel
     family: int
     future: asyncio.Future[Pdu]
@@ -457,7 +450,6 @@ class SharedUdpTransport:
             for _ in range(attempts):
                 future: asyncio.Future[Pdu] = loop.create_future()
                 pending = _PendingCommunityRequest(
-                    request_id=request_id,
                     peer_ip=peer_ip,
                     peer_port=port,
                     expected_version=version,
@@ -577,9 +569,6 @@ class SharedUdpTransport:
                 future: asyncio.Future[Pdu] = loop.create_future()
                 pending = _PendingV3Request(
                     request_id=request_id,
-                    msg_id=msg_id,
-                    peer_ip=peer_ip,
-                    peer_port=port,
                     model=model,
                     family=family,
                     future=future,
