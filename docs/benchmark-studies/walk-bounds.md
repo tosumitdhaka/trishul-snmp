@@ -1,9 +1,21 @@
 # Ordered subtree walk bounds (O9)
 
-## Decision and compatibility contract
+## Release decision: reverted for custom-model compatibility
 
-Retain the precomputed exclusive subtree bound and advancing cursor check in
-the shared manager walk iterator. With a nonempty tuple of ordinary Python
+The current candidate uses the original prefix test, strict `<` comparison
+and `==` duplicate check. A custom `SnmpManager(security=...)` model can
+return a tuple subtype of ordinary integer arcs after decoding a valid
+community response. Checking the root's type does not constrain those
+response OIDs. The exclusive-bound prototype required non-strict comparisons
+that neither main nor 0.7.3 required; it raised `TypeError` on a normal IPv4
+GETNEXT walk and GETBULK walk that should each return one row. Reverting
+the iterator change restores both operations without adding another fast
+path. The 200-row, boundary, cancellation and other walk tests remain.
+
+## Historical experiment (not shipped)
+
+The prototype precomputed an exclusive subtree bound and checked the advancing
+cursor in the shared manager walk iterator. With a nonempty tuple of ordinary Python
 integer arcs, the comparison key is the next sibling tuple. A forward OID
 below that key is necessarily a descendant of the root. This eliminates the
 per-row prefix slice/length check and a separate equality comparison on the
@@ -67,7 +79,7 @@ below (not the formatted file). Both use the same fixture IDs and row/
 request proof bytes. The source runtime trees measured are
 `66d4635a89c91ef47670a6a75e2f1e6e2c25303d` (X) and
 `c611864cd36044088eba36bdd0acb8fb4e451199` (Y).
-Subsequent evidence-only commits do not change those runtime trees.
+These are historical experiment identities, not the corrected release candidate.
 
 | Arm | Measured commit | Installed payload SHA-256 | Wheel SHA-256 |
 |---|---|---|---|
@@ -138,8 +150,84 @@ CPU steal fraction was 12.5%/12.5%, maximum 36.4%/64.7%; repeat X/X wall
 p95 drift reached 6.200x (BULK25) and 12.491x (NEXT). Do not interpret
 the tail numbers as a p95 improvement guarantee or a universal latency
 claim. The setup exact-type scan is incurred once per walk, and performance
-of short/empty/subclass walks has not been measured. This is a scoped
+of short/empty/subclass walks has not been measured. This was a scoped, **unshipped**
 in-process 200-row CPU/traversal improvement, not a standalone-vs-pool speed
 comparison, real-device performance, fleet throughput, or a release-wide
 speedup. Raw samples are retained privately; no live credentials, host
 addresses or production data were used.
+
+## Matched rollback study (current walk semantics)
+
+The new X/Y comparison isolates the compatibility rollback: X includes the
+earlier bound optimization and subsequent codec/MIB compatibility corrections;
+Y is its direct child with the walk iterator restored to the exact pre-bound
+implementation. A/B are the same published wheels as above. This is the
+same frozen 200-row public-manager probe and quartet runner as in the
+historical experiment (identical source hashes, Linux x86_64/Python
+3.12.16, CPU 0, fixed hash seed, 48 serial timed launches, 50 samples
+per case per launch, eight quartet blocks and eight paired control
+blocks per study). Both runs match the above fixture IDs and complete
+typed row/request proof digests. Across both, 9,600 sampled walks passed
+their result and transcript checks. Strict replay reproduced both
+summaries byte-for-byte.
+
+The ordinary row traversal result is intentionally unchanged. The earlier
+bound optimization is not shipped. The rollback is chosen for correctness,
+not to meet the earlier optimization's positive timing gate.
+
+| Arm | Measured commit | Installed payload SHA-256 | Wheel SHA-256 |
+|---|---|---|---|
+| A | `2402b901b3899a38f10c09fd8d7163423e63ee30` | `858b2c8121cdebebb2891a1e5e272f14557760851029f38f23cb9e40b564ead5` | `333b8225691d1babfa5dde6aefc46d80781052b9978177e85c7eac7587dedd6d` |
+| B | `6458689a3c2ac7f6f902d695d03af66d651ec919` | `5ae2d5a71983bc47598d5bef3a3daf983af3c5f868b7946ebda2e073f89498ae` | `ce15bc0fc00640e5ae559915ebdf7679368c0600bbab16e3413ccf62f7a15c59` |
+| X | `803abe6a027ec471a6fc5dd21e7cb83758f5754b` | `89da3d43ca16e6c26408fc91db0729bd7068e4a681ac08072233c270f188de86` | `9a5c615261640bc7747de27b88be4a0065e745e34fd9c3c6126bd7d4829bef26` |
+| Y | `6798041cbb1875e23b7305ff823c35a865c8125d` | `41690c06f725f3f12ba2e893ab3d8a2a31137b3491a5b2d9af297dccf0cedd31` | `628ed2465a56ee570bba9c1e961d25b78cf2fc0b59e9a9cf35ee40704d47f2b5` |
+
+Exact X/Y package source trees:
+`a8ef1459f1a25ef5b9a19ce8d6905756d5c702cd` /
+`80de7d9cfd0201d1d54023d5801355dc28b02d8e`.
+The source change is restricted to restoring the original iterator; subsequent
+evidence edits do not change the package. The integration base was
+subsequently advanced to MIB evidence-only commit
+`c3a077c55247660bf773ca071f334ed35e3c40a1`; both measured package
+source tree identities remain unchanged.
+
+| Study | Private raw SHA-256 | Strict summary/replay SHA-256 |
+|---|---|---|
+| primary | `cb4829d76a9ab86eab3818e7dadf021d0add7e209fb772578bf828c5c8405062` | `fdba661c5eba075f118b2c2f60d2a6a89633e8cd8c64019af7d9e7826fb8bc63` |
+| repeat | `daf1edff7087e326b994924e46150705c10dcedc7cdba634b61ee36c5234f5d2` | `41f3d348d2e8ac2cb60dfe80e4761a88b0b1f8c20aba062ba2155521c7d66ff8` |
+
+As above, absolute numbers are the median of eight launch quantiles in
+microseconds; ratios are medians of paired ratios, and wins count Y lower
+than its comparator. The same-build controls are the median/maximum
+symmetric drift over four paired control blocks per build.
+
+| Study | Case | Metric | A/B/X/Y µs | Y/A (wins) | Y/B (wins) | Y/X (wins) | A/A median/max | X/X median/max |
+|---|---|---|---|---|---|---|---|---|
+| primary | bulk25 | wall_p50 | 159.570/160.685/130.518/161.168 | 1.030x (2/8) | 1.006x (4/8) | 1.233x (0/8) | 1.099/1.147 | 1.051/1.164 |
+| primary | bulk25 | cpu_p50 | 160.642/162.041/131.827/162.559 | 1.030x (2/8) | 1.005x (4/8) | 1.229x (0/8) | 1.101/1.152 | 1.051/1.169 |
+| primary | bulk25 | wall_p95 | 255.552/337.510/330.338/296.198 | 1.180x (2/8) | 0.980x (4/8) | 0.938x (4/8) | 1.656/36.881 | 1.243/2.407 |
+| primary | bulk25 | cpu_p95 | 257.026/339.529/332.158/299.629 | 1.185x (2/8) | 0.985x (4/8) | 0.937x (4/8) | 1.654/36.511 | 1.359/2.394 |
+| primary | next | wall_p50 | 315.388/312.113/262.663/306.199 | 0.967x (6/8) | 1.011x (3/8) | 1.138x (0/8) | 1.087/1.156 | 1.068/1.147 |
+| primary | next | cpu_p50 | 316.826/313.816/264.193/308.283 | 0.968x (6/8) | 1.012x (3/8) | 1.139x (0/8) | 1.088/1.155 | 1.067/1.148 |
+| primary | next | wall_p95 | 530.085/477.281/466.901/530.961 | 1.067x (3/8) | 1.114x (1/8) | 1.127x (1/8) | 2.725/3.793 | 1.139/2.486 |
+| primary | next | cpu_p95 | 532.088/479.460/469.982/539.538 | 1.078x (3/8) | 1.111x (1/8) | 1.126x (1/8) | 2.643/3.785 | 1.139/2.485 |
+| repeat | bulk25 | wall_p50 | 156.467/156.437/135.824/156.963 | 1.013x (4/8) | 0.999x (5/8) | 1.213x (1/8) | 1.050/1.208 | 1.063/1.090 |
+| repeat | bulk25 | cpu_p50 | 157.406/157.737/137.762/157.905 | 1.013x (4/8) | 0.998x (4/8) | 1.211x (2/8) | 1.052/1.215 | 1.065/1.093 |
+| repeat | bulk25 | wall_p95 | 324.360/275.704/291.904/255.306 | 0.979x (5/8) | 0.984x (5/8) | 1.163x (3/8) | 1.213/1.372 | 1.581/1.955 |
+| repeat | bulk25 | cpu_p95 | 322.772/277.678/293.839/256.583 | 0.979x (5/8) | 0.983x (5/8) | 1.160x (3/8) | 1.211/1.541 | 1.523/1.956 |
+| repeat | next | wall_p50 | 296.926/295.855/264.889/298.219 | 0.984x (5/8) | 0.969x (6/8) | 1.135x (0/8) | 1.092/1.158 | 1.039/1.044 |
+| repeat | next | cpu_p50 | 298.385/297.210/266.175/299.346 | 0.984x (5/8) | 0.967x (6/8) | 1.139x (1/8) | 1.069/1.134 | 1.035/1.040 |
+| repeat | next | wall_p95 | 523.513/517.606/424.752/407.671 | 0.925x (6/8) | 0.951x (5/8) | 1.125x (3/8) | 1.101/1.416 | 1.061/1.417 |
+| repeat | next | cpu_p95 | 525.826/519.429/426.291/409.284 | 0.926x (6/8) | 0.951x (5/8) | 1.107x (3/8) | 1.101/1.415 | 1.060/1.416 |
+
+CPU p50 cost against the still-optimized X increases 22.9%/21.1%
+(BULK25 primary/repeat paired ratios) and 13.9%/13.9% (NEXT).
+The wall p50 observations agree in direction. Against the published A
+and B builds, all Y/A and Y/B median CPU p50 ratios remain
+within 3.3% of 1.0x.
+These near-one ratios are observations, not proof of exact equivalence.
+Primary/repeat median CPU steal fraction is 14.3%/12.5%, maximum
+40.0%/25.0%; tail estimates are noisy (primary A/A BULK25 wall p95
+drift reaches 36.881x). This narrowly measures traversal cost over
+identical predecoded responses; it does not measure wire/agent costs,
+real-device network or fleet throughput. No new fast path is proposed.

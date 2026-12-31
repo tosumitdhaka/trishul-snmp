@@ -52,17 +52,6 @@ async def iter_walk_subtree(
     normal termination signal and is treated as a clean walk end rather than
     a failure. Any other nonzero error-status raises :class:`WalkError`.
     """
-    # Extensions of a nonempty tuple lie strictly below its next sibling.
-    # This is a comparison key only (never sent), even at the maximum arc.
-    # Only ordinary integer tuples have this ordering guarantee. Numeric
-    # target normalization accepts int subclasses, which may customize
-    # arithmetic or comparisons. Retain the original prefix checks for
-    # these roots, and for the unbounded empty root.
-    upper = (
-        (*root[:-1], root[-1] + 1)
-        if root and type(root) is tuple and all(type(arc) is int for arc in root)
-        else None
-    )
     current = root
 
     while True:
@@ -84,29 +73,27 @@ async def iter_walk_subtree(
         if not response.varbinds:
             break
 
+        stop = False
         progressed = False
         for varbind in response.varbinds:
-            oid = varbind.oid
             if isinstance(varbind.value, EndOfMibViewValue):
-                return
-            if upper is not None:
-                if oid >= upper:
-                    return
-                if oid <= current:
-                    if oid == current:
-                        # Echo of the request or a re-sent row.
-                        continue
-                    # Backtrack, including a row below the root.
-                    return
-            else:
-                if not is_within_subtree(root, oid) or oid < current:
-                    return
-                if oid == current:
-                    continue
+                stop = True
+                break
+            if not is_within_subtree(root, varbind.oid):
+                stop = True
+                break
+            if varbind.oid < current:
+                # The agent backtracked below the requested OID: its response
+                # is not a well-ordered subtree, so trust nothing further.
+                stop = True
+                break
+            if varbind.oid == current:
+                # Echo of the requested OID or a re-sent last row.
+                continue
             yield varbind
-            current = oid
+            current = varbind.oid
             progressed = True
-        if not progressed:
+        if stop or not progressed:
             break
 
 
