@@ -1,0 +1,86 @@
+diff --git a/trishul_snmp/transport/udp.py b/trishul_snmp/transport/udp.py
+index ae9fa04..41e88eb 100644
+--- a/trishul_snmp/transport/udp.py
++++ b/trishul_snmp/transport/udp.py
+@@ -7,8 +7,9 @@ import contextlib
+ import errno
+ import logging
+ import socket
++import sys
+ import time
+-from collections.abc import Callable
++from collections.abc import Callable, Sequence
+ from dataclasses import dataclass
+ from typing import cast
+
+@@ -20,6 +21,8 @@ logger = logging.getLogger(__name__)
+ _DROP_LOG_INTERVAL_SECONDS = 5.0
+ _DEFAULT_QUEUE_CAPACITY = 1024
+ _SOCKET_CLS = socket.socket
++_SOCKET_GETADDRINFO = socket.getaddrinfo
++_DEFAULT_GETADDRINFO = asyncio.BaseEventLoop.getaddrinfo
+
+ # Transient ICMP port-unreachable errors on unconnected UDP sockets that must
+ # not abort unrelated in-flight requests.
+@@ -33,6 +36,35 @@ _IGNORED_UDP_ERRNOS: frozenset[int] = frozenset(
+ )
+
+
++def _literal_address(
++    loop: asyncio.AbstractEventLoop, host: str, port: int
++) -> tuple[socket.AddressFamily, SocketAddress] | None:
++    """Recognize canonical unscoped IPs only; honor custom event-loop resolvers."""
++    if (
++        type(host) is not str
++        or type(port) is not int
++        or not host.isascii()
++        or socket.getaddrinfo is not _SOCKET_GETADDRINFO
++        or "%" in host
++        or getattr(loop.getaddrinfo, "__func__", None) is not _DEFAULT_GETADDRINFO
++    ):
++        return None
++    family = socket.AF_INET6 if ":" in host else socket.AF_INET
++    if family == socket.AF_INET6 and not socket.has_ipv6:
++        return None
++    try:
++        packed = socket.inet_pton(family, host)
++    except (OSError, ValueError):
++        return None
++    # Noncanonical, platform-specific, and scoped spellings stay with getaddrinfo.
++    if socket.inet_ntop(family, packed) != host:
++        return None
++    sys.audit("socket.getaddrinfo", host, port, 0, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
++    if family == socket.AF_INET6:
++        return family, (host, port, 0, 0)
++    return family, (host, port)
++
++
+ def _validate_port(port: int) -> None:
+     if isinstance(port, bool) or not 0 <= port <= 65535:
+         raise ValueError("port must be between 0 and 65535")
+@@ -282,13 +314,19 @@ class UdpClient:
+             await self._wait_for_close()
+
+             loop = asyncio.get_running_loop()
++            infos: Sequence[tuple[int, int, int, str, object]]
+             try:
+-                infos = await loop.getaddrinfo(
+-                    self._host,
+-                    self._port,
+-                    type=socket.SOCK_DGRAM,
+-                    proto=socket.IPPROTO_UDP,
+-                )
++                literal = _literal_address(loop, self._host, self._port)
++                if literal is not None:
++                    literal_family, address = literal
++                    infos = [(literal_family, socket.SOCK_DGRAM, socket.IPPROTO_UDP, "", address)]
++                else:
++                    infos = await loop.getaddrinfo(
++                        self._host,
++                        self._port,
++                        type=socket.SOCK_DGRAM,
++                        proto=socket.IPPROTO_UDP,
++                    )
+             except OSError as exc:
+                 raise TransportError(
+                     f"Unable to resolve UDP target {self._host}:{self._port}"

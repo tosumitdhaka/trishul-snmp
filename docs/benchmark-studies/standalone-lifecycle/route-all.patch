@@ -1,0 +1,28 @@
+diff --git a/trishul_snmp/transport/udp.py b/trishul_snmp/transport/udp.py
+index 41e88eb..23939d6 100644
+--- a/trishul_snmp/transport/udp.py
++++ b/trishul_snmp/transport/udp.py
+@@ -335,17 +335,21 @@ class UdpClient:
+                 raise TransportError(f"Unable to resolve UDP target {self._host}:{self._port}")
+
+             last_error: OSError | None = None
+-            for family, socktype, proto, _, sockaddr in infos:
++            for index, (family, socktype, proto, _, sockaddr) in enumerate(infos):
+                 sock: socket.socket | None = None
+                 try:
+                     sock = socket.socket(family, socktype, proto)
+                     sock.setblocking(False)
+                     _apply_socket_buffers(sock, rcvbuf=self._rcvbuf, sndbuf=self._sndbuf)
++                    # Experimental conditional: probe before bind on nonfinal candidates only.
++                    preprobe = isinstance(sock, _SOCKET_CLS)
++                    if preprobe:
++                        _probe_udp_route(family, socktype, proto, sockaddr)
+                     if family == socket.AF_INET:
+                         sock.bind(("0.0.0.0", 0))  # noqa: S104 - ephemeral outbound UDP bind
+                     elif family == socket.AF_INET6:
+                         sock.bind(("::", 0))
+-                    if isinstance(sock, _SOCKET_CLS):
++                    if not preprobe and isinstance(sock, _SOCKET_CLS):
+                         _probe_udp_route(family, socktype, proto, sockaddr)
+
+                     queue: asyncio.Queue[bytes | _ClientClosed | _ClientError] = asyncio.Queue(
