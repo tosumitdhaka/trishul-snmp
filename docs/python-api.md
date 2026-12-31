@@ -284,7 +284,10 @@ OIDs at the current cursor are skipped. An empty reply, an end-of-MIB marker,
 an OID outside the subtree, a backward OID, or a whole reply with no progress
 ends the walk. SNMPv1 `noSuchName` is normal termination; other nonzero agent
 error statuses raise `WalkError` with the agent's status and index. Standalone
-and pooled walks follow the same rules.
+and pooled walks follow the same rules. The original prefix, strict `<` and
+`==` duplicate checks are retained for custom `SecurityModel` responses;
+OID tuple subclasses do not need to support additional `<=` or `>=`
+comparisons.
 
 `trishul-snmp` ships PEP 561 `py.typed` metadata for strict type checkers and applies RFC 2579 `DISPLAY-HINT` formatting (integer and octet-string textual conventions) automatically during bundle enrichment.
 
@@ -366,6 +369,7 @@ Main bundle methods:
 - `translate()`
 - `resolve()`
 - `lookup()`
+- `display_match(match)` / `display_symbolic_from_match(match)` — normalize scalar instance display; a match from another bundle may require discovering an unindexed scalar parent in this bundle
 - `lookup_metadata(oid)` — `NodeValueMetadata | None`: value-rendering metadata (`enums`, `units`, `syntax`) for the object owning `oid`, or `None` when nothing matches
 - `resolve_node()`
 - `resolve_type()`
