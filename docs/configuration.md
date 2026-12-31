@@ -154,7 +154,7 @@ Behavior notes:
 | `port` | `int` | `162` | Listener UDP port |
 | `communities` | `Sequence[str] \| None` | `None` | Optional community allowlist (v2c traps/informs and SNMPv1 traps) |
 | `bundle` | `MibBundle \| None` | `None` | Optional bundle used for inbound enrichment |
-| `on_error` | `Callable[[DropReason, SocketAddress, bytes], None] \| None` | `None` | Optional callback invoked with `(reason, source_address, data_prefix)` for each dropped datagram |
+| `on_error` | `Callable[[DropReason, SocketAddress, bytes], None] \| None` | `None` | Called with `(reason, source_address, data_prefix)` for each datagram rejected after dequeue; not called on queue overflow |
 | `clock` | `Callable[[], float]` | `time.monotonic` | Time source used for drop-log throttling |
 
 Behavior notes:
@@ -179,7 +179,7 @@ Base install covers `noAuthNoPriv` and `authNoPriv` listeners; add
 | `user` | `UsmUser` | required | USM credentials for one configured inbound user |
 | `local_engine` | `UsmLocalEngine` | required | Local authoritative engine state used for discovery REPORTs and inform acknowledgements |
 | `bundle` | `MibBundle \| None` | `None` | Optional bundle used for inbound enrichment |
-| `on_error` | `Callable[[DropReason, SocketAddress, bytes], None] \| None` | `None` | Optional callback invoked with `(reason, source_address, data_prefix)` for each dropped datagram |
+| `on_error` | `Callable[[DropReason, SocketAddress, bytes], None] \| None` | `None` | Called with `(reason, source_address, data_prefix)` for each datagram rejected after dequeue; not called on queue overflow |
 | `clock` | `Callable[[], float]` | `time.monotonic` | Time source used for drop-log throttling |
 
 Behavior notes:
@@ -187,6 +187,10 @@ Behavior notes:
 - one listener instance handles one configured USM user
 - v3 informs are acknowledged automatically
 - discovery probes are answered automatically so `V3Notifier.send_inform()` works against the listener
+
+For both listeners, a full application UDP queue increments only `udp_queue_drops`.
+The listener has not dequeued these datagrams, so they do not appear in
+`dropped` or `drop_counts`. None of these counters measures network or kernel loss.
 
 ---
 
@@ -201,9 +205,8 @@ Behavior notes:
 | `objects` | iterable | empty | Initial object seed for the default in-memory source |
 | `bundle` | `MibBundle \| None` | `None` | Optional bundle for symbolic object registration in the default in-memory source |
 | `max_bulk_repetitions` | `int` | `1000` | Upper bound on wire `max-repetitions` per GETBULK request |
-| `max_bulk_varbinds` | `int` | `2048` | Maximum total varbinds assembled per GETBULK response |
-| `max_response_bytes` | `int` | `4096` | Maximum encoded UDP response size (capped at `65507`; triggers GETBULK truncation or `tooBig` on GET/GETNEXT/SET) |
-| `queue_capacity` | `int` | `1024` | Bounded `UdpServer` inbound datagram queue capacity (excess datagrams are dropped and counted) |
+| `max_bulk_varbinds` | `int` | `256` | Maximum total varbinds, including non-repeaters, assembled per GETBULK response |
+| `max_response_bytes` | `int` | `4096` | Encoded SNMP response size limit; accepted range `484` to `65507` inclusive |
 
 Behavior notes:
 
@@ -211,6 +214,14 @@ Behavior notes:
 - `objects` cannot be combined with a custom `source`
 - `GET` misses return `noSuchInstance` under known object prefixes and `noSuchObject` otherwise
 - `GET_NEXT` and `GET_BULK` exhaustion returns `endOfMibView`
+- The repetition and varbind caps bound the assembled GETBULK reply. Zero
+  repetitions still allow non-repeaters; a zero varbind cap produces no
+  varbinds. The separate byte cap keeps the longest ordered prefix of
+  complete varbinds from that assembled reply that fits; it can end
+  partway through a row. The byte cap does not skip callbacks or validation
+  for assembled rows that are discarded.
+- Oversized GET, GETNEXT and SET replies use an empty `tooBig` response.
+  If even an empty reply does not fit, nothing is sent
 - `SET` requests are rejected as read-only
 
 ---
@@ -218,7 +229,7 @@ Behavior notes:
 ## Transport & walk tuning
 
 - `UdpClient` accepts optional `rcvbuf` and `sndbuf` (`int | None`) to configure `SO_RCVBUF`/`SO_SNDBUF` socket buffers, plus `queue_capacity` for received datagrams.
-- `UdpServer` (used by listeners and `V2cResponder`) accepts `queue_capacity` (default `1024`), `rcvbuf`, and `sndbuf`.
+- `UdpServer` accepts `queue_capacity` (default `1024`), `rcvbuf`, and `sndbuf` when constructed directly. `queue_capacity` is not a `V2cResponder` constructor argument.
 - Walk methods (`walk`, `bulkwalk`, `iter_walk`, `iter_bulkwalk`) raise `WalkError` (carrying `error_status` and `error_index`) whenever an agent returns a nonzero error status (except SNMPv1 `noSuchName` end-of-MIB termination).
 
 ---

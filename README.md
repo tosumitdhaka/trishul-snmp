@@ -56,12 +56,12 @@ Numeric OIDs work without a MIB. For named OIDs, [compile a raw MIB to JSON with
 
 Most Python SNMP stacks force a trade-off between slow, heavy pure-Python abstractions (`pysnmp` + `pyasn1` + runtime MIB compilation) or brittle C bindings (`easysnmp` / Net-SNMP system libraries). `trishul-snmp` delivers an in-tree BER/ASN.1 + SNMPv1/v2c/v3 `asyncio` runtime with zero core dependencies, a shared-socket fleet poller (`SnmpClientPool`), outbound/inbound notifications, a built-in read-only SNMPv2c simulator (`V2cResponder`), and optional compiled-JSON MIB enrichment.
 
-The async managers support read operations (`get`, `get_next`, `get_bulk`, `walk`/`iter_walk`, `bulkwalk`/`iter_bulkwalk`) and `set()`. The built-in simulator is **read-only and SNMPv2c only**.
+The standalone Python managers and `SnmpClientPool` support reads and `set()` for SNMPv1, v2c and v3. The CLI has no SET command. The built-in simulator is **read-only and SNMPv2c only**.
 
 | Capability | `trishul-snmp` (`v0.7.2`) | `pysnmp` (`7.1.32`) | C Bindings (`easysnmp` / Net-SNMP) |
 | :--- | :--- | :--- | :--- |
 | **Core dependencies** | **None** (optional `cryptography>=40` for v3 `authPriv`) | `pyasn1`, `pysmi`, `cryptography` | System `libsnmp` + C compiler |
-| **Async fleet polling** | **1 shared UDP socket** (`SnmpClientPool`, `O(1)` FDs) | Shared `SnmpEngine` (`pyasn1` overhead) | Sync / thread-pool only |
+| **Async fleet polling** | **1 shared IPv4 socket**, plus 1 for IPv6 if needed (`SnmpClientPool`) | Shared `SnmpEngine` (`pyasn1` overhead) | Sync / thread-pool only |
 | **Hot v2c `GET` / `bulkwalk` (200 OIDs)** | **0.14 ms** / **2.81 ms** | 0.60 ms / 17.6 ms | Fast, but blocking |
 | **16 loopback endpoints ([historical](docs/benchmarks.md#historical-fleet-comparisons))** | **8,144 req/s** (**4.6× faster**) | 1,783 req/s | Requires threading |
 | **Cold `import` / heap** | **18.9 ms** (0.66 MiB, PEP 562 lazy) | 191.2 ms (18.3 MiB) | Fast, platform-specific wheels |
@@ -115,9 +115,9 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-### 2. Fleet-Scale Polling Over One Socket (`SnmpClientPool`)
+### 2. Fleet Polling with Shared Sockets (`SnmpClientPool`)
 
-Multiplex concurrent requests across many devices using a single shared UDP socket (`O(1)` file descriptors):
+The pool opens one IPv4 UDP socket and adds one IPv6 socket on the first IPv6 target. Devices share the socket for their address family; adding devices does not add sockets:
 
 ```python
 import asyncio
