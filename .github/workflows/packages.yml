@@ -1,0 +1,54 @@
+name: Package gate
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Build and verify wheel + sdist
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install build and metadata tools
+        run: python -m pip install hatch twine
+
+      - name: Build from this revision and verify both installed formats
+        id: dist
+        shell: bash
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD
+          version="$(hatch version)"
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::Tag does not match the project version; refusing to publish."
+            exit 1
+          fi
+          stage="$(mktemp -d "$RUNNER_TEMP/package-dist.XXXXXXXX")"
+          hatch build "$stage"
+          bash scripts/ci_package_smoke.sh "$stage" "$version"
+          python -m twine check --strict "$stage"/*.whl "$stage"/*.tar.gz
+          echo "path=$stage" >> "$GITHUB_OUTPUT"
+
+      # The PR never publishes or supplies bytes to a tag run. On a tag, keep
+      # the verified pair available for pypi approval and downstream retries.
+      - uses: actions/upload-artifact@v7
+        if: github.ref_type == 'tag'
+        with:
+          name: dist
+          path: ${{ steps.dist.outputs.path }}
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
