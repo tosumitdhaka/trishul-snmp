@@ -84,7 +84,9 @@ def test_bulk_mixed_prefix_keeps_callback_order_and_single_encoding() -> None:
     for delta, keep in ((-1, 3), (0, 4), (1, 4)):
         calls.clear()
         responder = V2cResponder(source=source, max_bulk_varbinds=6, max_response_bytes=cap + delta)
-        with patch.object(wire_pdu, "_encode_oid", wraps=wire_pdu._encode_oid) as encode_oid:
+        with patch.object(
+            wire_pdu, "_append_oid_payload", wraps=wire_pdu._append_oid_payload
+        ) as encode_oid:
             actual = responder._build_response_bytes(req)
         assert calls == expected_calls
         assert encode_oid.call_count == len(rows)

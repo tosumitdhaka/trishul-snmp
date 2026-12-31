@@ -75,7 +75,7 @@ def _encode_message_python(message: SnmpMessage) -> bytes:
     buf = bytearray(_V2C_VERSION_TLV if message.version == SNMP_V2C_VERSION else _V1_VERSION_TLV)
     append_tlv(buf, _OCTET_STRING_TAG, _encode_community(message.community))
     buf.extend(encode_pdu(message.pdu))
-    return encode_tlv(_SEQUENCE_TAG, bytes(buf))
+    return encode_tlv(_SEQUENCE_TAG, buf)
 
 
 def _tlv_content_budget(limit: int) -> int:
