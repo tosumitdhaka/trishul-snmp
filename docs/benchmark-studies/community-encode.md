@@ -5,8 +5,9 @@
 Keep both isolated changes after testing each alone and together. The envelope
 change removes exactly one full-body immutable copy per message; the row builder
 removes the per-row name-payload immutable copy and uses one private bytearray
-for all rows. A zero-row list takes the empty fast path. Public outputs remain
-immutable bytes. Neither change caches OIDs or makes a second OID pass.
+for all rows. A zero-row built-in tuple takes the empty fast path. A later
+[compatibility correction](varbind-tuple-compatibility.md) keeps tuple subclasses
+on their original iteration path. Public outputs remain immutable bytes. Neither change caches OIDs or makes a second OID pass.
 
 The acceptance target registered before timing was removal of an explicit
 message-body freeze, and for N nonempty rows removal of N name-payload bytes

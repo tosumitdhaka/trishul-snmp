@@ -138,7 +138,8 @@ def build_trap_pdu(
 
 
 def _append_varbind_list(buf: bytearray, varbinds: tuple[RawVarBind, ...]) -> None:
-    if not varbinds:
+    # A tuple subclass can override truth or length independently of iteration.
+    if type(varbinds) is tuple and not varbinds:
         append_tlv_header(buf, _SEQUENCE_TAG, 0)
         return
     vb_buf = bytearray()
