@@ -321,6 +321,11 @@ def _decode_oid(content: bytes | memoryview) -> tuple[int, ...]:
     if second_arc > _OID_ARC_MAX:
         raise ProtocolError(f"OID subidentifier {second_arc} exceeds maximum {_OID_ARC_MAX}")
 
+    # A seven-bit byte is a complete subidentifier. The general path retains
+    # range/count checks (and their error order) for all other encodings.
+    if type(content) is bytes and n < _MAX_OID_ARCS and content.isascii():
+        return (first_arc, second_arc, *content[1:])
+
     arcs = [first_arc, second_arc]
     append = arcs.append
     while offset < n:

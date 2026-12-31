@@ -107,6 +107,31 @@ def decode_tlv_view(
     return tag, mv[content_offset:end], end
 
 
+def _decode_tlv_bounds(data: bytes, offset: int, limit: int) -> tuple[int, int, int]:
+    """Return tag, content start and end within a containing immutable TLV."""
+    if offset >= limit:
+        raise ProtocolError("BER tag is truncated")
+    tag = data[offset]
+    length_at = offset + 1
+    if length_at >= limit:
+        raise ProtocolError("BER length is truncated")
+    first = data[length_at]
+    if first < 0x80:
+        start = length_at + 1
+        end = start + first
+    else:
+        # Usually the length bytes are wholly within the parent. If not, let
+        # the same length decoder decide the exact error at the original bound.
+        length_data: bytes | memoryview = data
+        if length_at + 1 + (first & 0x7F) > limit:
+            length_data = memoryview(data)[:limit]
+        length, start = decode_length(length_data, length_at)
+        end = start + length
+    if end > limit:
+        raise ProtocolError("BER content is truncated")
+    return tag, start, end
+
+
 def decode_tlv(data: bytes, offset: int = 0) -> tuple[int, bytes, int]:
     """Decode a BER TLV value."""
     n = len(data)
