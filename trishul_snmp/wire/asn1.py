@@ -257,6 +257,12 @@ def _append_base128(buf: bytearray, value: int) -> None:
 
 
 def _encode_oid(oid: tuple[int, ...]) -> bytes:
+    content = bytearray()
+    _append_oid_payload(content, oid)
+    return bytes(content)
+
+
+def _append_oid_payload(content: bytearray, oid: tuple[int, ...]) -> None:
     n = len(oid)
     if n < 2:
         raise ProtocolError("OBJECT IDENTIFIER requires at least two arcs")
@@ -277,7 +283,6 @@ def _encode_oid(oid: tuple[int, ...]) -> bytes:
     # For first arc 2 the combined value is 80 + second_arc and may span
     # multiple base-128 bytes (second arcs >= 40 are valid).
     combined = first * 40 + second
-    content = bytearray()
     append = content.append
     if combined < 0x80:
         append(combined)
@@ -294,7 +299,6 @@ def _encode_oid(oid: tuple[int, ...]) -> bytes:
             raise ProtocolError(f"OID arc {arc} exceeds maximum {_OID_ARC_MAX}")
         else:
             _append_base128(content, arc)
-    return bytes(content)
 
 
 def _decode_oid(content: bytes | memoryview) -> tuple[int, ...]:

@@ -14,6 +14,7 @@ from trishul_snmp.types import (
     SnmpValueType,
 )
 from trishul_snmp.wire.asn1 import (
+    _append_oid_payload,
     _decode_ip_address,
     _decode_oid,
     _decode_signed_integer,
@@ -136,9 +137,14 @@ def build_trap_pdu(
 
 
 def _append_varbind_list(buf: bytearray, varbinds: tuple[RawVarBind, ...]) -> None:
+    if not varbinds:
+        append_tlv_header(buf, _SEQUENCE_TAG, 0)
+        return
     vb_buf = bytearray()
+    oid_bytes = bytearray()
     for varbind in varbinds:
-        oid_bytes = _encode_oid(varbind.oid)
+        oid_bytes.clear()
+        _append_oid_payload(oid_bytes, varbind.oid)
         val_bytes = encode_value(varbind.value)
         oid_len = len(oid_bytes)
         if oid_len < 0x80:
