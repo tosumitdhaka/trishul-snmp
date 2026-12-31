@@ -12,6 +12,14 @@ concurrency:
 
 jobs:
 
+  # Nonpublishing; no path filter that could miss a packaging input.
+  packages:
+    name: Packages
+    if: github.event_name == 'pull_request'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/packages.yml
+
   # ------------------------------------------------------------------ #
   # The reusable `quality` workflow is also called by the tag pipeline.
   # Main/PR CI and tags share these Linux checks: ruff lint + format, strict
