@@ -1,8 +1,10 @@
 # Benchmarks
 
-**Latest results:** [final 0.7.4 installed-wheel audit benchmark](benchmarks-0.7.4-final.md). Two CPU-swapped three-release runs and two placements of five four-wheel fixtures compare published 0.7.2 and 0.7.3, the original audited candidate and the final candidate. The latter remains unreleased. The exact capped reply improvement, inherited pooled and V1 trap latency signals, MIB verification costs, controls and rejected tradeoffs are reported separately there.
+**Latest corrected results:** [corrected 0.7.4 installed-wheel audit rerun](benchmarks-0.7.4-corrected.md). After three compatibility corrections, including reverting the measured walk optimization, the same full two-placement and four-wheel matrix was rerun on the exact corrected candidate, which remains unreleased. The report gives the cap improvement, MIB verification costs, inherited pooled and V1 signals, adverse timings and measured correction tradeoffs, with exact identities and controls.
 
-The [da9eae3 installed-wheel result and replay](benchmark-release-replay.md) and [December 29 two-run comparison](benchmarks-0.7.4.md) retain their original input identities and measurements. The earlier studies below used different snapshots and are not pooled with the final study.
+**Previous candidate:** [immutable #114 measurement](https://github.com/tosumitdhaka/trishul-snmp/blob/efdf42406215b02e1a5f3b827e9d75e77866c64d/docs/benchmarks-0.7.4-final.md) ([local historic report](benchmarks-0.7.4-final.md)) measured the prior candidate before the three corrective changes, including the walk prototype now reverted. Do not treat its timing or its then-current retained-change descriptions as measurements or decisions for the corrected release. The corrected report explains the between-run warm-64 shift without inferring a causal cost from unpaired studies.
+
+The [da9eae3 installed-wheel result and replay](benchmark-release-replay.md) and [December 29 two-run comparison](benchmarks-0.7.4.md) retain their original input identities and measurements. The studies below used different snapshots and are not pooled with the corrected study.
 
 Earlier studies include the [three-release benchmark](#three-release-benchmark),
 the [64-endpoint release study](#extended-64-endpoint-release-study), the
