@@ -239,7 +239,10 @@ class V2cResponder:
             return self._source
         raise TypeError("Responder is not using an InMemoryObjectSource")
 
-    def _build_response_with_bytes(self, message: SnmpMessage) -> tuple[SnmpMessage, bytes] | None:
+    def _build_encoded_response(
+        self, message: SnmpMessage
+    ) -> tuple[SnmpMessage, int | None, bytes] | None:
+        """Return the collected response, retained count and final bytes, without slicing rows."""
         response_pdu = self._build_response_pdu(message.pdu)
         if response_pdu is None:
             return None
@@ -249,7 +252,11 @@ class V2cResponder:
             pdu=response_pdu,
         )
         if message.pdu.pdu_type is PduType.GET_BULK:
-            return self._truncate_bulk_response_with_bytes(response)
+            fitted = self._encoded_bulk_prefix(response)
+            if fitted is None:
+                return None
+            count, encoded = fitted
+            return response, count, encoded
         encoded = encode_message(response)
         if len(encoded) > self._max_response_bytes:
             fallback = SnmpMessage(
@@ -266,14 +273,21 @@ class V2cResponder:
             fallback_encoded = encode_message(fallback)
             if len(fallback_encoded) > self._max_response_bytes:
                 return None
-            return fallback, fallback_encoded
-        return response, encoded
+            return fallback, None, fallback_encoded
+        return response, None, encoded
 
     def _build_response_bytes(self, message: SnmpMessage) -> bytes | None:
-        built = self._build_response_with_bytes(message)
+        built = self._build_encoded_response(message)
         if built is None:
             return None
-        return built[1]
+        return built[2]
+
+    def _build_response_with_bytes(self, message: SnmpMessage) -> tuple[SnmpMessage, bytes] | None:
+        built = self._build_encoded_response(message)
+        if built is None:
+            return None
+        response, count, encoded = built
+        return _materialize_prefix(response, count), encoded
 
     def _build_response_message(self, message: SnmpMessage) -> SnmpMessage | None:
         built = self._build_response_with_bytes(message)
@@ -291,19 +305,19 @@ class V2cResponder:
         tooBig error. Non-repeaters come first, so they survive truncation.
         Returns ``None`` if even an empty PDU exceeds *max_response_bytes*.
         """
-        encoded = encode_message(response)
-        if len(encoded) <= self._max_response_bytes:
-            return response, encoded
-
-        # The complete encode above validates even the discarded tail, as on
-        # the fitting path. Reuse those bytes rather than invoking the encoder
-        # (or looking up values) again for candidate prefixes.
-        fitted = _fit_encoded_bulk_response(encoded, self._max_response_bytes)
+        fitted = self._encoded_bulk_prefix(response)
         if fitted is None:
             return None
-        count, prefix_bytes = fitted
-        pdu = replace(response.pdu, varbinds=response.pdu.varbinds[:count])
-        return replace(response, pdu=pdu), prefix_bytes
+        count, encoded = fitted
+        return _materialize_prefix(response, count), encoded
+
+    def _encoded_bulk_prefix(self, response: SnmpMessage) -> tuple[int | None, bytes] | None:
+        encoded = encode_message(response)
+        if len(encoded) <= self._max_response_bytes:
+            return None, encoded
+
+        # Validate every row once, including those beyond the cap.
+        return _fit_encoded_bulk_response(encoded, self._max_response_bytes)
 
     def _truncate_bulk_response(self, response: SnmpMessage) -> SnmpMessage | None:
         truncated = self._truncate_bulk_response_with_bytes(response)
@@ -391,17 +405,17 @@ class V2cResponder:
         # the configured repetition or varbind caps regardless of what was requested.
         max_repetitions = min(max_repetitions, self._max_bulk_repetitions)
 
-        request_oids = [varbind.oid for varbind in request_varbinds]
-        split = min(non_repeaters, len(request_oids))
-        response_varbinds: list[RawVarBind] = []
-        for oid in request_oids[:split]:
-            if len(response_varbinds) >= self._max_bulk_varbinds:
-                return tuple(response_varbinds)
-            response_varbinds.append(self._lookup_next_varbind(oid))
+        split = min(non_repeaters, len(request_varbinds), self._max_bulk_varbinds)
+        response_varbinds = [
+            self._lookup_next_varbind(varbind.oid) for varbind in request_varbinds[:split]
+        ]
+        remaining = self._max_bulk_varbinds - split
+        if remaining == 0 or max_repetitions == 0 or split == len(request_varbinds):
+            return tuple(response_varbinds)
 
-        repeaters = request_oids[split:]
-        exhausted = [False] * len(repeaters)
-        current_oids = repeaters.copy()
+        # A column beyond the remaining budget cannot even be visited in row one.
+        current_oids = [varbind.oid for varbind in request_varbinds[split : split + remaining]]
+        exhausted = [False] * len(current_oids)
         for _ in range(max_repetitions):
             if all(exhausted) or len(response_varbinds) >= self._max_bulk_varbinds:
                 # Every repeater column reached endOfMibView or varbind cap reached.
@@ -425,6 +439,13 @@ class V2cResponder:
                     current_oids[index] = next_varbind.oid
 
         return tuple(response_varbinds)
+
+
+def _materialize_prefix(response: SnmpMessage, count: int | None) -> SnmpMessage:
+    if count is None:
+        return response
+    pdu = replace(response.pdu, varbinds=response.pdu.varbinds[:count])
+    return replace(response, pdu=pdu)
 
 
 def _normalize_communities(communities: Sequence[str] | None) -> frozenset[str] | None:
