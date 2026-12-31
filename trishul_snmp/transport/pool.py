@@ -608,6 +608,11 @@ class SharedUdpTransport:
             return
 
         normalized_ip = _normalize_peer_ip(source_ip)
+        # With no other protocol in flight, the community decoder validates the
+        # envelope/version itself; retain the version router for mixed workloads.
+        if self._pending_v12 and not self._pending_v3 and not self._pending_discovery:
+            self._dispatch_community_datagram(data, normalized_ip, source_port)
+            return
         version = _peek_snmp_version(data)
         if version in (0, 1):
             self._dispatch_community_datagram(data, normalized_ip, source_port)
