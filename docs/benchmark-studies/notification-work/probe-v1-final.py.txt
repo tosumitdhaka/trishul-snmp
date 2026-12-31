@@ -1,0 +1,311 @@
+"""Independent public V1 trap fixture for historical #61 parser-cost confirmation.
+
+All calls are local. Actual V1Notifier sends via a fake UDP send seam, actual
+listener reads via a fake UDP receive seam. The low-level reference uses only
+fixed literal BER content and a local length-wrapper; no library encoder is used
+to construct expected wire bytes or expected event. No network/service timing.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import atexit
+import json
+from dataclasses import asdict, fields, replace
+
+from trishul_snmp import (
+    IntegerValue,
+    IpAddressValue,
+    V1Notifier,
+    V2cNotificationListener,
+    VarBind,
+    decode_notification,
+)
+from trishul_snmp.notify.events import NotificationEvent
+from trishul_snmp.transport.udp import ReceivedDatagram
+from trishul_snmp.wire.message import SnmpMessage, decode_message, encode_message
+from trishul_snmp.wire.pdu import RawVarBind, build_trap_pdu
+
+ENTERPRISE = (1, 3, 6, 1, 4, 1, 32473)
+AGENT = "127.0.0.17"
+PEER = ("127.0.0.1", 49162)
+COMMUNITY = "demo"
+STAMP = 43210
+GENERIC = 6
+SPECIFIC = 19
+
+# 32473 = 1 * 128**2 + 125 * 128 + 89.
+# BER OID enterprise = 2b 06 01 04 01 81 fd 59.
+ROOT_BYTES = bytes.fromhex("2b0601040181fd59")
+# IpAddress 127.0.0.17; generic 6; specific 19; unsigned ticks 43210.
+TRAP_FIELDS = bytes.fromhex("40047f000011020106020113430300a8ca")
+MSG_FIELDS = bytes.fromhex("020100040464656d6f")
+
+
+def tlv(tag, data):
+    n = len(data)
+    length = bytes([n]) if n < 128 else bytes([0x81, n])
+    assert n < 256
+    return bytes([tag]) + length + data
+
+
+def require(check):
+    if not check:
+        raise ValueError("unexpected V1 trap result")
+
+
+def signature(event):
+    result = {
+        f.name: getattr(event, f.name)
+        for f in fields(event)
+        if f.name not in ("varbinds", "member_bindings")
+    }
+    result["member_bindings"] = []
+    for vb in event.member_bindings:
+        raise ValueError(f"unexpected enriched member: {vb.member}")
+    result["varbinds"] = [
+        (
+            vb.oid,
+            vb.value.type_name,
+            vb.value.value,
+            vb.display_name,
+            vb.display_value,
+            None if vb.match is None else asdict(vb.match),
+            vb.enum_label,
+            vb.units,
+        )
+        for vb in event.varbinds
+    ]
+    return result
+
+
+def dump(result):
+    return json.dumps(result, sort_keys=True, separators=(",", ":")).encode("ascii")
+
+
+def fixture(mixed):
+    # One legitimate integer row; optional second IpAddress exercises the same
+    # strict encoder shared by both the v1 agent-address and ASN.1 IpAddress.
+    rows = [
+        (ENTERPRISE + (1, 0), IntegerValue(7), b"\x01\x00", b"\x02\x01\x07"),
+    ]
+    if mixed:
+        rows.append(
+            (
+                ENTERPRISE + (2, 0),
+                IpAddressValue("127.0.0.23"),
+                b"\x02\x00",
+                bytes.fromhex("40047f000017"),
+            )
+        )
+    payload = b"".join(
+        tlv(0x30, tlv(6, ROOT_BYTES + suffix) + encoded)
+        for _, _, suffix, encoded in rows
+    )
+    wire = tlv(
+        0x30,
+        MSG_FIELDS + tlv(0xA4, tlv(6, ROOT_BYTES) + TRAP_FIELDS + tlv(0x30, payload)),
+    )
+    pairs = [(oid, value) for oid, value, _, _ in rows]
+    pdu = build_trap_pdu(
+        enterprise=ENTERPRISE,
+        agent_addr=AGENT,
+        generic_trap=GENERIC,
+        specific_trap=SPECIFIC,
+        timestamp=STAMP,
+        varbinds=tuple(RawVarBind(oid, value) for oid, value in pairs),
+    )
+    msg = SnmpMessage(0, COMMUNITY, pdu)
+    expected = NotificationEvent(
+        request_id=0,
+        community=COMMUNITY,
+        source_address=PEER,
+        pdu_type="trap",
+        varbinds=tuple(VarBind(oid, value) for oid, value in pairs),
+        notification_oid=ENTERPRISE + (0, SPECIFIC),
+        uptime=STAMP,
+        snmp_version="1",
+        enterprise=ENTERPRISE,
+        agent_addr=AGENT,
+        generic_trap=GENERIC,
+        specific_trap=SPECIFIC,
+        timestamp=STAMP,
+    )
+    require(encode_message(msg) == wire)
+    require(decode_message(wire) == msg)
+    require(decode_notification(wire, source_address=PEER) == expected)
+    return pairs, msg, wire, expected
+
+
+def prepare():
+    loop = asyncio.new_event_loop()
+    atexit.register(loop.close)
+    cases = {}
+    for mixed in (False, True):
+        key = "v1history-" + ("intip" if mixed else "int")
+        for name, pair in make_cases(loop, mixed).items():
+            cases[key + "-" + name] = (key + "-" + name + "-2027", *pair)
+        pair = loopback_case(loop, mixed)
+        cases[key + "-loopback"] = (key + "-loopback-normalized-port-2027", *pair)
+    return cases
+
+
+def make_cases(loop, mixed):
+    pairs, msg, wire, expected = fixture(mixed)
+    event_proof = dump(signature(expected))
+    send_proof = dump((STAMP, wire.hex()))
+    sent = []
+    delivered = []
+
+    async def capture(data):
+        sent.append(data)
+
+    async def unexpected_read(*args, **kwargs):
+        raise ValueError("V1 trap should not wait for a response")
+
+    notifier = V1Notifier(host=PEER[0], port=PEER[1], community=COMMUNITY, retries=0)
+    client = notifier._session.dispatcher._client
+    client.send = capture
+    client.receive = unexpected_read
+
+    class ListenerSource:
+        dropped = 0
+
+        async def receive(self):
+            delivered.append(1)
+            if len(delivered) > 1:
+                raise ValueError("valid trap read more than once")
+            return ReceivedDatagram(data=wire, source_address=PEER)
+
+        async def sendto(self, *args, **kwargs):
+            raise ValueError("V1 trap must not get a reply")
+
+    listener = V2cNotificationListener(host=PEER[0], port=0, communities=[COMMUNITY])
+    listener._server = ListenerSource()
+
+    def enc():
+        return encode_message(msg)
+
+    def enc_verify(data):
+        require(type(data) is bytes and data == wire)
+        return data
+
+    def dec():
+        return decode_message(wire)
+
+    def dec_verify(actual):
+        require(actual == msg)
+        # Equality binds all raw decoded fields to the independently constructed packet.
+        return wire
+
+    def public_dec():
+        return decode_notification(wire, source_address=PEER)
+
+    def event_verify(actual):
+        require(actual == expected)
+        return event_proof
+
+    def public_send():
+        sent.clear()
+        return loop.run_until_complete(
+            notifier.send_trap(
+                ENTERPRISE,
+                agent_addr=AGENT,
+                generic_trap=GENERIC,
+                specific_trap=SPECIFIC,
+                timestamp=STAMP,
+                varbinds=pairs,
+            )
+        )
+
+    def send_verify(stamp):
+        require(stamp == STAMP and sent == [wire])
+        require(not notifier._session.dispatcher.issued_request_ids)
+        return send_proof
+
+    def public_receive():
+        delivered.clear()
+        return loop.run_until_complete(listener.receive())
+
+    def recv_verify(actual):
+        require(delivered == [1])
+        require(listener.dropped == 0 and listener.drop_counts == {})
+        if hasattr(listener, "udp_queue_drops"):
+            require(listener.udp_queue_drops == 0)
+        return event_verify(actual)
+
+    return {
+        "encode": (enc, enc_verify),
+        "decode": (dec, dec_verify),
+        "send": (public_send, send_verify),
+        "event": (public_dec, event_verify),
+        "listen": (public_receive, recv_verify),
+    }
+
+
+def loopback_case(loop, mixed):
+    """Actual local UDP send and listener receive. Verify dynamic source port.
+
+    The two previous wire/send/listen paths prove exact literal packet bytes and
+    full event equality independently. This case measures end-to-end local
+    send/receive together (including operating-system and event-loop overhead).
+    Only the ephemeral port is normalized, after proving it equals the actual
+    sending socket's port. There is no real device or non-loopback target.
+    """
+    pairs, _, wire, expected = fixture(mixed)
+    listener = V2cNotificationListener(host=PEER[0], port=0, communities=[COMMUNITY])
+
+    async def setup():
+        await listener.open()
+        try:
+            remote = listener.local_address
+            require(remote is not None and remote[0] == PEER[0])
+            notifier = V1Notifier(
+                host=PEER[0], port=remote[1], community=COMMUNITY, retries=0
+            )
+            await notifier.open()
+            transport = notifier._session._client._transport
+            local = transport.get_extra_info("sockname")
+            require(local is not None and local[1] > 0)
+            return notifier, local[1]
+        except BaseException:
+            await listener.close()
+            raise
+
+    notifier, local_port = loop.run_until_complete(setup())
+
+    async def finish():
+        try:
+            await notifier.close()
+        finally:
+            await listener.close()
+
+    atexit.register(lambda: loop.run_until_complete(finish()))
+    actual_expected = replace(expected, source_address=(PEER[0], local_port))
+    proof = dump((STAMP, wire.hex(), signature(expected)))
+
+    async def exchange():
+        stamp = await notifier.send_trap(
+            ENTERPRISE,
+            agent_addr=AGENT,
+            generic_trap=GENERIC,
+            specific_trap=SPECIFIC,
+            timestamp=STAMP,
+            varbinds=pairs,
+        )
+        event = await asyncio.wait_for(listener.receive(), timeout=1.0)
+        return stamp, event
+
+    def action():
+        return loop.run_until_complete(exchange())
+
+    def verify(answer):
+        stamp, event = answer
+        require(stamp == STAMP and event == actual_expected)
+        require(not notifier._session.dispatcher.issued_request_ids)
+        require(listener.dropped == 0 and listener.drop_counts == {})
+        if hasattr(listener, "udp_queue_drops"):
+            require(listener.udp_queue_drops == 0)
+        return proof
+
+    return action, verify
