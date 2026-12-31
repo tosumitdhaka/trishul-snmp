@@ -6,7 +6,17 @@ Follow this checklist for every release. Steps should be completed in order.
 
 ## 1. Pre-release verification
 
-- [ ] All CI checks green on `main` (lint, typecheck, tests — Python 3.10–3.13)
+- [ ] On the release PR, all seven shared Linux checks pass: Ruff lint/format,
+  strict mypy, Python 3.10–3.13 tests with >=95% coverage, and loopback
+  Net-SNMP integration. Also require the two PR-only checks: the targeted native
+  Windows junction/UDP regressions and the nonpublishing wheel + sdist gate.
+  Both run on PRs into `main` or `release/**`, including child PRs. The Windows
+  job uses native Windows on Python 3.12 and exercises owned-path junction
+  rejection and UDP lifecycle/loopback, not an entire Windows test matrix.
+  A push to `main` runs the shared Linux checks; it does not run the PR-only
+  jobs or publish.
+- [ ] All seven shared Linux checks also pass on the final `main` commit
+  before tagging.
 - [ ] Lint passes with zero errors:
   ```bash
   ruff check trishul_snmp tests scripts
@@ -17,7 +27,7 @@ Follow this checklist for every release. Steps should be completed in order.
   ```
 - [ ] Type checking passes with zero errors:
   ```bash
-  mypy trishul_snmp
+  mypy trishul_snmp scripts
   ```
 - [ ] Full test suite passes:
   ```bash
@@ -32,6 +42,10 @@ Follow this checklist for every release. Steps should be completed in order.
 ---
 
 ## 2. Version bump
+
+If the candidate version is already prepared, verify it rather than bumping
+again. A successful PR build verifies a distribution, not a publication.
+Keep the version marked unreleased until publication.
 
 - [ ] Update `__version__` in `trishul_snmp/__init__.py` and the package-version assertion. Hatch reads this module via `[tool.hatch.version]`; do not add a second version in `pyproject.toml`.
 - [ ] Add a new section to `docs/CHANGELOG.md` following the [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) format:
@@ -52,7 +66,8 @@ Follow this checklist for every release. Steps should be completed in order.
   python3 -m pip install -e ".[dev,v3]"
   ruff check trishul_snmp tests scripts
   ruff format trishul_snmp tests scripts --check
-  mypy trishul_snmp
+  mypy trishul_snmp scripts
+  pytest -q
   pytest --cov=trishul_snmp --cov-report=term-missing:skip-covered --cov-fail-under=95 -q
   ```
   To run the local gate with its build tool installed, use
@@ -60,6 +75,10 @@ Follow this checklist for every release. Steps should be completed in order.
   python3 -m pip install hatch
   python3 scripts/run_release_gate.py
   ```
+  The local gate deliberately runs pytest twice: an uninstrumented pass covers
+  async deadlines and cancellation without coverage overhead; a second,
+  instrumented pass also enforces the 95% floor. They are not duplicate checks.
+  The shared CI test matrix uses the coverage pass.
   Each build goes in a fresh subdirectory under `--dist-dir`. The gate upgrades
   pip in separate wheel and sdist environments before installation. The pip
   25.0.1 bundled with some Python builds can fail on the package extras with
@@ -156,33 +175,16 @@ Follow this checklist for every release. Steps should be completed in order.
 - [ ] Tag the commit: `git tag vx.y.z`
 - [ ] Push the tag: `git push origin vx.y.z`
 
-Pushing the tag triggers the `release` GitHub Actions workflow, which runs the
-full automated gate path in order. Each job only starts after every job it
-`needs` has passed, so a failing gate provably prevents everything downstream:
+Pushing a matching `v*.*.*` tag triggers the [release workflow](../.github/workflows/release.yml). Its order is:
 
-1. **Quality** — the same reusable quality workflow CI runs on `main` and PRs:
-   - `lint`: `ruff check` + `ruff format --check`
-   - `typecheck`: strict `mypy`
-   - `test`: pytest matrix on Python 3.10–3.13 with coverage enforcement (>= 95%)
-   - `snmpd`: integration tests against a live net-snmp agent
-2. **Build distribution** — `hatch build` (wheel + sdist)
-3. **Wheel smoke** — installs the built wheel in a clean venv, runs both entry
-   points (`tsnmp version`, `trishul-snmp version`), and verifies the installed
-   version **matches the git tag**. A mismatch fails the job and blocks the
-   publish — this is the automated guard for the v0.6.0
-   fragment-publication incident, where a wheel reached PyPI under a version
-   that disagreed with the tag.
-4. **Publish to PyPI** — OIDC trusted publishing. Only starts after **quality**,
-   **build**, AND **wheel smoke** have all passed.
-5. **Create GitHub Release** — auto-generated release notes with the `dist/`
-   artifacts attached. Only starts after publishing succeeded.
+1. **Quality:** the same seven [Linux checks](../.github/workflows/quality.yml) as on PRs and `main`.
+2. **Packages:** the same nonpublishing [wheel and sdist gate](../.github/workflows/packages.yml) used on PRs. It builds both distributions in a fresh directory, checks each from its own clean venv outside the checkout, and runs `twine check --strict` on both. Checks include installed module/distribution origins and versions, both CLI versions, all public exports, `py.typed`, the base install without the optional dependency, and adding `[v3]` without replacing the local artifact. On a tag it also requires the tag to equal `v` plus the Hatch version. This blocks a recurrence of the v0.6.0 tag/package mismatch.
+3. **Publish to PyPI:** only the tag workflow can publish. It requires both **Quality** and **Packages**, downloads the two verified files from the **same tag run**, and uses OIDC with the repository’s configured PyPI trusted publisher in the `pypi` environment. Only this job gets `id-token: write`.
+4. **Create GitHub Release:** only after PyPI publication succeeds, attach the same two files and generate release notes. Only this job gets `contents: write`.
 
-- [ ] Confirm the `release` GitHub Actions workflow completes successfully:
-  - Quality
-  - Build distribution
-  - Wheel smoke (version matches tag)
-  - Publish to PyPI
-  - Create GitHub Release
+The Windows regression job is PR-only; it does not replace any Linux check and is not part of the tag workflow. A PR's package job checks the PR **head SHA** and never uploads a distribution artifact or gets a publish token. On a tag, the package job uploads the verified `dist` pair with **seven-day retention** for approval and downstream retries. If that artifact expires, rerun the tag's build/verification before publishing; never substitute bytes from a PR or another run.
+
+- [ ] Confirm the tag workflow completed: Quality → Packages (including tag/version match) → Publish to PyPI → Create GitHub Release.
 - [ ] Verify the package is live:
   ```bash
   pip install trishul-snmp==x.y.z

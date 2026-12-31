@@ -1,5 +1,7 @@
 # Benchmark one 0.7.4 child change
 
+For the final aggregate audit comparison (A/B/initial candidate/final candidate), see [the final installed-wheel study](benchmarks-0.7.4-final.md). The child-focused interpretation below still applies to isolated changes.
+
 Use this companion to the [historical three-release study](benchmarks.md) on a quiet
 Linux host. It measures an **installed-wheel operation**, not end-to-end fleet
 throughput. A/B are the exact published 0.7.2 and 0.7.3 wheels; X/Y are clean

@@ -1,8 +1,10 @@
 # Reproduce and replay a three-wheel comparison
 
+For the final 0.7.4 audit results, see [the final installed-wheel study](benchmarks-0.7.4-final.md). This guide preserves the earlier measured identity and provides the original collector/replay entrypoints.
+
 The [December 29 study](benchmarks-0.7.4.md) used candidate `71f7db3`. Its numbers and runner hash remain historical. For a new study, pin the new candidate, record its actual wheel hash, and keep the raw JSON. A matching version string alone does not identify a candidate wheel.
 
-## Exact-head installed-wheel result
+## Historical installed-wheel result: candidate da9eae3
 
 One complete Linux x86-64 run (AMD EPYC 7763 VM, CPython 3.12.16), with the client pinned to CPU 4 and the responder to CPU 6. A/B matched the published wheel digests; C at `da9eae3799483b5daef5fbe44d8ee269b9ed72d2` produced wheel SHA-256 `c0e71d2cfdc8c1a5f41145ed20918bb63ad01f5da3b47f70523dc20e1f0315f0`. The measured driver SHA-256 was `01fb726ff0e4ce290a10b55bfbbee1fcbdeeae0e6e09b271c52780bce5b58d58`. All 102,024 timed results completed and passed the per-sample checks. No second full CPU-swapped trial is included in this result.
 
@@ -42,7 +44,14 @@ Each A/B/C column is the median of six worker wall p50s in µs per operation (pe
 
 ## Collect
 
-Collection requires Linux with `taskset`, two allowed logical CPUs, Git, Python 3.11+ (for the driver's `-P`), pip and IPv4 loopback. The separate responder binds only to `127.0.0.1`. Do not run other tests or benchmarks concurrently. Choose two CPUs on separate physical cores if the host exposes the topology. Run from a checkout containing these benchmark tools:
+Collection requires Linux with `taskset`, two allowed logical CPUs, Git, Python 3.11+ (for the driver's `-P`), pip and IPv4 loopback. The separate responder binds only to `127.0.0.1`. Do not run other tests or benchmarks concurrently. Choose two CPUs on separate physical cores if the host exposes the topology. The measured package and the benchmark tools came from **different revisions**.
+To reproduce this historical run, use checkout
+`6f0e59bdebe35f13de05bd8677ca0b6484ffb721` for the two scripts below
+(replay SHA-256 `56a9b2d2789758ab8a920ac099aa6f9c6db26c57c5900dcb8d29c921297c05b4`),
+and the separately pinned A/B/C checkouts for the wheels. The older candidate
+checkout at `da9eae3` does not contain this replay script. A new candidate's
+measurements belong in a separate report; do not replace C in this historical
+result.
 
 ```sh
 set -eu
