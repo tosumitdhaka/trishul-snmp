@@ -164,7 +164,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--keep-work-dir",
         action="store_true",
-        help="Keep the working directory even after a successful run",
+        help="Keep diagnostic artifacts after a successful run (never the temporary worker config)",
     )
     parser.add_argument(
         "--report-json",
@@ -321,6 +321,7 @@ def _run_parent(args: argparse.Namespace) -> int:
     work_dir: Path | None = None
     created_temp = False
     keep_work_dir = args.keep_work_dir
+    worker_config_private = False
     try:
         requested_venv = _checked_directory_path(args.venv_dir) if args.venv_dir else None
         work_dir, created_temp = _prepare_work_dir(args.work_dir)
@@ -339,27 +340,22 @@ def _run_parent(args: argparse.Namespace) -> int:
             tsmi_spec=_resolve_tsmi_spec(args),
         )
 
-        config_path = work_dir / "worker-config.json"
+        worker_config_private = True
         config = _build_worker_config(args, work_dir=work_dir, venv_dir=venv_dir)
-        with config_path.open("x", encoding="utf-8") as stream:
-            json.dump(config, stream, indent=2)
-
-        worker_command = [
-            str(python_bin),
-            "-I",
-            str(SCRIPT_PATH),
-            "--worker-config",
-            str(config_path),
-        ]
+        # Use a private pipe, not a file in a potentially shared or retained work directory.
+        worker_command = [str(python_bin), "-I", str(SCRIPT_PATH), "--worker-config", "-"]
         if args.json_output:
             worker_command.append("--json")
-        completed = subprocess.run(worker_command, text=True, check=False, env=_subprocess_env())
+        completed = subprocess.run(
+            worker_command, input=json.dumps(config), text=True, check=False, env=_subprocess_env()
+        )
         if completed.returncode != 0:
             keep_work_dir = True
         return completed.returncode
     except Exception as exc:
         keep_work_dir = True
-        print(f"validation bootstrap failed: {_format_exception(exc)}", file=sys.stderr)
+        detail = _format_exception(exc, community=args.community if worker_config_private else "")
+        print(f"validation bootstrap failed: {detail}", file=sys.stderr)
         return 1
     finally:
         if work_dir is not None:
@@ -471,9 +467,15 @@ def _install_packages(
 
 def _run_worker(config_path: Path, *, json_output: bool) -> int:
     settings = _load_worker_settings(config_path)
+    if _report_aliases_config(settings.report_json, config_path):
+        print("validation report cannot overwrite its worker config", file=sys.stderr)
+        return 1
     report = _validate_worker(settings)
 
     if settings.report_json is not None:
+        if _report_aliases_config(settings.report_json, config_path):
+            print("validation report cannot overwrite its worker config", file=sys.stderr)
+            return 1
         settings.report_json.parent.mkdir(parents=True, exist_ok=True)
         settings.report_json.write_text(json.dumps(asdict(report), indent=2), encoding="utf-8")
 
@@ -484,8 +486,23 @@ def _run_worker(config_path: Path, *, json_output: bool) -> int:
     return 1 if report.failed else 0
 
 
+def _report_aliases_config(report_path: Path | None, config_path: Path) -> bool:
+    if report_path is None or config_path == Path("-"):
+        return False
+    if config_path.resolve() == report_path.resolve():
+        return True
+    try:
+        # Distinct resolved paths can still identify the same hard-linked file.
+        return config_path.samefile(report_path)
+    except FileNotFoundError:
+        return False
+
+
 def _load_worker_settings(config_path: Path) -> WorkerSettings:
-    payload = json.loads(config_path.read_text(encoding="utf-8"))
+    if config_path == Path("-"):
+        payload = json.load(sys.stdin)
+    else:
+        payload = json.loads(config_path.read_text(encoding="utf-8"))
     return WorkerSettings(
         work_dir=Path(payload["work_dir"]).resolve(),
         venv_bin_dir=Path(payload["venv_bin_dir"]).resolve(),
@@ -525,8 +542,8 @@ def _validate_worker(settings: WorkerSettings) -> ValidationReport:
         work_dir=str(settings.work_dir),
         tsnmp_version=metadata.version("trishul-snmp"),
         tsmi_version=metadata.version("trishul-smi"),
-        tsnmp_spec=settings.tsnmp_spec,
-        tsmi_spec=settings.tsmi_spec,
+        tsnmp_spec=_display_spec(settings.tsnmp_spec),
+        tsmi_spec=_display_spec(settings.tsmi_spec),
     )
     ctx = WorkerContext(
         settings=settings,
@@ -565,13 +582,20 @@ def _validate_worker(settings: WorkerSettings) -> ValidationReport:
     )
     _record_step(ctx, "full bundle runtime load", lambda: _validate_full_bundle_runtime(ctx))
     _record_step(ctx, "tsnmp CLI translate smoke", lambda: _validate_tsnmp_cli_translate(ctx))
-    _record_step(ctx, "live agent validation", lambda: _validate_live_agent(ctx))
-    _record_step(ctx, "notification validation", lambda: _validate_notifications(ctx))
-    _record_step(ctx, "responder validation", lambda: _validate_responder(ctx))
+    _record_step(
+        ctx, "live agent validation", lambda: _validate_live_agent(ctx), uses_community=True
+    )
+    _record_step(
+        ctx, "notification validation", lambda: _validate_notifications(ctx), uses_community=True
+    )
+    _record_step(ctx, "responder validation", lambda: _validate_responder(ctx), uses_community=True)
     return report
 
 
-def _record_step(ctx: WorkerContext, name: str, action: Any) -> None:
+def _record_step(
+    ctx: WorkerContext, name: str, action: Any, *, uses_community: bool = False
+) -> None:
+    community = ctx.settings.community if uses_community else ""
     started = time.perf_counter_ns()
     try:
         detail = str(action())
@@ -580,9 +604,10 @@ def _record_step(ctx: WorkerContext, name: str, action: Any) -> None:
         detail = str(exc)
     except Exception as exc:
         status = "failed"
-        detail = _format_exception(exc)
+        detail = _format_exception(exc, community=community)
     else:
         status = "passed"
+        detail = _redact_community(detail, community)
     duration_ms = (time.perf_counter_ns() - started) / 1_000_000
     ctx.report.steps.append(
         StepResult(name=name, status=status, detail=detail, duration_ms=duration_ms)
@@ -1162,13 +1187,46 @@ def _render_report(report: ValidationReport) -> str:
     return "\n".join(lines)
 
 
-def _format_exception(exc: Exception) -> str:
+def _format_exception(exc: Exception, *, community: str = "") -> str:
     if isinstance(exc, subprocess.CalledProcessError):
+        # The command formatter knows which arguments are private. Its trusted
+        # role and exit code must not be rewritten by value-based masking.
         return _format_command_failure(exc)
-    return f"{type(exc).__name__}: {exc}"
+    return f"{type(exc).__name__}: {_redact_community(str(exc), community)}"
+
+
+def _redact_community(detail: str, community: str) -> str:
+    # In-process checks can format inputs as raw text, Python repr, or JSON.
+    if community:
+        for spelling in (
+            community,
+            repr(community)[1:-1],
+            json.JSONEncoder().encode(community)[1:-1],
+        ):
+            detail = detail.replace(spelling, "<redacted>")
+    return detail
+
+
+def _display_spec(spec: str) -> str:
+    # Remote install specs may include userinfo, query parameters, or private path segments.
+    return "<remote spec>" if "://" in spec else spec
 
 
 def _format_command_failure(exc: subprocess.CalledProcessError) -> str:
+    command = exc.cmd
+    private_operation = None
+    if "--community" in command:
+        private_operation = "tsnmp get"
+    elif "--source" in command:
+        private_operation = "tsmi compile"
+    elif "pip" in command and "install" in command and _display_spec(command[-1]) != command[-1]:
+        private_operation = "pip install"
+    if private_operation:
+        # A child may echo fragments of private arguments or transform them.
+        return (
+            f"command failed with exit code {exc.returncode}: {private_operation} "
+            "(details withheld)"
+        )
     stdout = exc.stdout.strip() if isinstance(exc.stdout, str) else ""
     stderr = exc.stderr.strip() if isinstance(exc.stderr, str) else ""
     detail = f"command failed with exit code {exc.returncode}: {' '.join(exc.cmd)}"
