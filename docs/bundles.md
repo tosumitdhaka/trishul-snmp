@@ -94,6 +94,14 @@ example, RFC 2981 and RFC 2982 both define `sysUpTimeInstance` at
 An exact indexed object or notification can still need only its own module.
 Once all modules have been read, further lookups need no module I/O.
 
+When using `display_match()` or `display_symbolic_from_match()` with a match
+from a different bundle, you do not need to warm the receiving bundle. A
+structural instance such as `stateInstance` at `state.0` uses the receiver's
+canonical scalar parent. If the parent was omitted from the index, even an
+already loaded scalar may have a better-ranked duplicate. The first display
+may read the remaining modules; repeats perform no additional reads. See the
+[external-match compatibility study](benchmark-studies/external-match-display.md).
+
 A stale entry that names a real, top-ranked record can still omit a
 lexicographically earlier alias in an unread module. A single index entry
 cannot reveal that omission. Use `load_bundle(path)` (eager mode) for a

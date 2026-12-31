@@ -482,7 +482,7 @@ class MibRegistry:
         if (
             match.suffix
             or match.object_type != "OBJECT IDENTIFIER"
-            or not match.oid
+            or len(match.oid) < 2
             or match.oid[-1] != 0
         ):
             return match
@@ -490,7 +490,11 @@ class MibRegistry:
         parent_oid = match.oid[:-1]
         if self._unloaded_modules and self._module_loader is not None:
             lazy_parent = self._lazy_oid_index.get(parent_oid)
-            if lazy_parent is not None and lazy_parent.lazy_entry is not None:
+            if lazy_parent is None:
+                # The match may come from another registry. An unindexed parent
+                # may have a better duplicate even if one scalar is already loaded.
+                self._materialize_all()
+            elif lazy_parent.lazy_entry is not None:
                 self._load_indexed_candidate(parent_oid, lazy_parent)
 
         parent = self._exact_oid_index.get(parent_oid)
