@@ -35,12 +35,12 @@ Requires Python `>=3.10`.
 
 ## Scope
 
-Current main-branch baseline:
+Supported interfaces:
 
 - manager operations plus notification send/listen/decode
 - narrow read-only responder/simulator support
 - SNMPv1 (community), SNMPv2c, and SNMPv3 USM (noAuthNoPriv, authNoPriv HMAC-MD5/SHA-1/SHA-224/SHA-256/SHA-384/SHA-512, authPriv AES-128/192/256 and 3DES-EDE)
-- read-only operations: `get`, `get_next`, `get_bulk`, `walk`, `bulkwalk`
+- Python standalone managers and `SnmpClientPool`: `get`, `get_next`, `get_bulk`, `walk`, `bulkwalk`, and `set`
 - package-first Python API
 - optional compiled-JSON bundle loading from a single module file or a bundle directory
 
@@ -48,7 +48,7 @@ Deliberately out of scope:
 
 - raw MIB file or raw MIB directory ingestion
 - runtime dependency on `trishul-smi`
-- `set`
+- a CLI `set` command
 - full agent or writable responder behavior
 
 Current CLI coverage includes SNMPv1, SNMPv2c, plus SNMPv3 `get`, `getnext`,
@@ -393,7 +393,7 @@ Responder simulation:
 1. Create `V2cResponder` with either the default in-memory source or a callback-backed source.
 2. Seed exact objects numerically or symbolically when a bundle is loaded.
 3. Call `serve()` or `serve_forever()` to answer `GET`, `GET_NEXT`, and `GET_BULK`.
-4. Missing exact objects return `noSuchObject`; end-of-tree lookups return `endOfMibView`.
+4. A GET for a missing instance of an object the source recognizes returns `noSuchInstance`; an unknown object returns `noSuchObject`. GETNEXT and GETBULK return `endOfMibView` when no successor exists.
 
 ---
 

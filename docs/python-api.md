@@ -177,6 +177,13 @@ transparently to GETNEXT loops:
 - `get_bulk()` chains GETNEXT requests mirroring GETBULK semantics: each of the
   first `non_repeaters` targets yields a single successor and every remaining
   target yields up to `max_repetitions` successors
+- If one repeater reaches the end of the MIB, other columns continue. On an
+  agent error, the response retains the varbinds collected so far. A valid error
+  index maps back to the original one-based target position, even after a column
+  drops out or a batch is retried one target at a time. Zero or an out-of-range
+  index becomes zero: no target is identified. The response uses the last
+  GETNEXT request ID, or zero if no request was issued. This also applies to
+  `SnmpClientPool.get_bulk(..., version=1)`.
 - `bulkwalk()` and `walk()` always use the GETNEXT machinery; the `bulk` and
   `max_repetitions` arguments are accepted for interface compatibility with
   `V2cManager` but ignored
@@ -219,7 +226,7 @@ async with V3Manager(host="10.0.0.10", user=user) as manager:
 | `context_name` | `bytes` | `b""` | SNMPv3 context name |
 
 `V3Manager.open()` runs RFC 3414 engine discovery automatically before the first request.
-All manager operations (`get`, `get_next`, `get_bulk`, `walk`, `bulkwalk`) are identical
+All manager operations (`get`, `get_next`, `get_bulk`, `set`, `walk`, `bulkwalk`) are identical
 to `V2cManager`.
 
 ### `UsmUser` fields
@@ -272,6 +279,13 @@ async for varbind in manager.iter_bulkwalk("IF-MIB::ifTable", max_repetitions=20
     print(varbind.display_name, "=", varbind.display_value)
 ```
 
+Subtree walks yield only forward OIDs within the requested subtree. Duplicate
+OIDs at the current cursor are skipped. An empty reply, an end-of-MIB marker,
+an OID outside the subtree, a backward OID, or a whole reply with no progress
+ends the walk. SNMPv1 `noSuchName` is normal termination; other nonzero agent
+error statuses raise `WalkError` with the agent's status and index. Standalone
+and pooled walks follow the same rules.
+
 `trishul-snmp` ships PEP 561 `py.typed` metadata for strict type checkers and applies RFC 2579 `DISPLAY-HINT` formatting (integer and octet-string textual conventions) automatically during bundle enrichment.
 
 ---
@@ -290,7 +304,8 @@ If symbolic input is used with no bundle loaded, `UnknownSymbolError` is raised.
 
 ## Response model
 
-`get`, `get_next`, and `get_bulk` return a `Response`.
+`get`, `get_next`, `get_bulk`, and `set` return a `Response`. For emulated v1 bulk,
+see the [request ID and error index rules](#v1manager).
 
 | Field | Description |
 |---|---|
@@ -464,15 +479,16 @@ address, generic-trap, specific-trap, and timestamp fields rather than a
 | Parameter | Type | Default | Description |
 |---|---|---|---|
 | `enterprise` | `str \| Sequence[int]` | required | Enterprise OID of the Trap-PDU |
-| `agent_addr` | `str` | `"0.0.0.0"` | Originating agent address |
+| `agent_addr` | `str` | `"0.0.0.0"` | Originating agent address in canonical dotted-decimal IPv4 form (four ASCII decimal octets, no leading zeros) |
 | `generic_trap` | `int` | `6` | Generic trap code (0-6); `6` is `enterpriseSpecific` |
 | `specific_trap` | `int` | `0` | Specific trap code, used with generic trap 6 |
 | `timestamp` | `int` | `0` | Trap timestamp in centiseconds |
 | `varbinds` | sequence | `()` | Payload varbinds in `(target, value)` form |
 
-`send_trap()` returns the trap timestamp (`int`), not a request id — SNMPv1
-Trap-PDUs carry no request-id. An explicit `sysUpTime.0` varbind overrides both
-the auto-added varbind and the Trap-PDU timestamp field.
+`send_trap()` returns the supplied trap timestamp (`int`), not a request ID.
+SNMPv1 Trap-PDUs carry no request ID; neither `sysUpTime.0` nor
+`snmpTrapOID.0` is added automatically. An explicit `sysUpTime.0` is just a
+payload varbind and does not change the header timestamp or returned value.
 
 `send_inform()` always raises `ProtocolError`: SNMPv1 has no inform concept.
 
@@ -585,15 +601,15 @@ async with V2cNotificationListener(host="127.0.0.1", port=9162, communities=["pu
 
 | Field | Description |
 |---|---|
-| `request_id` | SNMP request identifier carried by the trap or inform |
-| `community` | Source SNMPv2c community string, or `None` for v3 events |
+| `request_id` | SNMP request identifier carried by the v2c/v3 trap or inform; `0` for v1 traps (which have no wire request ID) |
+| `community` | Source SNMPv1/v2c community string, or `None` for v3 events |
 | `source_address` | Remote UDP source address tuple, or `None` for offline decode |
 | `pdu_type` | `"trap"` (SNMPv1 Trap-PDU), `"snmpv2-trap"`, or `"inform-request"` |
 | `varbinds` | Tuple of decoded `VarBind` objects |
-| `notification_oid` | Numeric notification OID extracted from `snmpTrapOID.0` when present |
+| `notification_oid` | Numeric notification OID derived from the v1 Trap-PDU header, or extracted from `snmpTrapOID.0` when present in v2c/v3 |
 | `notification_name` | Bundle-backed symbolic notification name when available |
 | `notification_description` | Retained notification description when available |
-| `uptime` | Numeric `sysUpTime.0` value when present |
+| `uptime` | Header timestamp for a v1 trap; numeric `sysUpTime.0` value when present in a v2c/v3 event |
 | `member_bindings` | Declared notification members paired with received varbinds |
 
 Additional v3 event fields:
@@ -637,7 +653,15 @@ Methods:
 | Field | Description |
 |---|---|
 | `member` | Retained `MibMemberRef` from the compiled JSON notification metadata |
-| `varbind` | Matching decoded `VarBind`, or `None` when the notification omitted it |
+| `varbind` | Matching decoded `VarBind`, or `None` when no match is available |
+
+Member bindings follow the declaration order in the compiled bundle. Binding
+ignores the reserved `sysUpTime.0` and `snmpTrapOID.0` varbinds, but the event retains any such
+varbinds in its original payload. For each resolved member, the earliest unused payload
+varbind with the member's OID prefix is selected, even when payload order
+differs from declaration order. Only unresolved members fall back to their own
+payload position if it is still unused. A missing resolved member stays
+unmatched; each payload entry is used at most once.
 
 Convenience property:
 
@@ -724,7 +748,8 @@ responder = V2cResponder(
 ```
 
 `V2cResponder` is a narrow read-only responder meant for tests, demos, and
-simulator-style use. It handles `GET`, `GET_NEXT`, and `GET_BULK`.
+simulator-style use. It handles `GET`, `GET_NEXT`, and `GET_BULK`. Its Python
+`set_object()` seeds the local simulator; it does not enable writes over SNMP.
 
 Constructor fields:
 
@@ -736,6 +761,9 @@ Constructor fields:
 | `source` | `ResponderSource \| None` | `None` | Optional custom data source |
 | `objects` | iterable | empty | Initial object seed when using the default in-memory source |
 | `bundle` | `MibBundle \| None` | `None` | Optional bundle for symbolic object registration in the default in-memory source |
+| `max_bulk_repetitions` | `int` | `1000` | Maximum repeater rows assembled per GETBULK request |
+| `max_bulk_varbinds` | `int` | `256` | Maximum total varbinds assembled, including non-repeaters |
+| `max_response_bytes` | `int` | `4096` | Maximum encoded response size in bytes (`484` to `65507` inclusive) |
 
 Available methods and properties:
 
@@ -752,7 +780,12 @@ Available methods and properties:
 
 Behavior:
 
-- `GET` missing objects return `noSuchObject`
+- On a `GET` miss, the responder returns `noSuchInstance` if the source recognizes the object prefix, and `noSuchObject` otherwise. A custom source without `has_object_prefix` always returns the latter on a miss.
+- GETBULK assembles results within the repetition and varbind limits, then
+  truncates trailing varbinds to meet the byte limit; it does not require a
+  complete final row. The byte cap does not skip source callbacks or validation
+  for assembled rows that will be discarded. See
+  [responder limits](configuration.md#v2cresponder-fields).
 - `GET_NEXT` and `GET_BULK` return `endOfMibView` at the end of the object set
 - `SET` requests are rejected as `notWritable`
 - unsupported inbound PDU types are ignored

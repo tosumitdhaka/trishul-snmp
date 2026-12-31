@@ -56,10 +56,14 @@ If `manifest.json` is present:
   named files in manifest order until it finds the actual module. This also
   finds type-only modules that have no OID index entries.
 - a cold lookup for an absent module can read every file because a label may
-  be stale. A missing symbol in an already loaded module costs no extra reads.
+  be stale or omit the actual name of a module. A missing local symbol in an
+  already loaded module costs no extra reads.
   Repeating a resolved lookup or an exhaustive miss needs no further file I/O.
   If a read fails, fix the file and retry on the same bundle. The failed file
   stays pending and a failed type import leaves the enum cache unpopulated.
+  Issue #51 remains open for cold negative lookups: the sidecars do not attest
+  to a complete catalog of actual module names. See the
+  [complete-catalog analysis](benchmark-studies/lazy-mib-trie.md).
 
 If `manifest.json` is absent:
 
@@ -68,8 +72,8 @@ If `manifest.json` is absent:
 
 The loader validates `oid_index.json` when present. With a manifest and
 `lazy=True`, even an empty index enables demand loading. For instance,
-a producer may omit all OIDs because every OID is a duplicate. Without
-either sidecar, the loader reads the modules eagerly.
+a producer may omit all OIDs because every OID is a duplicate. If either
+sidecar is missing, the loader reads the modules eagerly.
 
 ### Duplicate OIDs and lazy lookup
 
@@ -99,20 +103,16 @@ definitive lookup if the index may be out of date.
 
 ## Validation
 
-On load, `tsnmp` validates:
+Directory discovery checks the manifest (including its schema version and referenced
+paths) and the OID index when present. It does not certify unread module contents.
+Each module is checked when read: JSON structure, required fields, objects, types,
+OIDs and schema version. Invalid artifacts raise `BundleValidationError`.
 
-- top-level module JSON shape
-- required fields such as `module` and `generated_by`
-- object/type collections
-- OID shape
-- optional sidecar structure when present
-- `schema_version` on module payloads and `manifest.json`
-
-`schema_version` is validated against the supported maximum (`1.1`): artifacts
-at or below it load normally, while anything newer is rejected with an
-actionable error identifying it as coming from a newer, incompatible producer.
-
-Malformed artifacts raise `BundleValidationError`.
+Use the default `load_bundle(path)` to read and validate all modules at startup.
+With both sidecars and `lazy=True`, an invalid module can instead raise on a later
+lookup. Access `bundle.modules` to read and validate every pending module explicitly.
+Unfiltered object or notification iteration and unfiltered searches with a positive
+limit also materialize the remaining catalog before yielding results.
 
 ---
 
@@ -148,8 +148,7 @@ at runtime.
 ## Current compatibility window
 
 `tsnmp` accepts bundle artifacts at or below `schema_version` `1.1`; module
-payloads and `manifest.json` declaring a newer version are rejected at load
-with an actionable error.
+payloads and `manifest.json` declaring a newer version are rejected when read.
 
 Still intentionally limited:
 
