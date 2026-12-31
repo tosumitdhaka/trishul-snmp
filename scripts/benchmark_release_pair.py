@@ -45,6 +45,10 @@ WALK_PREFIX = (*PREFIX[:-1], 2)
 WALK_ROWS = 200
 PAIR_VERSIONS = {"A": "0.7.2", "B": "0.7.4"}
 THREE_VERSIONS = {"A": "0.7.2", "B": "0.7.3", "C": "0.7.4"}
+PUBLISHED_WHEELS = {
+    "A": "333b8225691d1babfa5dde6aefc46d80781052b9978177e85c7eac7587dedd6d",
+    "B": "ce15bc0fc00640e5ae559915ebdf7679368c0600bbab16e3413ccf62f7a15c59",
+}
 THREE_ORDERS = ("ABC", "CBA", "BCA", "ACB", "CAB", "BAC")
 SAMPLE_CPU = contextvars.ContextVar("sample_cpu", default=False)
 LAUNCH_TIMEOUT = 120
@@ -712,8 +716,34 @@ def summarize(report: Report) -> dict[str, object]:
     return summary
 
 
+def verify_wheel_payload(wheel: Path, source: Path, target: Path | None = None) -> None:
+    """Check every tracked package file, including data, not just Python modules."""
+    tracked = set(
+        subprocess.check_output(
+            ["git", "-C", str(source), "ls-files", "-z", "--", "trishul_snmp"],
+            timeout=LAUNCH_TIMEOUT,
+        )
+        .decode()
+        .split("\0")[:-1]
+    )
+    with zipfile.ZipFile(wheel) as archive:
+        shipped = [
+            name
+            for name in archive.namelist()
+            if name.startswith("trishul_snmp/") and not name.endswith("/")
+        ]
+        if not tracked or len(shipped) != len(tracked) or set(shipped) != tracked:
+            raise ValueError(f"wheel package file list differs from checkout: {wheel.name}")
+        for name in shipped:
+            expected = (source / name).read_bytes()
+            if archive.read(name) != expected:
+                raise ValueError(f"wheel payload differs from checkout: {name}")
+            if target is not None and (target / name).read_bytes() != expected:
+                raise ValueError(f"installed payload differs from checkout: {name}")
+
+
 def install_wheels(
-    sources: dict[str, Path], wheelhouse: Path, out: Path
+    sources: dict[str, Path], wheelhouse: Path, out: Path, *, verify_published: bool = False
 ) -> tuple[dict[str, Path], dict[str, str]]:
     installed: dict[str, Path] = {}
     hashes: dict[str, str] = {}
@@ -726,19 +756,9 @@ def install_wheels(
         wheel = wheels[0]
         source = sources[side]
         hashes[side] = hashlib.sha256(wheel.read_bytes()).hexdigest()
-        with zipfile.ZipFile(wheel) as archive:
-            shipped = {
-                p for p in archive.namelist() if p.startswith("trishul_snmp/") and p.endswith(".py")
-            }
-            tracked = {
-                p.relative_to(source).as_posix() for p in (source / "trishul_snmp").rglob("*.py")
-            }
-            if shipped != tracked or any(
-                archive.read(p) != (source / p).read_bytes() for p in shipped
-            ):
-                raise ValueError(
-                    f"wheel Python files do not match checked-out source for {version}"
-                )
+        if verify_published and side in PUBLISHED_WHEELS and hashes[side] != PUBLISHED_WHEELS[side]:
+            raise ValueError(f"wheel SHA-256 does not match published {version}")
+        verify_wheel_payload(wheel, source)
         target = out / "installed" / side
         subprocess.run(
             [
@@ -758,6 +778,7 @@ def install_wheels(
             timeout=LAUNCH_TIMEOUT,
             stdout=subprocess.DEVNULL,
         )
+        verify_wheel_payload(wheel, source, target)
         installed[side] = target
     return installed, hashes
 
@@ -780,6 +801,63 @@ def three_preflight(
     return proof
 
 
+def sample_plan() -> dict[str, int]:
+    counts = {
+        "get_1": 200,
+        "get_10": 200,
+        "getbulk": 200,
+        "bulkwalk": 72,
+        "builder_fit": 800,
+        "builder_cap": 800,
+        "builder_changed": 0,
+    }
+    counts.update(
+        {
+            f"{mode}_{size}": 128 if size < 16 else 64
+            for size in (1, 4, 16, 64)
+            for mode in ("pool_reused", "pool_cold", "managers_reused")
+        }
+    )
+    counts.update(
+        dict.fromkeys(
+            ("mib_filtered", "mib_import", "mib_filter_miss", "mib_qualified_miss", "mib_scalar"),
+            100,
+        )
+    )
+    return counts
+
+
+def validate_worker(report: Report, reference: Report, label: str, cpu: int) -> None:
+    """Require all cases and both raw clocks before accepting any worker."""
+    side = "A" if label in {"X", "Y"} else label
+    if (
+        report["version"] != THREE_VERSIONS[side]
+        or reference["version"] != report["version"]
+        or report["affinity"] != [cpu]
+        or reference["affinity"] != [cpu]
+        or reference["module"] != report["module"]
+    ):
+        raise ValueError(f"worker identity/affinity mismatch for {label}")
+    expected = sample_plan()
+    if set(report["cases"]) != set(expected):
+        raise ValueError(f"incomplete case set for {label}")
+    equivalent(report, reference, cross_version=False)
+    for name, count in expected.items():
+        row = report["cases"][name]
+        for raw in (row["ns"], row.get("cpu_ns", [])):
+            if len(raw) != count or any(type(n) is not int or n <= 0 for n in raw):
+                raise ValueError(f"invalid wall/CPU samples for {label}/{name}")
+        if name.startswith("mib_") and (
+            "module_reads" not in row
+            or "repeat_reads" not in row
+            or row["module_reads"] != reference["cases"][name].get("module_reads")
+            or row["repeat_reads"] != reference["cases"][name].get("repeat_reads")
+        ):
+            raise ValueError(f"MIB reads changed for {label}/{name}")
+    if any(report["diagnostics"].get(key) != 0 for key in ("timed_errors", "timed_timeouts")):
+        raise ValueError(f"unsuccessful worker: {label}")
+
+
 def save_permutations(
     args: argparse.Namespace,
     sources: dict[str, Path],
@@ -795,12 +873,18 @@ def save_permutations(
     summaries: list[dict[str, object]] = []
     for block, order in enumerate(orders, 1):
         block_rows: dict[str, object] = {"block": block, "order": order}
-        for label in order:
+        for position, label in enumerate(order, 1):
             rotation = block * 5 + (0 if control else 3)
+            start = time.monotonic_ns()
             report = three_worker(args, sources, ports, label, f"tri-time:{rotation % 16}")
-            for name, result in report["cases"].items():
-                if result["proof"] != preflight[label]["cases"][name]["proof"]:
-                    raise ValueError(f"{label} case {name} differs from its preflight")
+            report["diagnostics"].update(
+                block=block,
+                position=position,
+                rotation=rotation % 16,
+                launch_ns=start,
+                finish_ns=time.monotonic_ns(),
+            )
+            validate_worker(report, preflight[label], label, args.client_cpu)
             write_json(out / f"{block:02d}-{label}.json", report)
             block_rows[label] = summarize(report)
         summaries.append(block_rows)
@@ -843,7 +927,9 @@ def run_three(args: argparse.Namespace) -> None:
     revisions = {side: revision(source) for side, source in sources.items()}
     wheels: dict[str, str] = {}
     if args.wheelhouse:
-        sources, wheels = install_wheels(sources, Path(args.wheelhouse).resolve(), out)
+        sources, wheels = install_wheels(
+            sources, Path(args.wheelhouse).resolve(), out, verify_published=args.verify_published
+        )
     write_json(
         out / "environment.json",
         {
@@ -882,6 +968,8 @@ def run(args: argparse.Namespace) -> None:
         raise ValueError("use an even number of pairs, at least six")
     if args.study and (args.controls < 2 or args.controls % 2):
         raise ValueError("use at least two A/A control pairs and an even count")
+    if args.verify_published and not args.wheelhouse:
+        raise ValueError("--verify-published requires --wheelhouse")
     if args.midpoint:
         if not args.study or args.pairs != 6:
             raise ValueError("the midpoint requires --study and exactly six balanced blocks")
@@ -946,6 +1034,11 @@ def main() -> None:
     )
     parser.add_argument(
         "--out", required=True, help="new directory for JSON proofs and raw timings"
+    )
+    parser.add_argument(
+        "--verify-published",
+        action="store_true",
+        help="require the recorded published SHA-256 for both older wheels",
     )
     parser.add_argument("--pairs", type=int, default=6)
     parser.add_argument(

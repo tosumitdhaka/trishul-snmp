@@ -1,6 +1,6 @@
 # Benchmarks
 
-**Latest results** are in the [December 29 installed-wheel comparison](benchmarks-0.7.4.md).
+**Latest results:** [exact-head installed-wheel comparison and replay](benchmark-release-replay.md). The earlier [December 29 two-run comparison](benchmarks-0.7.4.md) remains available with its original candidate and artifact hashes.
 It covers the revised 0.7.4 candidate, both preceding releases, two complete
 runs, and the cost of verifying lazy MIB lookups. The studies below used
 earlier snapshots. Their timings remain separate.
@@ -353,7 +353,8 @@ cause of the shared manager-and-pool CPU change remains unresolved.
 work=$(mktemp -d)
 git worktree add --detach "$work/v072" v0.7.2
 git worktree add --detach "$work/v074" e3fb464e60ee6ee08f3a2bee28eb8942e2d952cb
-python3 -B -P -S scripts/benchmark_release_pair.py --study \
+git show f57579f36c77c0d7533251a2c48c4db94707c4fc:scripts/benchmark_release_pair.py > "$work/driver.py"
+python3 -B -P -S "$work/driver.py" --study \
   --baseline "$work/v072" --candidate "$work/v074" \
   --client-cpu 2 --fixture-cpu 5 --controls 4 --pairs 6 --out "$work/results"
 ```
@@ -482,7 +483,8 @@ benchmark driver, the release tag and the candidate commit:
 work=$(mktemp -d)
 git worktree add --detach "$work/v072" v0.7.2
 git worktree add --detach "$work/v074" c78f9b400b75ac6575ad9ad80683bdd263cd3de9
-python3 -B -P -S scripts/benchmark_release_pair.py \
+git show e3fb464e60ee6ee08f3a2bee28eb8942e2d952cb:scripts/benchmark_release_pair.py > "$work/driver.py"
+python3 -B -P -S "$work/driver.py" \
   --baseline "$work/v072" --candidate "$work/v074" --pairs 6 \
   --client-cpu 0 --fixture-cpu 1 --out "$work/results"
 ```
