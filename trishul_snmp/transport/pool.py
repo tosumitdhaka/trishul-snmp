@@ -440,20 +440,20 @@ class SharedUdpTransport:
         transport, protocol = await self._ensure_socket(family)
 
         request_id = self._new_request_id()
-        pdu = Pdu(
-            pdu_type=pdu_type,
-            request_id=request_id,
-            error_status=error_status,
-            error_index=error_index,
-            varbinds=varbinds,
-        )
-        encoded = encode_message(SnmpMessage(version=version, community=community, pdu=pdu))
-        community_bytes = community.encode("utf-8", errors="surrogateescape")
-
-        attempts = retries + 1
-        last_timeout: RequestTimeoutError | None = None
-        loop = asyncio.get_running_loop()
         try:
+            pdu = Pdu(
+                pdu_type=pdu_type,
+                request_id=request_id,
+                error_status=error_status,
+                error_index=error_index,
+                varbinds=varbinds,
+            )
+            encoded = encode_message(SnmpMessage(version=version, community=community, pdu=pdu))
+            community_bytes = community.encode("utf-8", errors="surrogateescape")
+
+            attempts = retries + 1
+            last_timeout: RequestTimeoutError | None = None
+            loop = asyncio.get_running_loop()
             for _ in range(attempts):
                 future: asyncio.Future[Pdu] = loop.create_future()
                 pending = _PendingCommunityRequest(

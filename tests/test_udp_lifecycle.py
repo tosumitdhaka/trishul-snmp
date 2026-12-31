@@ -56,6 +56,24 @@ def _fake_pool_endpoints(monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("version", [1, 2])
+async def test_pool_releases_request_id_on_encode_error(monkeypatch, version) -> None:
+    endpoints, _ = _fake_pool_endpoints(monkeypatch)
+    failure = ValueError("local encoder failed")
+    encode = Mock(side_effect=failure)
+    monkeypatch.setattr("trishul_snmp.transport.pool.encode_message", encode)
+    async with SnmpClientPool(retries=1) as pool:
+        with pytest.raises(ValueError, match="local encoder failed") as error:
+            await pool.get("127.0.0.1", "1.3.6.1.2.1.1.1.0", community="public", version=version)
+
+        assert error.value is failure
+        encode.assert_called_once()
+        endpoints[0][0].sendto.assert_not_called()
+        assert not pool._transport._issued_request_ids
+        assert not pool._transport._pending_v12
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("stage", ["community", "discovery", "v3"])
 async def test_cancelled_pool_close_does_not_fail_replacement_get(monkeypatch, stage) -> None:
     endpoints, sent = _fake_pool_endpoints(monkeypatch)
