@@ -200,6 +200,8 @@ def _run_release_gate(settings: Settings) -> ReleaseGateReport:
         "mypy",
         lambda: _run_checked([str(settings.tool_python), "-m", "mypy", "trishul_snmp", "scripts"]),
     )
+    # Also exercise the async/UDP deadline and cancellation tests without coverage
+    # instrumentation. The coverage pass checks a different execution mode plus the 95% floor.
     _record_step(
         report,
         "pytest",
@@ -316,7 +318,7 @@ def _wheel_smoke_test(settings: Settings, report: ReleaseGateReport) -> str:
 
         detail_parts = [result, "cli help ok"]
         if settings.smoke_host is not None:
-            live_result = _run_checked(
+            _run_checked(
                 [
                     str(wheel_tsnmp),
                     "get",
@@ -330,7 +332,7 @@ def _wheel_smoke_test(settings: Settings, report: ReleaseGateReport) -> str:
                 ],
                 installed=True,
             )
-            detail_parts.append(f"live={live_result.stdout.strip()}")
+            detail_parts.append("live GET ok")
 
         report.wheel_test_venv = str(wheel_test_venv)
         detail = "; ".join(detail_parts)
@@ -493,6 +495,9 @@ def _format_exception(exc: Exception) -> str:
 
 
 def _format_command_failure(exc: subprocess.CalledProcessError) -> str:
+    if "--community" in exc.cmd:
+        # A CLI can repeat or reformat the value in either captured stream.
+        return f"command failed with exit code {exc.returncode}: tsnmp get (details withheld)"
     stdout = exc.stdout.strip() if isinstance(exc.stdout, str) else ""
     stderr = exc.stderr.strip() if isinstance(exc.stderr, str) else ""
     detail = f"command failed with exit code {exc.returncode}: {' '.join(exc.cmd)}"
