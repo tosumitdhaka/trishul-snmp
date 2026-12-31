@@ -1,9 +1,8 @@
 # Benchmarks
 
-**Latest results:** [exact-head installed-wheel comparison and replay](benchmark-release-replay.md). The earlier [December 29 two-run comparison](benchmarks-0.7.4.md) remains available with its original candidate and artifact hashes.
-It covers the revised 0.7.4 candidate, both preceding releases, two complete
-runs, and the cost of verifying lazy MIB lookups. The studies below used
-earlier snapshots. Their timings remain separate.
+**Latest results:** [final 0.7.4 installed-wheel audit benchmark](benchmarks-0.7.4-final.md). Two CPU-swapped three-release runs and two placements of five four-wheel fixtures compare published 0.7.2 and 0.7.3, the original audited candidate and the final candidate. The latter remains unreleased. The exact capped reply improvement, inherited pooled and V1 trap latency signals, MIB verification costs, controls and rejected tradeoffs are reported separately there.
+
+The [da9eae3 installed-wheel result and replay](benchmark-release-replay.md) and [December 29 two-run comparison](benchmarks-0.7.4.md) retain their original input identities and measurements. The earlier studies below used different snapshots and are not pooled with the final study.
 
 Earlier studies include the [three-release benchmark](#three-release-benchmark),
 the [64-endpoint release study](#extended-64-endpoint-release-study), the
