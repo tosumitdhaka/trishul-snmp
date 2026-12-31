@@ -1,0 +1,27 @@
+diff --git a/trishul_snmp/session.py b/trishul_snmp/session.py
+index 016dfe3..670afaa 100644
+--- a/trishul_snmp/session.py
++++ b/trishul_snmp/session.py
+@@ -7,6 +7,7 @@ from types import TracebackType
+
+ from trishul_snmp.errors import EngineRecoveryReportError, RequestTimeoutError
+ from trishul_snmp.mib.bundle import MibBundle
++from trishul_snmp.security.community import CommunityModel
+ from trishul_snmp.security.model import SecurityModel
+ from trishul_snmp.transport.dispatcher import RequestDispatcher
+ from trishul_snmp.transport.udp import UdpClient
+@@ -82,9 +83,13 @@ class SnmpSession:
+     @property
+     def engine_recovery_epoch(self) -> int:
+         """Monotonic USM engine-recovery epoch (0 for non-USM security models)."""
++        security = self._security
++        # Ordinary v1/v2c sessions have no recovery epoch. Keep custom models'
++        # dynamic classification and never cache mutable USM state.
++        if type(security) is CommunityModel:
++            return 0
+         from trishul_snmp.security.usm import UsmModel
+
+-        security = self._security
+         if isinstance(security, UsmModel):
+             return security.engine_recovery_epoch
+         return 0
