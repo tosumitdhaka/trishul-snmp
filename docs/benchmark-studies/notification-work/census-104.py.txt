@@ -1,0 +1,94 @@
+"""Untimed interpreter events vs bucket high-water counts; see -- package path, probe path."""
+
+import asyncio, dis, gc, hashlib, json, pathlib, runpy, sys, tracemalloc
+
+pkgpath, probepath = sys.argv[1:]
+sys.path.insert(0, pkgpath)
+import trishul_snmp
+from trishul_snmp.notify.events import _build_member_bindings
+from trishul_snmp.transport.udp import ReceivedDatagram
+
+file = pathlib.Path(_build_member_bindings.__code__.co_filename)
+lines = file.read_text().splitlines()
+(line,) = (
+    n for n, s in enumerate(lines, 1) if s.lstrip().startswith("if idx in used_")
+)
+code = _build_member_bindings.__code__
+wrapper = ReceivedDatagram.__init__.__code__
+# CPython 3.12's baseline generator builds a two-key set once on each
+# execution of its membership-test source line. Count its line events;
+# confirm the instruction exists on this line on the actual code object.
+set_lines = set()
+for c in code.co_consts:
+    if hasattr(c, "co_code"):
+        for instr in dis.get_instructions(c):
+            if instr.opname == "BUILD_SET":
+                line_no = instr.positions.lineno
+                assert "if varbind.oid not in {" in lines[line_no - 1]
+                set_lines.add((c, line_no))
+cases = runpy.run_path(probepath)["prepare"]()
+rows = {}
+for name, (_, action, verify) in cases.items():
+    sig = verify(action())
+    counts = dict(
+        visits=0, wrappers=0, reserved_sets=0, full_checks=0, queuefull_raises=0
+    )
+
+    def trace(frame, what, arg):
+        if what == "call":
+            if frame.f_code is asyncio.Queue.full.__code__:
+                counts["full_checks"] += 1
+            if frame.f_code is asyncio.Queue.put_nowait.__code__:
+                return trace
+            if frame.f_code is wrapper:
+                counts["wrappers"] += 1
+            if (
+                frame.f_code is code
+                or frame.f_back is not None
+                and frame.f_back.f_code is code
+                and frame.f_code.co_name == "<genexpr>"
+            ):
+                return trace
+        elif (
+            what == "exception"
+            and frame.f_code is asyncio.Queue.put_nowait.__code__
+            and arg[0] is asyncio.QueueFull
+        ):
+            counts["queuefull_raises"] += 1
+        elif what == "line" and frame.f_code is code and frame.f_lineno == line:
+            counts["visits"] += 1
+        elif what == "line" and (frame.f_code, frame.f_lineno) in set_lines:
+            counts["reserved_sets"] += 1
+        return trace if what != "call" else None
+
+    sys.settrace(trace)
+    try:
+        out = action()
+    finally:
+        sys.settrace(None)
+    assert verify(out) == sig
+    peak = []
+    for _ in range(5):
+        gc.collect()
+        tracemalloc.start()
+        try:
+            baseline = tracemalloc.get_traced_memory()[0]
+            tracemalloc.reset_peak()
+            out = action()
+            high = tracemalloc.get_traced_memory()[1] - baseline
+        finally:
+            tracemalloc.stop()
+        assert verify(out) == sig
+        del out
+        peak.append(high)
+    rows[name] = dict(**counts, peak_bytes=peak, proof=hashlib.sha256(sig).hexdigest())
+print(
+    json.dumps(
+        dict(
+            version=trishul_snmp.__version__,
+            source=hashlib.sha256(file.read_bytes()).hexdigest(),
+            cases=rows,
+        ),
+        indent=2,
+    )
+)

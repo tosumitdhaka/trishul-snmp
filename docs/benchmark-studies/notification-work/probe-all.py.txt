@@ -1,0 +1,254 @@
+"""Notification quartet: public decode, isolated matcher, and valid UDP enqueue batches.
+
+No network, authentication, or simulated timing. Fixtures, drains and verification are
+outside the timer. Server queue measurements exclude kernel I/O and listener decoding.
+All versions expose UdpServer.dropped. The separate listener.udp_queue_drops check is
+not a cross-version metric: that property was introduced in the 0.7.4 candidate.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import atexit
+import json
+import tempfile
+from dataclasses import asdict, fields
+from pathlib import Path
+
+from trishul_snmp import (
+    IntegerValue,
+    ObjectIdentifierValue,
+    TimeTicksValue,
+    UdpServer,
+    V2cNotificationListener,
+    decode_notification,
+    load_bundle,
+)
+from trishul_snmp.notify.events import _build_member_bindings
+from trishul_snmp.transport.udp import _QueueingDatagramProtocol
+from trishul_snmp.wire.message import SnmpMessage, encode_message
+from trishul_snmp.wire.pdu import Pdu, PduType, RawVarBind
+
+BASE = (1, 3, 6, 1, 4, 1, 32473)
+UP = (1, 3, 6, 1, 2, 1, 1, 3, 0)
+TRAP = (1, 3, 6, 1, 6, 3, 1, 1, 4, 1, 0)
+NOTE = (*BASE, 0, 1)
+ADDR = ("127.0.0.1", 4162)
+MODULE = "QUARTET-NOTIFY-MIB"
+
+
+def require(test):
+    if not test:
+        raise ValueError("unexpected notification fixture or result")
+
+
+def dump(data):
+    return json.dumps(data, separators=(",", ":"), sort_keys=True).encode("ascii")
+
+
+def build_bundle(n):
+    def node(oid, object_type, kind, **additional):
+        return dict(
+            oid=".".join(map(str, oid)),
+            oid_path=oid,
+            object_type=object_type,
+            **{"class": kind},
+            **additional,
+        )
+
+    data = {
+        "module": MODULE,
+        "language": "SMIv2",
+        "generated_by": "trishul-smi",
+        "generated_at": "2026-05-01",
+        "schema_version": "1.1",
+        "imports": {},
+        "types": {},
+        "objects": {
+            f"field{i}": node(
+                (*BASE, 1, i),
+                "OBJECT-TYPE",
+                "objecttype",
+                syntax="Integer32",
+                nodetype="column",
+                max_access="read-only",
+                status="current",
+            )
+            for i in range(1, n + 1)
+        },
+        "notifications": {
+            "note": node(
+                NOTE,
+                "NOTIFICATION-TYPE",
+                "notificationtype",
+                status="current",
+                description="Quartet test notification",
+                members=[
+                    {"module": MODULE, "object": f"field{i}"} for i in range(1, n + 1)
+                ],
+            )
+        },
+        "module_metadata": {"lastupdated": None, "revisions": []},
+    }
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / f"{MODULE}.json"
+        path.write_text(json.dumps(data), encoding="utf-8")
+        return load_bundle(path)
+
+
+def message(order, rid=17):
+    rows = (
+        RawVarBind(UP, TimeTicksValue(1234)),
+        RawVarBind(TRAP, ObjectIdentifierValue(NOTE)),
+        *(RawVarBind((*BASE, 1, i, 7), IntegerValue(i * 10)) for i in order),
+    )
+    return encode_message(
+        SnmpMessage(1, "public", Pdu(PduType.SNMPV2_TRAP, rid, 0, 0, rows))
+    )
+
+
+def vb_signature(v):
+    if v is None:
+        return None
+    return (
+        v.oid,
+        v.value_type,
+        v.value.value,
+        asdict(v.match) if v.match else None,
+        v.display_name,
+        v.display_value,
+        v.enum_label,
+        v.units,
+    )
+
+
+def binding_signature(bindings):
+    return [
+        (b.member.module, b.member.object, vb_signature(b.varbind)) for b in bindings
+    ]
+
+
+def event_signature(e):
+    # Explicitly encode every event field, including raw typed values and complete OID matches.
+    result = {
+        f.name: getattr(e, f.name)
+        for f in fields(e)
+        if f.name not in ("varbinds", "member_bindings")
+    }
+    result["varbinds"] = [vb_signature(v) for v in e.varbinds]
+    result["member_bindings"] = binding_signature(e.member_bindings)
+    return result
+
+
+def notification_case(n, reverse, matcher):
+    bundle = build_bundle(n)
+    order = tuple(range(n, 0, -1) if reverse else range(1, n + 1))
+    data = message(order)
+    expected = decode_notification(data, bundle=bundle, source_address=ADDR)
+    require(expected.notification_oid == NOTE and expected.source_address == ADDR)
+    require(expected.notification_name == f"{MODULE}::note" and expected.uptime == 1234)
+    require([v.value.value for v in expected.varbinds[2:]] == [i * 10 for i in order])
+    require(
+        [b.member.object for b in expected.member_bindings]
+        == [f"field{i}" for i in range(1, n + 1)]
+    )
+    require(
+        [b.varbind.value.value for b in expected.member_bindings]
+        == [i * 10 for i in range(1, n + 1)]
+    )
+    expected_event_proof = dump(event_signature(expected))
+    expected_bindings_proof = dump(binding_signature(expected.member_bindings))
+    key = (
+        ("match" if matcher else "decode")
+        + str(n)
+        + ("reverse" if reverse else "ordered")
+    )
+    if matcher:
+        # Same input as public decode, excluding wire decode and unrelated MIB enrichment.
+        node = bundle.resolve_node(MODULE, "note")
+
+        def action():
+            return _build_member_bindings(
+                node, varbinds=expected.varbinds, bundle=bundle
+            )
+
+        def verify(value):
+            require(value == expected.member_bindings)
+            return expected_bindings_proof
+    else:
+
+        def action():
+            return decode_notification(data, bundle=bundle, source_address=ADDR)
+
+        def verify(value):
+            require(value == expected)
+            return expected_event_proof
+
+    return key, action, verify
+
+
+def queue_case(loop, prefill):
+    # The transport callback and owner's drop hook are real. Use deterministic
+    # time to exclude logging and retain actual callback accounting on all arms.
+    errors = []
+    owner = V2cNotificationListener(
+        host=ADDR[0], port=0, on_error=lambda *args: errors.append(args)
+    )
+    cap = 64
+    server = UdpServer(host=ADDR[0], port=0, queue_capacity=cap, clock=lambda: 0)
+    owner._server = server
+    server._last_drop_warning = 0
+    q = asyncio.Queue(maxsize=cap)
+    proto = _QueueingDatagramProtocol(
+        q, loop.create_future(), on_drop=server._note_drop
+    )
+    arrivals = tuple((message((), i + 1), (ADDR[0], ADDR[1] + i)) for i in range(cap))
+    initial = tuple((message((), 100 + i), (ADDR[0], 3162 + i)) for i in range(prefill))
+    target = (*initial, *arrivals[: cap - prefill])
+    expected_proof = dump((prefill, [(data.hex(), addr) for data, addr in target]))
+
+    def reset():
+        for data, addr in initial:
+            proto.datagram_received(data, addr)
+
+    reset()
+
+    def action():
+        before = server.dropped
+        for data, addr in arrivals:
+            proto.datagram_received(data, addr)
+        return before
+
+    def verify(before):
+        # Check the listener's addition on supporting arms; never substitute it for a
+        # missing tag metric or include such a value in the common timing/proof.
+        if hasattr(owner, "udp_queue_drops"):
+            require(owner.udp_queue_drops == server.dropped)
+        require(owner.dropped == 0 and owner.drop_counts == {} and errors == [])
+        lost = server.dropped - before
+        require(lost == prefill and q.qsize() == cap)
+        accepted = tuple(
+            (item.data, item.source_address)
+            for item in (q.get_nowait() for _ in range(cap))
+        )
+        require(accepted == target)
+        reset()
+        return expected_proof
+
+    return f"enqueue64-prefill{prefill}", action, verify
+
+
+def prepare():
+    loop = asyncio.new_event_loop()
+    atexit.register(loop.close)
+    cases = {
+        case[0]: case
+        for n in (1, 32)
+        for reverse in ((False, True) if n == 32 else (False,))
+        for matcher in (False, True)
+        for case in [notification_case(n, reverse, matcher)]
+    }
+    for prefill in (0, 32, 64):
+        case = queue_case(loop, prefill)
+        cases[case[0]] = case
+    return cases

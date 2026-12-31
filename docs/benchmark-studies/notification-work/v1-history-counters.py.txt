@@ -1,0 +1,77 @@
+"""Untimed V1 history proof, validation outcomes, and actual CPython call census."""
+import collections
+import dataclasses
+import hashlib
+import inspect
+import json
+from pathlib import Path
+import runpy
+import sys
+
+root, probe_file = sys.argv[1:]
+sys.path.insert(0,root)
+from trishul_snmp import __version__
+from trishul_snmp.errors import ProtocolError
+from trishul_snmp.wire.message import encode_message
+from trishul_snmp.wire.pdu import RawVarBind
+from trishul_snmp.types import IpAddressValue
+
+
+def arg_of(f):
+    return str(Path(f.f_code.co_filename).name),f.f_code.co_name
+
+
+def under_ip(f):
+    while f is not None:
+        if arg_of(f)==("asn1.py","_encode_ip_address"):
+            return True
+        f=f.f_back
+    return False
+
+probe = runpy.run_path(probe_file)
+cases = probe["prepare"]()
+result = {"version":__version__, "source":{}, "cases":{}, "validation":{}}
+for filename in ("wire/message.py","wire/pdu.py","wire/asn1.py","notify/events.py","notify/client.py"):
+    result["source"][filename]=hashlib.sha256((Path(root)/"trishul_snmp"/filename).read_bytes()).hexdigest()
+for case,(_,action,verify) in cases.items():
+    counter=collections.Counter()
+    def profiler(frame,event,arg):
+        file,name=arg_of(frame)
+        if event=="call":
+            if file=="asn1.py" and name in ("_encode_ip_address","_decode_ip_address"):
+                counter[name]+=1
+            if file=="ipaddress.py" and under_ip(frame):
+                counter[f"ipaddress:{name}"]+=1
+            if file=="ber.py" and name in ("decode_tlv","decode_tlv_view"):
+                counter[name]+=1
+        if event=="c_call":
+            name_c = getattr(arg,"__name__","?")
+            if under_ip(frame) and name_c in ("split","isascii","isdigit","any","from_bytes","to_bytes"):
+                counter[f"ipaddr-call:{name_c}"]+=1
+            if file=="pdu.py" and name_c=="isinstance":
+                counter["pdu:isinstance"]+=1
+    sys.setprofile(profiler)
+    try:
+        actual=action()
+    finally:
+        sys.setprofile(None)
+    proof=verify(actual)
+    result["cases"][case]={"calls":dict(sorted(counter.items())), "proof":hashlib.sha256(proof).hexdigest()}
+_, msg, _, _ = probe["fixture"](False)
+for address in ("127.0.0.17","0.0.0.0","255.255.255.255","192.0.2.1","01.2.3.4","1.02.3.4","1.2.3",
+                "1.2.3.4.5"," 1.2.3.4","1.2.3.4 ","-1.2.3.4","1.2.3.²","--1.2.3.4","+1.2.3.4",
+                "-0.0.0.0","192.0.2.256","１.2.3.4","1_0.2.3.4"):
+    variants = {
+        "agent-header":dataclasses.replace(msg,pdu=dataclasses.replace(msg.pdu,agent_addr=address)),
+        "ip-varbind":dataclasses.replace(msg,pdu=dataclasses.replace(msg.pdu,varbinds=(RawVarBind(
+            probe["ENTERPRISE"]+(2,0),IpAddressValue(address)),))),
+    }
+    for place, variant in variants.items():
+        try:
+            wire=encode_message(variant)
+        except (ProtocolError, ValueError) as exc:
+            value={"rejected":type(exc).__name__}
+        else:
+            value={"accepted_hex":wire.hex()}
+        result["validation"].setdefault(address,{})[place]=value
+print(json.dumps(result,sort_keys=True,indent=2,ensure_ascii=False))
