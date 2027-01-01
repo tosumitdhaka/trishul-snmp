@@ -4,8 +4,9 @@ The CLI is a thin wrapper over the Python API. It is useful for smoke testing,
 offline translation, notification debugging, and simple operator workflows, but
 it is not the primary product surface.
 
-Current CLI coverage includes SNMPv1/v2c plus SNMPv3 `get`, `getnext`, `getbulk`,
-`walk`, `bulkwalk`, `trap`, `inform`, `listen`, and `decode-notification`.
+Both installed commands (`tsnmp` and `trishul-snmp`) and `python -m trishul_snmp` use the same parser. Try `trishul-snmp --help` for the command list or `trishul-snmp getbulk --help` for one operation. The Python-specific alias avoids a collision with a separately installed Rust `tsnmp`.
+
+`translate`, `decode-notification`, and `version` do not send UDP traffic. For live reads, SNMPv1 emulates bulk operations with GETNEXT; v2c and v3 support GETBULK. Only v2c and v3 support informs. SET is available in the [Python API](python-api.md#operations), not the CLI.
 
 ---
 
@@ -33,13 +34,13 @@ options:
 | `--json` | off | Emit machine-readable JSON output |
 
 **Exit codes:** `0` success, `1` runtime/translation/protocol failure or non-zero
-SNMP error status, `2` invalid CLI usage from `argparse`.
+SNMP error status, `2` for argument-parser errors. A parsed but invalid flag combination returns `1`. Ctrl-C returns `0` for indefinite `listen`, otherwise `130` when handled by the command.
 
 ---
 
 ## Common notification send options
 
-The outbound notification commands (`trap`, `inform`) share these options:
+Outbound options for `trap` and `inform` (the v1 Trap-PDU fields apply only to `trap`):
 
 | Option | Default | Description |
 |---|---|---|
@@ -93,8 +94,8 @@ Validation rules:
 
 - `--community` is invalid with `--snmp-version 3` (valid with `1` and `2c`)
 - `--username` is required with `--snmp-version 3`
-- `--snmp-version 1` accepts `--community` only; mixing v1 with v3 flags fails early
-- `trap --snmp-version 1` requires `--enterprise` and rejects a non-zero `--uptime`
+- SNMPv1 accepts community credentials (direct or from an environment variable), not v3 USM options
+- `trap --snmp-version 1` requires `--enterprise` and rejects `--uptime` (even `0`); use `--timestamp`
 - `inform --snmp-version 1` fails fast: SNMPv1 has no inform operations — use `trap`
 - auth requires exactly one of `--auth-key`, `--auth-key-env`, or `--auth-key-file`
 - privacy requires auth plus exactly one of `--priv-key`, `--priv-key-env`, or `--priv-key-file` (`--auth-key-file` and `--priv-key-file` cannot both be `'-'`)
@@ -190,7 +191,7 @@ tsnmp getbulk --host 10.0.0.10 --bundle ./mibs-json IF-MIB::ifTable
 tsnmp walk [OPTIONS] ROOT
 ```
 
-Uses GETBULK by default.
+Uses GETBULK by default on v2c/v3. SNMPv1 always walks with GETNEXT.
 
 Walks deduplicate repeated rows and continue (a duplicate no longer truncates the walk), drop a response that only echoes the requested OID, and terminate when a response makes no progress.
 
@@ -301,12 +302,12 @@ Options:
 | `--host` | `0.0.0.0` | Listener bind hostname or IP address |
 | `--port` | `162` | Listener UDP port |
 | `--snmp-version {1,2c,3}` | `2c` | Inbound notification protocol version |
-| `--community` | repeatable | Optional community allowlist entry (v1 and v2c traps share it); invalid with `--snmp-version 3` |
+| `--community` / `--community-env` | repeatable | Allow this community directly or through a named environment variable. Omit both to accept any community; invalid with v3. |
 | `--username` | — | SNMPv3 username; required with `--snmp-version 3` |
 | `--auth-protocol {none,md5,sha1,sha224,sha256,sha384,sha512}` | `none` | SNMPv3 auth protocol (RFC 7860 SHA-2 family included) |
-| `--auth-key` / `--auth-key-env` | — | Exactly one required when auth is enabled |
+| `--auth-key` / `--auth-key-env` / `--auth-key-file` | — | Exactly one source (file `-` reads stdin) required when auth is enabled |
 | `--priv-protocol {none,aes128,aes192,aes256,3des-ede,des}` | `none` | SNMPv3 privacy protocol; AES-192/256 use net-snmp's default key derivation (draft-blumenthal-aes-usm-04 §3.1.2: RFC 3414 localization, truncated or extended to the cipher key length), `des` fails fast with an accurate error (no single-DES primitive in the `cryptography` backend) |
-| `--priv-key` / `--priv-key-env` | — | Exactly one required when privacy is enabled |
+| `--priv-key` / `--priv-key-env` / `--priv-key-file` | — | Exactly one source (file `-` reads stdin) required when privacy is enabled |
 | `--local-engine-id` / `--local-engine-boots` / `--local-engine-time` | — | Required for `listen --snmp-version 3` |
 | `--bundle` | — | Compiled module JSON file or bundle directory |
 | `--count` | `0` | Number of notifications to receive before exit; `0` means run until interrupted |
@@ -341,9 +342,9 @@ Options:
 | `--snmp-version {1,2c,3}` | `2c` | Protocol version of the captured notification |
 | `--username` | — | SNMPv3 username; required with `--snmp-version 3` |
 | `--auth-protocol {none,md5,sha1,sha224,sha256,sha384,sha512}` | `none` | SNMPv3 auth protocol (RFC 7860 SHA-2 family included) |
-| `--auth-key` / `--auth-key-env` | — | Exactly one required when auth is enabled |
+| `--auth-key` / `--auth-key-env` / `--auth-key-file` | — | Exactly one source (file `-` reads stdin) required when auth is enabled |
 | `--priv-protocol {none,aes128,aes192,aes256,3des-ede,des}` | `none` | SNMPv3 privacy protocol; AES-192/256 use net-snmp's default key derivation (draft-blumenthal-aes-usm-04 §3.1.2: RFC 3414 localization, truncated or extended to the cipher key length), `des` fails fast with an accurate error (no single-DES primitive in the `cryptography` backend) |
-| `--priv-key` / `--priv-key-env` | — | Exactly one required when privacy is enabled |
+| `--priv-key` / `--priv-key-env` / `--priv-key-file` | — | Exactly one source (file `-` reads stdin) required when privacy is enabled |
 | `--hex` | mutually exclusive | Hex-encoded SNMP message bytes |
 | `--file` | mutually exclusive | Path to raw BER-encoded SNMP message bytes |
 | `--bundle` | — | Compiled module JSON file or bundle directory |
@@ -353,7 +354,8 @@ Options:
 Examples:
 
 ```bash
-tsnmp decode-notification --hex 302602010104067075626c6963...
+# Complete synthetic SNMPv2c linkDown trap; no file or agent required
+tsnmp decode-notification --hex 303e020101040464656d6fa7330201070201000201003028300d06082b0601020101030043017b3017060a2b06010603010104010006092b0601060301010503 --json
 tsnmp decode-notification --file ./trap.ber --bundle ./mibs-json
 tsnmp decode-notification --snmp-version 3 --username notify \
   --auth-protocol sha256 --auth-key-env TSNMP_AUTH --file ./inform-v3.ber
@@ -398,8 +400,7 @@ Machine-readable mode:
 tsnmp get --host 10.0.0.10 --json 1.3.6.1.2.1.1.3.0
 ```
 
-Binding entries gain `enum_label` when an enum label applies and `units` when
-the object declares a UNITS clause; existing keys are unchanged:
+Binding entries include a typed `value`, a formatted `display_value`, and, when available, `enum_label` and `units`. For example:
 
 ```bash
 tsnmp walk --host 10.0.0.10 --bundle ./mibs-json --json IF-MIB::ifTable
@@ -411,6 +412,7 @@ tsnmp walk --host 10.0.0.10 --bundle ./mibs-json --json IF-MIB::ifTable
     {
       "oid": "1.3.6.1.2.1.2.2.1.8.1",
       "value_type": "integer",
+      "value": 1,
       "display_name": "IF-MIB::ifOperStatus.1",
       "display_value": "up(1)",
       "enum_label": "up"
@@ -418,6 +420,7 @@ tsnmp walk --host 10.0.0.10 --bundle ./mibs-json --json IF-MIB::ifTable
     {
       "oid": "1.3.6.1.2.1.2.2.1.5.1",
       "value_type": "gauge32",
+      "value": 1000,
       "display_name": "IF-MIB::ifSpeed.1",
       "display_value": "1000",
       "units": "bits/second"
@@ -440,7 +443,7 @@ Listener JSON mode emits one JSON object per line so it can stream indefinitely.
 
 Deliberately still not included:
 
-- `set`
+- a CLI `set` command
 - compile workflows
 - raw MIB file or directory ingestion
 

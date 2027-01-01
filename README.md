@@ -214,7 +214,7 @@ trishul-snmp listen --port 1162 --community-env SNMP_COMM --json
 The [corrected 0.7.4 comparison](docs/benchmarks-0.7.4-corrected.md) used installed wheels for 0.7.2, 0.7.3 and the unreleased candidate. On the same host, with client and responder CPUs swapped between runs:
 
 - Building the same 476-byte capped GETBULK reply took **59% less median wall time than 0.7.3** in both runs. Replies that already fit showed no consistent improvement.
-- A warm pool polling 64 loopback endpoints took **30–36% longer per batch than 0.7.2** (paired median), but 2–4% less time than 0.7.3. These timings do not predict latency on a device fleet.
+- The corrected full study found a 64-endpoint warm-pool batch took **35.9% and 29.8% longer than 0.7.2** across the two placements. A separate [January 1 post-merge retest](docs/benchmarks-pool64-merged.md) found **6.6% and 9.6% longer**, and 1.1% and 4.9% less time than 0.7.3. These are paired wall medians for the entire loopback batch. The direction versus 0.7.2 recurred; the size and tail latency did not transfer reliably between runs.
 - A filtered MIB hit read one of ten files. To verify a qualified miss or an unindexed scalar instance, the candidate read all ten; repeating the lookup read no more files.
 
 ### Historical cross-library comparison
@@ -251,7 +251,7 @@ For extended baselines (including SNMPv3 `authPriv`, CLI comparisons against Net
 | :--- | :--- |
 | **Managers & Pooling** | Async `V1Manager`, `V2cManager`, `V3Manager`, and shared-socket `SnmpClientPool` (`O(1)` FDs); `get`, `get_next`, `get_bulk`, `set`, `walk`/`iter_walk`, `bulkwalk`/`iter_bulkwalk`. |
 | **SNMPv3 USM Security** | `noAuthNoPriv`, `authNoPriv` (HMAC-MD5, SHA-1, RFC 7860 SHA-224/256/384/512), `authPriv` (AES-128 RFC 3826, AES-192/256 Blumenthal `draft-blumenthal-aes-usm-04`, 3DES-EDE), RFC 3414 engine discovery, timeliness/replay protection, and epoch-based clock recovery. |
-| **Notifications** | Outbound `V1Notifier`, `V2cNotifier`, `V3Notifier` (traps & informs); inbound `V2cNotificationListener`, `V3NotificationListener` (drop counters, rate-limited warnings, `on_error` hooks); offline strict decode (`decode_notification`) & JSON-safe event serialization. |
+| **Notifications** | SNMPv1 traps (`V1Notifier`); SNMPv2c/v3 traps and acknowledged informs (`V2cNotifier`, `V3Notifier`); community listener for v1 traps and v2c notifications, or single-user USM listener for v3 (drop counters, rate-limited warnings, `on_error` hooks); offline strict decode (`decode_notification`) & JSON-safe event serialization. |
 | **Simulator & MIB Engine** | Read-only `V2cResponder` with dynamic `SimulationRule`s (`CounterRule`, `UptimeRule`, `RandomNumericRule`, `TimestampRule`) and bundle auto-population; arc-trie MIB lookup, RFC 2579 `DISPLAY-HINT`, `BITS`/enum rendering, lazy `load_bundle(..., lazy=True)`, and thin `tsnmp` / `trishul-snmp` CLI. |
 
 ## Need GIL-Releasing PyO3 or Native Rust? (`trishul-snmp-rust`)
@@ -306,7 +306,7 @@ For the canonical `tsnmp`/`tsmi` split, tested version pairing, and bundle contr
 - Raw MIB file or raw MIB directory ingestion / compiler workflows inside `tsnmp`.
 - `pysnmp` API compatibility shims and direct runtime dependency on `trishul-smi`.
 - Sync wrapper (use [`trishul-snmp-rust`](https://github.com/tosumitdhaka/trishul-snmp-rust) PyO3 bindings for sync GIL-releasing polling), full agent framework, and writable responder support.
-- Single-DES (`PrivProtocol.DES` fails fast — removed in `cryptography >= 42`).
+- Single-DES privacy (`PrivProtocol.DES` is recognized but unsupported).
 
 </details>
 
@@ -327,6 +327,7 @@ For the canonical `tsnmp`/`tsmi` split, tested version pairing, and bundle contr
 | :--- | :--- |
 | [Documentation Index](docs/index.md) | Entry point for package documentation |
 | [Getting Started](docs/getting-started.md) | Install, first requests, and runtime flows |
+| [Troubleshooting](docs/troubleshooting.md) | Distinguish timeouts, agent errors, missing symbols, and notification drops |
 | [Ecosystem and Compatibility](docs/ecosystem.md) | `tsnmp`/`tsmi` split, tested pairing, bundle inputs, ecosystem status |
 | [Python API](docs/python-api.md) | Manager, notify, responder, and public runtime types |
 | [CLI Reference](docs/cli.md) | Polling, notification, and offline decode commands |

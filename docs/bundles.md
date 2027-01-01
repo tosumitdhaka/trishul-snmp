@@ -27,6 +27,8 @@ Core SNMP manager operations work without bundles. Bundles add:
 
 A single module JSON file is a valid degenerate bundle.
 
+Modules must identify `generated_by` as `trishul-smi` and contain a nonempty `module` name; a filename or a schema number alone does not establish the expected shape. A missing `schema_version` is allowed for legacy artifacts; if present, it must be a dotted numeric string no newer than `1.1`. Do not rename raw ASN.1 files or relabel unrelated JSON as compiler output.
+
 ---
 
 ## Atomic contract

@@ -13,7 +13,7 @@ repository and community entrypoints live under [`.github/`](../.github/).
 
 | Document | Use it for |
 |---|---|
-| [Getting Started](getting-started.md) | Install, first requests, and end-to-end runtime flows |
+| [Getting Started](getting-started.md) | Install and try an SNMPv2c GET on localhost with no device or MIB file |
 | [Python API](python-api.md) | Primary package surface for manager, notifier, listener, responder, and bundle usage |
 | [Ecosystem and Compatibility](ecosystem.md) | `tsnmp`/`tsmi` split, tested version pairing, and supported runtime inputs |
 
@@ -23,12 +23,13 @@ repository and community entrypoints live under [`.github/`](../.github/).
 
 | Document | Description |
 |---|---|
-| [Getting Started](getting-started.md) | Install, first requests, and end-to-end runtime flows |
+| [Getting Started](getting-started.md) | Install and try an SNMPv2c GET on localhost with no device or MIB file |
 | [Python API](python-api.md) | `V2cManager`, `V3Manager`, notification APIs, responder/simulator APIs, offline decode, and public types |
 | [CLI Reference](cli.md) | Polling, notification send/listen/decode commands, options, exit codes, and examples |
+| [Troubleshooting](troubleshooting.md) | Timeouts, response errors, bundle loading and notification counters |
 | [Configuration](configuration.md) | Runtime constructor fields, bundle loading inputs, and CLI/runtime knobs |
 | [Architecture](architecture.md) | Package structure, runtime layering, call flows, and bundle boundary |
-| [Benchmarks](benchmarks.md) | Verified startup, memory, Python API, and CLI benchmarks vs `pysnmp` and Net-SNMP |
+| [Benchmarks](benchmarks.md) | [Full candidate comparison](benchmarks-0.7.4-corrected.md), [post-merge warm pool64 retest](benchmarks-pool64-merged.md), and historical cross-library results |
 | [Bundle Contract](bundles.md) | Supported compiled-JSON inputs, sidecars, validation, and scope limits |
 | [Ecosystem and Compatibility](ecosystem.md) | `tsnmp`/`tsmi` split, tested version pairing, supported bundle inputs, ecosystem status |
 | [Roadmap](roadmap.md) | Shipped scope, next milestones, and deferred work |
@@ -51,6 +52,7 @@ repository and community entrypoints live under [`.github/`](../.github/).
 
 | Document | Description |
 |---|---|
+| [v0.6.2 remediation audit](audit-v0.6.2-remediation.md) | Historical findings and decisions for that release |
 | [Archived v0.1.0 Release Notes](archive/v0.1.0.md) | Detailed notes for the initial v0.1.0 release |
 | [Archived v0.1 Design](archive/tsnmp-v0.1-design.md) | Historical v0.1 planning and design document |
 

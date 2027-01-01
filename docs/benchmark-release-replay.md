@@ -1,5 +1,7 @@
 # Reproduce and replay a three-wheel comparison
 
+For the separate post-merge test of just one reused pool polling 64 endpoints, see the [January 1 method, checked counts and paired results](benchmarks-pool64-merged.md). Do not replay that study as a full-matrix run or combine its samples with the run below.
+
 For the current corrected 0.7.4 audit results see [the corrected installed-wheel rerun](benchmarks-0.7.4-corrected.md). The [prior #114 candidate report](benchmarks-0.7.4-final.md) remains historical and unchanged. This guide preserves the earlier measured identity and original collection/replay entrypoints.
 
 The [December 29 study](benchmarks-0.7.4.md) used candidate `71f7db3`. Its numbers and runner hash remain historical. For a new study, pin the new candidate, record its actual wheel hash, and keep the raw JSON. A matching version string alone does not identify a candidate wheel.
