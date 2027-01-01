@@ -80,7 +80,7 @@ Next, run a [walk](https://github.com/tosumitdhaka/trishul-snmp/blob/main/docs/g
 
 ### 4. Dynamic Agent Simulator (`V2cResponder`)
 
-[Run a local simulator with dynamic counters](https://github.com/tosumitdhaka/trishul-snmp/blob/main/docs/getting-started.md#first-read-only-responder); it accepts only SNMPv2c and is read-only over SNMP.
+[Run a local simulator with dynamic counters](https://github.com/tosumitdhaka/trishul-snmp/blob/29e1d5ba7f358d71d3726ad1cd4a951faaacb93b/docs/getting-started.md#first-read-only-responder); it accepts only SNMPv2c and is read-only over SNMP.
 
 ### 5. Built-In CLI (`tsnmp` / `trishul-snmp`)
 
