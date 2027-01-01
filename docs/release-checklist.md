@@ -45,11 +45,11 @@ Follow this checklist for every release. Steps should be completed in order.
 
 If the candidate version is already prepared, verify it rather than bumping
 again. A successful PR build verifies a distribution, not a publication.
-Keep the version marked unreleased until publication.
+A dated changelog is not proof of publication: verify the tag workflow and the files on PyPI.
 
 - [ ] Update `__version__` in `trishul_snmp/__init__.py` and the package-version assertion. Hatch reads this module via `[tool.hatch.version]`; do not add a second version in `pyproject.toml`.
 - [ ] Add a new section to `docs/CHANGELOG.md` following the [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) format:
-  - Mark the version unreleased during review; add its date in `YYYY-MM-DD` when released.
+  - Mark development entries unreleased. In the final release PR, enter the intended UTC tag date (`YYYY-MM-DD`). If the date changes, update and review the entry and recheck the actual `main` commit before tagging.
   - `### Added` / `### Changed` / `### Fixed` / `### Removed` as applicable
   - `### Known limitations` if deferred issues remain relevant
 - [ ] Update the source baseline and call flows in `docs/architecture.md` if the architecture changed
@@ -140,7 +140,7 @@ Keep the version marked unreleased until publication.
   ```bash
   python3 scripts/validate_ecosystem.py \
     --no-editable-tsnmp --tsnmp-spec "$wheel" \
-    --tsmi-version 0.5.2 \
+    --tsmi-version 0.6.3 \
     --mib-dir /var/lib/mibs/ietf \
     --mib-dir /var/lib/mibs/iana \
     --host 127.0.0.1 \

@@ -1,6 +1,6 @@
 # trishul-snmp — Architecture
 
-> **Source baseline:** merged 0.7.4 checkout (not a release announcement).
+> **Source baseline:** Python `trishul-snmp` 0.7.4.
 
 ---
 

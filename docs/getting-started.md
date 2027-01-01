@@ -25,9 +25,9 @@ privacy/authPriv flows.
 
 For a development install and quality checks, follow [Contributing](contributing.md#setup).
 
-Requires Python `>=3.10`.
+Requires Python `>=3.10`; CI tests CPython 3.10 through 3.15.
 
-Installing from the package index and installing a checkout are different. To try the merged **0.7.4 source** before publication, run `python -m pip install .` at the repository root and check `python -m trishul_snmp version`. No compiler is required for a numeric GET.
+To install a source checkout instead of the package from PyPI, run `python -m pip install .` at the repository root and check `python -m trishul_snmp version`. No compiler is required for a numeric GET.
 
 ---
 

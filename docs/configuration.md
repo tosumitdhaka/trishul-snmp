@@ -4,7 +4,7 @@ All runtime configuration is explicit on the manager, notifier, listener, and re
 constructors and `load_bundle()`. The CLI maps directly to these knobs; there is no hidden
 global config layer.
 
-This reference describes the merged source checkout. For version-specific additions, see the [changelog](CHANGELOG.md). For examples, call signatures, return values and lifecycle, see [Python API](python-api.md).
+This reference describes Python `trishul-snmp` 0.7.4. For version-specific additions, see the [changelog](CHANGELOG.md). For examples, call signatures, return values and lifecycle, see [Python API](python-api.md).
 
 ---
 
@@ -158,8 +158,8 @@ Base install covers `noAuthNoPriv` and `authNoPriv` listeners; add
 
 For discovery, acknowledgments and event handling, see the [USM listener API](python-api.md#v3notificationlistener).
 
-In the **unreleased 0.7.4 checkout**, both listeners expose `udp_queue_drops`
-for application UDP queue overflow. Published 0.7.3 does not expose that
+In **0.7.4**, both listeners expose `udp_queue_drops`
+for application UDP queue overflow. Version 0.7.3 does not expose that
 listener property. In both versions, `dropped` and `drop_counts` count datagrams
 rejected after dequeue, not queue overflow. None of these counters measures
 network or kernel loss.

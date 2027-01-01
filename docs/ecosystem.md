@@ -15,7 +15,11 @@ see the [producer’s Python guide](https://github.com/tosumitdhaka/trishul-smi/
 
 ## Recorded end-to-end pairing
 
-Historical release notes record these validations:
+On 2027-01-01, Python `trishul-snmp` **0.7.4** and `trishul-smi` **0.6.3** passed all 13 steps of the [ecosystem validator](https://github.com/tosumitdhaka/trishul-snmp/blob/d240791f9f1136e990e2fbe6af499caff98c410d/scripts/validate_ecosystem.py), with none skipped. The tested pre-release runtime wheel (SHA-256 `885cf4d55ff0fcda433dc6d734ec4fcbb90e6bd3a7e34a30d9a87409dc2dcf34`) matches the build from [source `d240791f`](https://github.com/tosumitdhaka/trishul-snmp/commit/d240791f9f1136e990e2fbe6af499caff98c410d). This result identifies the tested artifact, not a later build with different packaging metadata.
+
+The compiler read six [standard MIB source files](https://github.com/net-snmp/net-snmp/tree/7d38b8299e26708ee92c9fe1628e5a000bc23e17/mibs) and produced three schema 1.1 modules and 162 OID-index entries. The checks covered standalone and directory JSON loads, CLI translation, GET/walk against a separate [Debian Net-SNMP 5.9.4 agent](https://github.com/tosumitdhaka/trishul-snmp-bench/blob/86d8a28c7da757a00721e5570dae9e5fdf5e4757/docs/benchmarks/trishul-snmp-0.7.4/v3/additional.lock.json), notifications and the local responder. All SNMP traffic stayed on loopback. This fixture does not establish compatibility with a vendor corpus, remote devices or other compiler versions.
+
+Earlier release notes record these pairings:
 
 | Runtime | Compiler | Recorded evidence |
 |---|---|---|
@@ -24,7 +28,7 @@ Historical release notes record these validations:
 | [0.5.2](CHANGELOG.md#052--2026-09-28) | 0.5.2 | 13/13 validation steps passed |
 | [0.4.3](CHANGELOG.md#043--2026-09-24) | 0.5.0 | End-to-end ecosystem validation passed |
 
-These are records for the named releases, not a claim that a newer compiler and the 0.7.4 checkout have passed the same full suite. The merged runtime still accepts the [compiled JSON contract](bundles.md) independently of the compiler package.
+The runtime accepts the [compiled JSON contract](bundles.md) independently of the compiler package.
 
 What the recorded 0.6.1 / 0.5.2 pairing established:
 

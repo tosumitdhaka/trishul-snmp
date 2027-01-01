@@ -4,12 +4,11 @@ Current direction, unresolved work and intentionally deferred features. See
 the [changelog](CHANGELOG.md) for released changes and the
 [archived milestone tables](archive/roadmap-history.md) for older decisions.
 
-## 0.7.x: released features vs. merged work
+## 0.7.x scope
 
-- **0.7.3 published:** the current published baseline covered by this source history.
-- **0.7.4 merged, unreleased:** pooled v1 bulk parity, UDP lifecycle fixes, lazy
+- **0.7.4:** pooled v1 bulk parity, UDP lifecycle fixes, lazy
   MIB correctness and demand-loading changes, listener queue-overflow
-  telemetry and bounded responder work. See the [unreleased changelog](CHANGELOG.md).
+  telemetry and bounded responder work. See the [0.7.4 changelog](CHANGELOG.md#074--2027-01-01).
   The benchmark reports describe exact measured candidates; they are not a
   release announcement.
 
@@ -26,7 +25,7 @@ the [changelog](CHANGELOG.md) for released changes and the
   attribution. Future optimization decisions require exact checked outputs and
   matched measurements.
 - **Release readiness:** use the [release checklist](release-checklist.md) for
-  the prepared version and package checks. Nothing here authorizes a tag or publication.
+  version, package and tag checks.
 
 ## Explicitly deferred
 

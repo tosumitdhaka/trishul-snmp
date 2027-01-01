@@ -35,11 +35,12 @@ fleet polling, symbolic enrichment, notifications, simulator and CLI examples.
 | [Architecture](architecture.md) | Package structure, layering and runtime call flows |
 | [Contributing](contributing.md) | Dev setup, local checks and CI |
 | [Release Checklist](release-checklist.md) | Build, verify, tag and publish workflow |
-| [Roadmap](roadmap.md) | Unreleased work, open questions and intentionally deferred scope |
+| [Roadmap](roadmap.md) | Open questions and intentionally deferred scope |
 
 ## Evidence
 
 - [Benchmarks](benchmarks.md) — measured comparison hub, including historical cross-library and responder studies.
+  - [0.7.4 and PySNMP 7.1.38](benchmarks-0.7.4-pysnmp.md): localhost results and limits, with the [original harness and replay guide](benchmarks-0.7.4-evidence.md).
   - [Corrected full 0.7.4 comparison](benchmarks-0.7.4-corrected.md) — three-release, two-placement plus quartet evidence.
   - [Post-merge warm pool64 retest](benchmarks-pool64-merged.md) — the narrower, later check of one loopback workload.
   - [Three-wheel replay guide](benchmark-release-replay.md) and [quartet guide](benchmark-quartet.md) — reproduction methods; dates, exact input identities and scope remain separate.
@@ -50,7 +51,7 @@ The old candidate measurements and specific optimization studies remain linked f
 
 | Document | Use it for |
 |---|---|
-| [Changelog](CHANGELOG.md) | Published version history and unreleased changes |
+| [Changelog](CHANGELOG.md) | Changes by version |
 | [Archived roadmap notes](archive/roadmap-history.md) | Original milestone tables and deferred-work rationale (historical) |
 | [v0.6.2 remediation audit](audit-v0.6.2-remediation.md) | Historical findings and decisions for that release |
 | [v0.2.0 implementation prep](v0.2.0-implementation-prep.md) | Historical implementation plan and release bar |
