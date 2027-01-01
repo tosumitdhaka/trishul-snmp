@@ -1,5 +1,7 @@
 # Benchmarks
 
+**Python 0.7.4 vs PySNMP 7.1.38:** [Results by workload and exact replay instructions](benchmarks-0.7.4-pysnmp.md). Includes the slower pooled results against 0.7.2, missed collector deadlines and the failed responder-capacity study alongside the completed comparisons.
+
 **Post-merge, January 1:** [warm 64-endpoint retest](benchmarks-pool64-merged.md) compares the merged 0.7.4 wheel with 0.7.2 and 0.7.3. Paired wall p50 versus 0.7.2 was +6.6%/+9.6%, rather than the full study’s +35.9%/+29.8%. Only this reused-pool case was timed.
 
 **Full-matrix results:** [corrected 0.7.4 installed-wheel audit rerun](benchmarks-0.7.4-corrected.md). After three compatibility corrections, including reverting the measured walk optimization, the same full two-placement and four-wheel matrix was rerun on the exact corrected candidate, which remains unreleased. The report gives the cap improvement, MIB verification costs, inherited pooled and V1 signals, adverse timings and measured correction tradeoffs, with exact identities and controls.
