@@ -6,7 +6,7 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
 
-## [0.7.4] — Unreleased
+## [0.7.4] — 2027-01-01
 
 ### Fixed
 
@@ -19,19 +19,21 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- **CI checks (#101, #102):** Pull requests run focused UDP lifecycle and junction checks on Windows and verify the built wheel and sdist without publishing either.
+- **CPython support (#101, #102, #126):** Requires Python 3.10 or later; full Linux tests cover CPython 3.10–3.15, including the newly tested stable 3.14 and 3.15 series. Main runs 11 Linux checks; PRs run 15 checks including targeted Windows junction/UDP tests. The Linux Net-SNMP integration, Windows regressions, and installation of the same wheel and sdist on Linux cover CPython 3.12, 3.14 and 3.15. Only the tag workflow publishes; see the [release checklist](release-checklist.md).
+- **Compiler pairing:** A pre-release 0.7.4 wheel passed all 13 [ecosystem checks with Python trishul-smi 0.6.3](ecosystem.md#recorded-end-to-end-pairing) using standard MIBs and a loopback agent. Numeric queries do not require the compiler.
 - **Notification drop metrics (#73):** Both listener classes expose `udp_queue_drops` for datagrams discarded before the listener could dequeue them. Existing `dropped` and `drop_counts` still count listener rejections only. Queue overflows do not trigger `on_error`.
 
 ### Changed
 
-- **Post-merge benchmark supplement:** the [warm pool64 check](benchmarks-pool64-merged.md) used the merged 0.7.4 wheel for this one loopback case. The slowdown versus 0.7.2 recurred, but not at the same magnitude as in the prior full study. No runtime change or release is implied.
-- The [corrected installed-wheel comparison](benchmarks-0.7.4-corrected.md) compares 0.7.2, 0.7.3 and the unreleased candidate after the three compatibility fixes. It reports checked replies, cold MIB read costs and loopback regressions separately. The [December 29 comparison](benchmarks-0.7.4.md) measured an earlier candidate.
+- **Post-merge benchmark supplement:** the [warm pool64 check](benchmarks-pool64-merged.md) used the merged 0.7.4 wheel for this one loopback case. The slowdown versus 0.7.2 recurred, but not at the same magnitude as in the prior full study.
+- The [corrected installed-wheel comparison](benchmarks-0.7.4-corrected.md) measured 0.7.2, 0.7.3 and the pre-release 0.7.4 wheel after three compatibility fixes. It reports checked replies, cold MIB read costs and loopback regressions separately. The [December 29 comparison](benchmarks-0.7.4.md) measured an earlier candidate.
 - **Size-capped GETBULK replies (#75, #109):** The responder reuses encoded varbinds when fitting a reply to its byte limit. The live byte path no longer constructs an unused truncated message, and repeater preparation is bounded by the remaining varbind budget. Source callback order, validation of discarded rows, the ordered response prefix and wire bytes are preserved. See the [responder work study](benchmark-studies/responder-work.md).
 - **Request allocations (#107):** Standalone and pooled request expiry reuse callbacks; smaller private pooled pending records keep the correlation keys and validation state. The [allocation study](benchmark-studies/dispatch-expiry.md) measures resource use without claiming lower fleet latency.
 - **Community wire codec (#103, #108):** Encoding removes intermediate message-body and per-row OID payload copies. Only an exact built-in empty tuple uses the empty-list shortcut; tuple subclasses retain iteration-based encoding without consulting their custom truth or length methods. See the [tuple-subclass compatibility study](benchmark-studies/varbind-tuple-compatibility.md). Decoding avoids a redundant version peek on the community-only pooled path, uses a fast path for OIDs with only single-octet BER subidentifiers, and uses bounded offsets for immutable-byte varbind lists. Mixed routing, public value types and validation remain intact. See the [encoder](benchmark-studies/community-encode.md) and [decoder](benchmark-studies/community-decode.md) studies for workload-specific evidence.
 - **Subtree walks:** The exclusive-bound experiment (#111) is reverted to preserve the original prefix, strict ordering and duplicate checks for response OIDs supplied by custom security models. The earlier 15–21% CPU-time reduction in isolated 200-row fixtures is **not shipped**. Restoring the original checks raised paired median CPU time versus the optimized candidate by 22.9%/21.1% for GETBULK and 13.9%/13.9% for GETNEXT in two matched runs; versus the published wheels the ratios were within 3.3% of unity, not proof of equivalence. This is an in-process traversal measurement, not network latency. Compatibility takes precedence. See the [walk and rollback study](benchmark-studies/walk-bounds.md).
 - **Notification member binding:** Reuse the reserved-OID set and avoid repeatedly scanning already-consumed leading payload entries. Preserve earliest-unused prefix matching, positional fallback for unresolved members, raw varbinds and strict validation. See the [notification work study](benchmark-studies/notification-work.md).
 - Evaluated but rejected alternatives for [standalone lifecycle](benchmark-studies/standalone-lifecycle.md), [pooled fan-out](benchmark-studies/pool-fanout.md), [lazy MIB discovery](benchmark-studies/lazy-mib-trie.md) and [responder table operations](benchmark-studies/responder-table.md) do not ship. The responder work study also rejects the bounded-prefix buffer and the cooperative scheduling change. The [queue-overload trial](benchmark-studies/notification-work.md) did not justify its cost on accepted traffic; the original UDP queue behavior is retained. Unknown-module cold misses still require discovery when optional sidecars cannot prove completeness (#51).
+- **Cross-library benchmarks:** The [0.7.4 / PySNMP 7.1.38 report](benchmarks-0.7.4-pysnmp.md) separates warm manager wins from cold starts, tails and workloads that missed their gates. Its [replay guide](benchmarks-0.7.4-evidence.md) pins the original harness and measured wheel; the distribution prepared for publication was not timed.
 - **Benchmark interpretation (#74):** The [responder benchmark](benchmarks.md#responder-byte-path-benchmark) times the bytes the responder sends, checks them before timing, and reports fitting and capped replies separately. The two published 16-host comparisons are historical; neither has a paired runner in this checkout.
 
 ---

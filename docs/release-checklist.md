@@ -7,12 +7,13 @@ Follow this checklist for every release. Steps should be completed in order.
 ## 1. Pre-release verification
 
 - [ ] On the release PR, all 11 shared Linux checks pass: Ruff lint/format,
-  strict mypy, six full test jobs on Python 3.10–3.15 (each with >=95%
+  strict mypy, six full test jobs on CPython 3.10–3.15 (each with >=95%
   coverage), and three loopback Net-SNMP integration jobs on 3.12, 3.14
   and 3.15.
 - [ ] All four additional PR jobs pass: three native Windows junction/UDP
-  checks on 3.12, 3.14 and 3.15, and one nonpublishing wheel + sdist gate.
-  Windows coverage is targeted, not the full suite. These four jobs run on
+  checks on 3.12, 3.14 and 3.15, and one nonpublishing wheel + sdist gate
+  that installs the same pair on Linux on those three CPython versions.
+  Windows coverage is targeted, not the full suite. All 15 jobs run on
   PRs into `main` or `release/**`; a push to `main` runs only the shared
   Linux checks and does not publish.
 - [ ] All 11 shared Linux checks also pass on the final `main` commit
@@ -45,15 +46,16 @@ Follow this checklist for every release. Steps should be completed in order.
 
 If the candidate version is already prepared, verify it rather than bumping
 again. A successful PR build verifies a distribution, not a publication.
-Keep the version marked unreleased until publication.
+A dated changelog is not proof of publication: verify the tag workflow and the files on PyPI.
 
 - [ ] Update `__version__` in `trishul_snmp/__init__.py` and the package-version assertion. Hatch reads this module via `[tool.hatch.version]`; do not add a second version in `pyproject.toml`.
 - [ ] Add a new section to `docs/CHANGELOG.md` following the [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) format:
-  - Mark the version unreleased during review; add its date in `YYYY-MM-DD` when released.
+  - Mark development entries unreleased. In the final release PR, enter the intended UTC tag date (`YYYY-MM-DD`). If the date changes, update and review the entry and recheck the actual `main` commit before tagging.
   - `### Added` / `### Changed` / `### Fixed` / `### Removed` as applicable
   - `### Known limitations` if deferred issues remain relevant
 - [ ] Update the source baseline and call flows in `docs/architecture.md` if the architecture changed
 - [ ] Update `docs/roadmap.md` to mark shipped items as `done` and note newly deferred work if needed
+- [ ] Check `requires-python` (currently `>=3.10`) and classifiers against the tested matrix. Keep the CI-tested CPython badge and installation/CI docs aligned with the source matrix; keep the PyPI version badge tied to actual publication.
 - [ ] Update `README.md` if install instructions, public API examples, or docs links changed
 
 ---
@@ -140,7 +142,7 @@ Keep the version marked unreleased until publication.
   ```bash
   python3 scripts/validate_ecosystem.py \
     --no-editable-tsnmp --tsnmp-spec "$wheel" \
-    --tsmi-version 0.5.2 \
+    --tsmi-version 0.6.3 \
     --mib-dir /var/lib/mibs/ietf \
     --mib-dir /var/lib/mibs/iana \
     --host 127.0.0.1 \

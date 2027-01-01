@@ -4,6 +4,8 @@
 
 ## Setup
 
+Use Python 3.10 or later in a virtual environment. The project tests CPython 3.10–3.15 on Linux; see the [CI matrix](#ci) for the narrower Windows, integration and package checks.
+
 ```bash
 git clone https://github.com/tosumitdhaka/trishul-snmp
 cd trishul-snmp
@@ -75,6 +77,6 @@ Those are not rejected forever, but they are outside the current baseline.
 
 ## CI
 
-PRs into `main` or `release/**` run [11 shared Linux checks](../.github/workflows/quality.yml): Ruff lint/format, strict mypy, six full test jobs on Python 3.10–3.15 (each enforces 95% coverage), and three loopback Net-SNMP integration jobs on 3.12, 3.14 and 3.15. Each integration job starts its own agents; local development does not require a device.
+PRs into `main` or `release/**` run [11 shared Linux checks](../.github/workflows/quality.yml): Ruff lint/format, strict mypy, six full test jobs on CPython 3.10–3.15 (each enforces 95% coverage), and three loopback Net-SNMP integration jobs on 3.12, 3.14 and 3.15. Each integration job starts its own agents; local development does not require a device.
 
-Four more jobs run on PRs: [targeted Windows junction/UDP tests](../.github/workflows/ci.yml) on 3.12, 3.14 and 3.15, and a [package check](../.github/workflows/packages.yml) that installs the same wheel and sdist on all three versions. None publishes anything. Main pushes run only the 11 shared Linux checks; the [release checklist](release-checklist.md) explains the tag gates.
+Four more jobs run on PRs: [targeted Windows junction/UDP tests](../.github/workflows/ci.yml) on 3.12, 3.14 and 3.15, and a [package check](../.github/workflows/packages.yml) that installs the same wheel and sdist on Linux under all three CPython versions. Windows coverage is focused, not the full suite. These 15 PR jobs do not publish anything. Main pushes run only the 11 shared Linux checks; the [release checklist](release-checklist.md) explains the tag gates.
