@@ -79,3 +79,20 @@ Each measurement spawns a fresh OS subprocess against the separate-process 1,000
 - **Where `trishul-snmp` wins:** Inside any long-lived Python process (async pollers, telemetry collectors, FastAPI/asyncio services, test harnesses, or simulators), `trishul-snmp` avoids per-call engine initialization overhead, multiplexes concurrent requests and multi-host fleets (`SnmpClientPool`) over a single `DatagramProtocol` socket (`O(1)` FDs), and uses a flat-buffer BER/ASN.1 codec—delivering **5.3× to 9.2×** higher hot v2c throughput in the historical comparison (**18,321 req/s** across 16 hosts), **18.8×** faster cold v3 `authPriv`, and **37.7% lower** OS RSS than `pysnmp 7.1.32`.
 - **Where `pysnmp` wins:** `pysnmp` has a much broader legacy feature set, including on-the-fly SMIv1/SMIv2 MIB compilation via `pysmi`, a full SNMPv3 command responder/agent engine with VACM, AgentX support, and decades of workarounds for obscure legacy devices. `trishul-snmp` intentionally separates MIB compilation into `trishul-smi` (`tsmi`) and focuses on a fast, strictly typed async runtime.
 - **Reproducing locally:** Run the repo's in-tree microbenchmarks with `PYTHONPATH=. python3 scripts/benchmark_hotpaths.py` (no external responder required; use `--responder-only` for the offline v2c builder) or live `snmpd` benchmarks with `python3 scripts/benchmark_snmpd.py`.
+
+---
+
+### Historical README comparison
+
+The separate 16-endpoint measurement below was displayed in the published 0.7.4 README. It is historical 0.7.2 data, not the other 16-endpoint run above.
+
+[Original Python comparison](https://github.com/tosumitdhaka/trishul-snmp/blob/fedcf83afed976cf80379afeb160986eb4b8f92f/README.md#historical-cross-library-comparison): hot SNMPv2c workloads on CPython 3.11.2, using the same separate-process 16-port UDP loopback fixture. Exact OID/value outputs were checked before timing; PySNMP reused its engine with `lookupMib=False`.
+
+| Workload (median wall time) | trishul-snmp 0.7.2 | pysnmp 7.1.32 |
+|---|---:|---:|
+| GET (1 OID) | 0.14 ms | 0.60 ms |
+| GET (10 OIDs per PDU) | 0.24 ms | 1.24 ms |
+| Pool, 16 endpoints | 1.97 ms | 8.98 ms |
+| BULKWALK (200 OIDs) | 2.81 ms | 17.6 ms |
+
+These are historical results, not 0.7.4 measurements. The checked-in scripts do not reproduce that paired 16-endpoint run. See the [benchmark hub](../README.md) and [historical fleet comparison notes](https://github.com/tosumitdhaka/trishul-snmp/blob/d240791f9f1136e990e2fbe6af499caff98c410d/docs/benchmarks.md#historical-fleet-comparisons).

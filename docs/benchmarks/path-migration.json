@@ -39,7 +39,7 @@
         ],
         "source_sha256": "dd4866b41e83109eae70229580bbdf9e9f341ba14ed4dfa893917f5a2ef28402",
         "destination": "docs/benchmarks/trishul-snmp-0.7.2/cross-library.md",
-        "destination_sha256": "b0909742b289e5ecb5fed0017b9cf3691143fc058726bdee8c1478cfcf52a0ef",
+        "destination_sha256": "1ef5a923b1f2fc6211a4265578693de082813f958b7d38baa4c09afddbd45220",
         "source_byte_range_half_open": [
           34947,
           40455
@@ -91,7 +91,7 @@
         ],
         "source_sha256": "d0950d8de4d603381f32de1d92f2227127d22ace4a6bedc544c06ab181e0aa10",
         "destination": "docs/benchmarks/trishul-snmp-0.7.2/cross-library.md",
-        "destination_sha256": "b0909742b289e5ecb5fed0017b9cf3691143fc058726bdee8c1478cfcf52a0ef",
+        "destination_sha256": "1ef5a923b1f2fc6211a4265578693de082813f958b7d38baa4c09afddbd45220",
         "source_byte_range_half_open": [
           52500,
           54294
@@ -394,5 +394,18 @@
       "byte_identical": false
     }
   ],
-  "note": "Original paths and bytes remain at the source_commit. The split hub partitions its original UTF-8 bytes by the listed inclusive line ranges. Some report bytes differ only for relocated links, repository-root command paths or navigation headings/labels and end-of-file whitespace at split boundaries. No measured data, frozen fixture, or pinned measurement/archive URL was changed."
+  "note": "Original paths and bytes remain at the source_commit. The split hub partitions its original UTF-8 bytes by the listed inclusive line ranges. Some report bytes differ only for relocated links, repository-root command paths or navigation headings/labels and end-of-file whitespace at split boundaries. No measured data, frozen fixture, or pinned measurement/archive URL was changed.",
+  "historical_readme_table": {
+    "source_path": "README.md",
+    "source_url": "https://github.com/tosumitdhaka/trishul-snmp/blob/67385a6ce74efe7c5c7117f5ab87c5b5e1e6f040/README.md#historical-cross-library-comparison",
+    "source_sha256": "92a9d9802bfc412a967ad70543c1a89555b53ee587c845bfbae360df705aa64b",
+    "source_byte_range_half_open": [
+      10128,
+      11201
+    ],
+    "source_section_sha256": "80ed6ab2caadb4d8f537ac6502bac9370efcaa5b85ac06c45ca31e9eb191a976",
+    "destination": "docs/benchmarks/trishul-snmp-0.7.2/cross-library.md#historical-readme-comparison",
+    "destination_sha256": "1ef5a923b1f2fc6211a4265578693de082813f958b7d38baa4c09afddbd45220",
+    "note": "Historical 0.7.2 table from the actually published 0.7.4 README. Distinct measurement, not pooled with the earlier cross-library study in this file."
+  }
 }
