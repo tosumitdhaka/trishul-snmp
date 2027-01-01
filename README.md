@@ -74,19 +74,19 @@ Next, run a [walk](https://github.com/tosumitdhaka/trishul-snmp/blob/main/docs/g
 
 ### 2. Fleet Polling with Shared Sockets (`SnmpClientPool`)
 
-[Poll multiple targets](https://github.com/tosumitdhaka/trishul-snmp/blob/29e1d5ba7f358d71d3726ad1cd4a951faaacb93b/docs/getting-started.md#fleet-polling) in one async pool with one shared IPv4 socket and an optional IPv6 socket.
+[Poll multiple targets](https://github.com/tosumitdhaka/trishul-snmp/blob/v0.7.4/docs/getting-started.md#fleet-polling) in one async pool with one shared IPv4 socket and an optional IPv6 socket.
 
 ### 3. SNMPv3 USM (`authPriv`) & Lazy Compiled-JSON MIB Enrichment
 
-[Use v3 privacy with a compiled bundle](https://github.com/tosumitdhaka/trishul-snmp/blob/29e1d5ba7f358d71d3726ad1cd4a951faaacb93b/docs/getting-started.md#snmpv3-with-privacy-and-symbolic-oids). Numeric queries do not require a bundle.
+[Use v3 privacy with a compiled bundle](https://github.com/tosumitdhaka/trishul-snmp/blob/v0.7.4/docs/getting-started.md#snmpv3-with-privacy-and-symbolic-oids). Numeric queries do not require a bundle.
 
 ### 4. Dynamic Agent Simulator (`V2cResponder`)
 
-[Run a local simulator with dynamic counters](https://github.com/tosumitdhaka/trishul-snmp/blob/29e1d5ba7f358d71d3726ad1cd4a951faaacb93b/docs/getting-started.md#first-read-only-responder); it accepts only SNMPv2c and is read-only over SNMP.
+[Run a local simulator with dynamic counters](https://github.com/tosumitdhaka/trishul-snmp/blob/v0.7.4/docs/getting-started.md#first-read-only-responder); it accepts only SNMPv2c and is read-only over SNMP.
 
 ### 5. Built-In CLI (`tsnmp` / `trishul-snmp`)
 
-Use [the CLI examples](https://github.com/tosumitdhaka/trishul-snmp/blob/29e1d5ba7f358d71d3726ad1cd4a951faaacb93b/docs/getting-started.md#command-line-examples) or run `trishul-snmp --help` for available commands.
+Use [the CLI examples](https://github.com/tosumitdhaka/trishul-snmp/blob/v0.7.4/docs/getting-started.md#command-line-examples) or run `trishul-snmp --help` for available commands.
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/tosumitdhaka/trishul-snmp/main/docs/media/trishul-snmp-python-port-traffic.gif" alt="Python SNMP demo: identify a simulated switch, read its port counters twice, and find the busiest port." width="896">
