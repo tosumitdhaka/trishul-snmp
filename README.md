@@ -15,7 +15,7 @@
 <br>
 [![XERJ Corpus Hub contributor](https://hub.xerj.org/contributors/tosumitdhaka/badge.svg)](https://hub.xerj.org/contributors/tosumitdhaka)
 
-[Quick Start](#quick-start) · [Capabilities](#capabilities-at-a-glance) · [Benchmarks](#performance--benchmarks) · [Docs](#documentation)
+[Quick Start](#quick-start) · [Capabilities](#capabilities-at-a-glance) · [Benchmarks](#performance--benchmarks) · [Docs](#documentation) · [Changelog](docs/CHANGELOG.md)
 
 <sub>Part of the <a href="https://www.trishul-dev.com">Trishul Ecosystem</a> · Live stats: <a href="https://pypistats.org/packages/trishul-snmp">PyPI Stats</a> · <a href="https://pepy.tech/projects/trishul-snmp">PePy</a></sub>
 
@@ -34,7 +34,7 @@ python -m pip install trishul-snmp
 python -m trishul_snmp version
 ```
 
-The published version covered by this guide is 0.7.3. The [merged 0.7.4 checkout is unreleased](docs/CHANGELOG.md); to test it instead, install that checkout with `python -m pip install .` and verify version 0.7.4. Add the `[v3]` extra only for SNMPv3 privacy (authPriv). See [installation choices](docs/getting-started.md#install).
+The command above installs the published package. To test an unreleased checkout instead, run `python -m pip install .` from its root and verify the installed version with the same version command. For SNMPv3 privacy (authPriv), install with `python -m pip install "trishul-snmp[v3]"` (or `python -m pip install ".[v3]"` from a checkout). See [installation choices](docs/getting-started.md#install) and the [Changelog](docs/CHANGELOG.md) for release status.
 
 ## Quick Start
 
@@ -113,17 +113,17 @@ See [Python API](docs/python-api.md), [configuration](docs/configuration.md), an
 
 ## Performance & Benchmarks
 
-The [corrected 0.7.4 installed-wheel study](docs/benchmarks-0.7.4-corrected.md) highlights targeted work reductions in the unreleased candidate:
+Representative checked workloads in the [unreleased 0.7.4 study](docs/benchmarks-0.7.4-corrected.md):
 
-- **Capped GETBULK:** build size-limited replies without repeatedly encoding the same bindings. Reusing complete encoded varbinds took about **59% less median wall time** than 0.7.3 to build the same 476-byte reply in both placements. Already-fitting replies showed no consistent gain.
-- **Lazy MIB lookup:** a filtered hit read **1 of 10 module files** versus 10 in both earlier releases. In the fixture, cold qualified misses and unindexed scalar instances read all ten to verify missing modules or duplicate aliases. Settled repeats needed no more module reads ([#51](https://github.com/tosumitdhaka/trishul-snmp/issues/51) remains open).
-- **Shared-socket polling:** one reused IPv4 socket polled 64 loopback endpoints concurrently. In the [post-merge retest](docs/benchmarks-pool64-merged.md), median wall time per whole batch was about **8.2 ms** (0.7.3: 8.5–8.6 ms; 0.7.2: 7.5–7.8 ms). Paired wall medians were 1–5% lower than 0.7.3 and 7–10% higher than 0.7.2.
+- **Capped GETBULK:** reuse complete encoded bindings instead of re-encoding prefixes. The same 476-byte reply took about **59% less median build wall time** than 0.7.3 in both runs; already-fitting replies showed no consistent gain.
+- **Lazy MIB lookup:** a filtered hit read **1 of 10 module files**, versus 10 in both earlier releases. Uncertain cold lookups may inspect remaining modules; settled repeats in the fixture needed no more reads.
+- **Shared-socket polling:** one reused IPv4 socket polled 64 loopback endpoints concurrently in about **8.2 ms per batch** ([post-merge medians](docs/benchmarks-pool64-merged.md)), lower than 0.7.3 (8.5–8.6 ms) but longer than 0.7.2 (7.5–7.8 ms).
 
-[Profiling](docs/benchmark-studies/pool-fanout.md#historical-072-to-073-shift) observed two additional peer-address normalizations per successful pooled community GET in 0.7.3 versus 0.7.2; these operations support matching replies to expected peers and remain in the candidate. Their elapsed-time contribution was not isolated. The [earlier full study](docs/benchmarks-0.7.4-corrected.md#why-the-apparent-warm-64-slowdown-changed-versus-114) saw a larger 30–36% gap versus 0.7.2. Shared-VM contention and control variation limit attribution across runs. These are checked local workloads, not general throughput or device-fleet guarantees.
+[Work-count profiling](docs/benchmark-studies/pool-fanout.md#historical-072-to-073-shift) found additional peer normalization for reply matching; its latency contribution was not isolated. The [broader study](docs/benchmarks-0.7.4-corrected.md#why-the-apparent-warm-64-slowdown-changed-versus-114) observed a larger adverse gap versus 0.7.2 on a shared VM, with control variation. Loopback results do not predict device-fleet performance.
 
 ### Historical cross-library comparison
 
-The [historical 16-endpoint comparisons](docs/benchmarks.md#historical-fleet-comparisons) reported 4.6× (8,144 vs 1,783 req/s) and 9.19× against `pysnmp 7.1.32` using v0.7.2 in separate loopback runs. The checked-in scripts do not reproduce either paired comparison; neither measures 0.7.4 or a real-device fleet. Consult the [benchmark hub](docs/benchmarks.md) and [original README tables](https://github.com/tosumitdhaka/trishul-snmp/blob/fedcf83afed976cf80379afeb160986eb4b8f92f/README.md#historical-cross-library-comparison) for full methods, versions and numbers.
+See [historical fleet comparisons](docs/benchmarks.md#historical-fleet-comparisons), the [benchmark hub](docs/benchmarks.md), and [original README tables](https://github.com/tosumitdhaka/trishul-snmp/blob/fedcf83afed976cf80379afeb160986eb4b8f92f/README.md#historical-cross-library-comparison) for older measured workloads. The checked-in scripts do not reproduce either paired fleet comparison.
 
 ## Need GIL-Releasing PyO3 or Native Rust? (`trishul-snmp-rust`)
 
@@ -137,7 +137,7 @@ This repository is pure Python. The [Rust crate and native CLI](https://github.c
 
 ## Documentation
 
-The [documentation index](docs/index.md) is the full directory of usage guides, operating references, benchmarks, and contributor resources.
+The [documentation index](docs/index.md) is the full directory of usage guides, operating references, benchmarks, and contributor resources. See the separate [Changelog](docs/CHANGELOG.md) for release history.
 
 ## Development
 
@@ -146,7 +146,7 @@ Use the [contributing guide](docs/contributing.md) for setup, tests, lint and ty
 ## Commercial Support & Consulting
 
 - **High-throughput async polling & `pysnmp` migrations:** Fleet-scale `SnmpClientPool` integration, SNMPv3 USM hardening, and latency/memory optimization for telemetry collectors and NMS backends.
-- **Custom MIB & notification pipelines:** End-to-end `tsmi` compiled-bundle workflows, RFC 2579 `DISPLAY-HINT` / vendor-specific enrichment, and SNMPv1/v2c/v3 trap & inform ingestion services.
+- **Custom MIB & notification pipelines:** End-to-end `tsmi` compiled-bundle workflows, RFC 2579 `DISPLAY-HINT` / vendor-specific enrichment, and SNMPv1 trap and SNMPv2c/v3 trap/inform ingestion services.
 - **SNMP simulators & CI test harnesses:** Custom `V2cResponder` device profiles, deterministic simulation rules, and automated interoperability testing against live vendor equipment.
 
 For fixed-scope engineering sprints, architecture reviews, or 48-hour fixes, visit **[trishul-dev.com/hire](https://www.trishul-dev.com/hire)** or email **[sumit.dhaka@trishul-dev.com](mailto:sumit.dhaka@trishul-dev.com)**.
