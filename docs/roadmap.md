@@ -5,6 +5,20 @@ Status: `planned` | `in progress` | `done` | `deferred`
 
 ---
 
+## 0.7.x: released features vs. merged work
+
+| Version | State in this history | Operator-visible changes |
+|---|---|---|
+| 0.7.4 | Merged source, unreleased | Pooled v1 bulk parity, UDP shutdown/reopen handling, lazy MIB lookup fixes, listener queue-drop counts and capped v2c responder replies. A cold miss still may read the whole bundle ([#51](https://github.com/tosumitdhaka/trishul-snmp/issues/51)). |
+| 0.7.3 | Released | Pooled reply matching and lifecycle corrections, v3 context handling and response-size packing. |
+| 0.7.2 | Released | Shared-socket fleet pool and lazy bundle loading. |
+| 0.7.1 | Released | Lazy top-level imports and CLI startup changes. |
+| 0.7.0 | Released | Standalone Python manager SET, streaming walks, and DISPLAY-HINT rendering. |
+
+See the [changelog](CHANGELOG.md) for exact release history and the [benchmarks](benchmarks.md) for workload-specific evidence. Older tables below describe their named release, not current API limits.
+
+---
+
 ## v0.6.2 — shipped 2026-09-29
 
 | # | Item | Status | Notes |
@@ -198,7 +212,7 @@ coding sequence, package evolution, and pre-implementation lock decisions.
 | 4 | `pysnmp` API compatibility layer | deferred | Avoid carrying legacy surface area in `v0.1`. |
 | 5 | Sync wrapper | deferred | Async-first package API remains the primary runtime surface. |
 | 6 | Broader SNMPv3 server-side/runtime work beyond `v0.4.2` | deferred | `v0.4.2` covers the inbound listener and offline decode path. Larger server-side SNMPv3 work such as responder/agent behavior, multi-user listeners, and deeper state-management infrastructure remains follow-on. |
-| 7 | `set` | deferred | Write operations need separate safety and API design. |
+| 7 | CLI SET | deferred | The Python managers and pool already support SET against writable agents. No CLI SET command or writable built-in responder is implemented. |
 | 8 | Daemon/service packaging for long-running listeners | deferred | Library-level listener and responder APIs exist on main branch; daemonization is still out of scope. |
 | 9 | Full agent framework or writable responder support | deferred | `v0.2.0` only targets a narrow read-only simulator/responder. |
 | 10 | Native codec experiment | deferred | Pure codec microbenchmarks improved, but end-to-end manager and responder paths did not justify the extra Rust build, packaging, and dual-implementation maintenance cost. Revisit only if a broader native hot-path effort is planned. The v0.4.3 USM key-caching work removed the main end-to-end performance motivation. |

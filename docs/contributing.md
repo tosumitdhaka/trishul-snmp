@@ -25,10 +25,10 @@ pytest --cov=trishul_snmp --cov-report=term-missing:skip-covered --cov-fail-unde
 mypy
 
 # Lint
-ruff check .
+ruff check trishul_snmp tests scripts
 
 # Format check
-ruff format --check trishul_snmp tests
+ruff format --check trishul_snmp tests scripts
 ```
 
 ---
@@ -65,9 +65,9 @@ Please do not introduce these without explicit design discussion:
 - direct runtime dependency on `trishul-smi`
 - public generic JSON normalization for foreign schemas
 - `pysnmp` compatibility shims
-- `set`
+- a CLI SET command (the Python managers and pool already support SET)
 - full agent framework or writable responder functionality
-- DES-CBC privacy (broken cipher, deferred)
+- single-DES privacy (unsupported; retaining the enum does not enable the cipher)
 
 Those are not rejected forever, but they are outside the current baseline.
 
@@ -75,10 +75,6 @@ Those are not rejected forever, but they are outside the current baseline.
 
 ## CI
 
-Pull requests should pass the CI gates before merge:
+PRs into `main` or `release/**` run [seven shared Linux checks](../.github/workflows/quality.yml): Ruff lint/format, strict mypy, four Python 3.10–3.13 test jobs (each enforces 95% coverage), and a loopback Net-SNMP integration job. The integration job starts its own agents; ordinary development does not require a device.
 
-1. **Lint** — `ruff check` and `ruff format --check`
-2. **Type-check** — `mypy`
-3. **Tests** — `pytest` across Python 3.10 through 3.13 with a `95%` coverage gate
-
-See [`.github/workflows/ci.yml`](../.github/workflows/ci.yml).
+PRs also run [targeted Windows junction/UDP tests](../.github/workflows/ci.yml) and a [wheel + sdist package check](../.github/workflows/packages.yml). Neither publishes anything. Main pushes run only the shared Linux checks; the [release checklist](release-checklist.md) explains the separate tag workflow and the installed-artifact checks.

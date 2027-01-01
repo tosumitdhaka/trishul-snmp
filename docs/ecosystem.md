@@ -24,34 +24,36 @@ numeric OIDs are used.
 
 ---
 
-## Current released pairing
+## Recorded end-to-end pairing
 
-Latest released pairing validated for the current documented contract:
+The documented end-to-end run tested these two published Python packages:
 
 | Package | Version |
 |---|---|
 | `trishul-snmp` | `0.6.1` |
 | `trishul-smi` | `0.5.2` |
 
-Compatibility status for this released pairing:
+This is historical evidence for that pair, not a claim that a newer compiler and the 0.7.4 checkout have passed the same full suite. The merged runtime still accepts the [compiled JSON contract](bundles.md) independently of the compiler package.
+
+What that run established:
 
 - the full ecosystem validation suite (`scripts/validate_ecosystem.py`:
   compile, bundle contract, runtime load, CLI translate, live agent,
-  notification, responder) passes end-to-end
+  notification, responder) passed end-to-end
 - `tsnmp` now enforces the documented consumer-side bundle policy at load
   time: `schema_version` at or below the supported maximum (`1.1`) is
-  accepted, and anything newer is rejected with an actionable error instead
-  of being loaded garbage-first
+  accepted, and anything newer is rejected with an actionable error rather
+  than being interpreted as a supported format
 - `trishul-smi 0.5.0` removed the pysnmp `.py` output format; `tsnmp` never
   consumed that format, so the removal has no runtime impact
 
-What this pairing currently means in practice:
+What remains true of the consumer:
 
 - `tsnmp` runtime operations work with no `tsmi` package present
 - compiled JSON enrichment works when you explicitly load artifacts with `load_bundle(...)`
 - a single compiled module JSON file is valid runtime input
 - directory sidecars are optional for correctness
-- published `tsmi` CLI and Python API can both emit optional bundle sidecars
+- in the recorded pair, both producer entry points could emit optional bundle sidecars
 
 This is a compatibility window, not a forever-implicit promise for every future
 JSON shape. Future JSON IR versioning is now handled through the explicit
@@ -134,26 +136,6 @@ This is the better fit when you want:
 
 ---
 
-## Current producer status
-
-The main `tsnmp`/`tsmi` producer/runtime contract is now in a healthier state.
-
-Current state with the released `trishul-snmp 0.6.1` / `trishul-smi 0.5.2`
-pairing:
-
-- published Python API can emit standalone module JSON, `manifest.json`, and `oid_index.json`
-- published CLI can emit standalone module JSON and can optionally emit `manifest.json` and `oid_index.json`
-- module JSON remains the atomic downstream runtime artifact
-- the published compiler/runtime contract remains the same: module JSON is still the atomic runtime artifact and sidecars stay optional
-
-So:
-
-- runtime consumption is in good shape
-- published producer ergonomics are stable for the current release pairing
-- `tsnmp` still should not make sidecars mandatory or couple itself to compiler internals
-
----
-
 ## What `tsnmp` does not do
 
 To keep the boundary clear, `tsnmp` currently does not do any of the following:
@@ -170,20 +152,8 @@ best-effort ingestion.
 
 ---
 
-## Practical status
+## Checking another pairing
 
-At the current released pairing, the ecosystem is in a usable state:
+A new runtime or compiler version does not invalidate the older result, but it is a different pair. To validate one, pin the exact runtime distribution and compiler version, compile representative modules, then test translation, notifications and local responder/manager behavior. The [release checklist](release-checklist.md) gives the command and its prerequisites. A successful fixture lookup alone does not certify a compiler release or a vendor's full MIB collection.
 
-- runtime usage is viable today
-- single-file JSON and directory bundle flows both work
-- sidecars improve ergonomics/performance but do not gate correctness
-- published `tsmi` CLI now matches the optional-sidecar bundle contract expected by `tsnmp`
-- the compiler/runtime boundary stays stable at the validated `0.6.1` / `0.5.2` released pairing
-
-For deeper details, see:
-
-- [Getting Started](getting-started.md)
-- [Python API](python-api.md)
-- [Bundle Contract](bundles.md)
-- [Architecture](architecture.md)
-- [Roadmap](roadmap.md)
+For inputs and release-independent limits, see the [bundle contract](bundles.md) and [Python API](python-api.md#bundle-helpers).

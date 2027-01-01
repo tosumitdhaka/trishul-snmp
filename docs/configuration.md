@@ -19,6 +19,14 @@ manager = V2cManager(
 
 ---
 
+## `SnmpClientPool`: defaults vs. per-request settings
+
+Construct the pool with `timeout=2.0`, `retries=1`, `bundle=None`, `max_datagram_size=65535`, and optional integer socket buffers `rcvbuf` / `sndbuf` (both default to `None`). A request supplies its host, UDP port (default `161`), and credentials; it may override the timeout and retries. With `community=...`, leave `version` unset for v2c or pass the integer `1` for v1. With `user=UsmUser(...)`, omit the community and version or specify `version=3`; `context_name` defaults to `b""`. Do not pass a CLI version string such as `"2c"` to the pool.
+
+Reuse one `async with SnmpClientPool(...) as pool` across polling rounds. Opening binds one IPv4 socket; polling IPv6 adds a second socket on demand. `pool.socket_count` counts sockets, not targets or requests. Closing the pool releases the transport and clears cached USM peer and key state. See the [working API pattern](python-api.md#snmpclientpool).
+
+---
+
 ## `V2cManager` fields
 
 | Field | Type | Default | Description |
@@ -64,7 +72,7 @@ Behavior notes:
 ## `V3Manager` fields
 
 Base install covers `noAuthNoPriv` and `authNoPriv`; add
-`pip install "trishul-snmp[v3]"` for AES privacy/authPriv.
+`pip install "trishul-snmp[v3]"` for SNMPv3 privacy (authPriv).
 
 | Field | Type | Default | Description |
 |---|---|---|---|
@@ -99,7 +107,7 @@ Same as `V3Manager` except `port` defaults to `162` and
 `local_engine: UsmLocalEngine | None = None` may be supplied for SNMPv3 traps.
 
 Base install covers `noAuthNoPriv` and `authNoPriv`; add
-`pip install "trishul-snmp[v3]"` for AES privacy/authPriv.
+`pip install "trishul-snmp[v3]"` for SNMPv3 privacy (authPriv).
 
 Behavior notes:
 
@@ -160,7 +168,7 @@ Behavior notes:
 Behavior notes:
 
 - `communities=None` accepts any community string
-- empty strings in `communities` are ignored
+- in Python, an empty sequence permits none; entries are matched literally, so `[""]` permits only an empty community
 - informs are acknowledged automatically
 - the same listener also receives SNMPv1 Trap-PDUs, and the `communities`
   allowlist gates both versions
@@ -170,7 +178,7 @@ Behavior notes:
 ## `V3NotificationListener` fields
 
 Base install covers `noAuthNoPriv` and `authNoPriv` listeners; add
-`pip install "trishul-snmp[v3]"` for AES privacy/authPriv listeners.
+`pip install "trishul-snmp[v3]"` for SNMPv3 privacy (authPriv) listeners.
 
 | Field | Type | Default | Description |
 |---|---|---|---|
@@ -188,9 +196,11 @@ Behavior notes:
 - v3 informs are acknowledged automatically
 - discovery probes are answered automatically so `V3Notifier.send_inform()` works against the listener
 
-For both listeners, a full application UDP queue increments only `udp_queue_drops`.
-The listener has not dequeued these datagrams, so they do not appear in
-`dropped` or `drop_counts`. None of these counters measures network or kernel loss.
+In the **unreleased 0.7.4 checkout**, both listeners expose `udp_queue_drops`
+for application UDP queue overflow. Published 0.7.3 does not expose that
+listener property. In both versions, `dropped` and `drop_counts` count datagrams
+rejected after dequeue, not queue overflow. None of these counters measures
+network or kernel loss.
 
 ---
 
@@ -250,6 +260,8 @@ Optional directory sidecars:
 | `manifest.json` | no | Deterministic module inventory |
 | `oid_index.json` | no | Faster reverse OID lookup |
 
+CLI `--bundle` calls the default eager loader. In Python, `load_bundle(path, lazy=True)` can defer module reads only for a directory with both sidecars. See [validation and fallback rules](bundles.md#validation).
+
 If a directory has no `manifest.json`, `tsnmp` scans `*.json` files and ignores
 known sidecar names as module candidates.
 
@@ -286,8 +298,8 @@ The CLI is a direct wrapper over the same runtime configuration:
 
 CLI defaults differ slightly from the Python API:
 
-- CLI `--community` defaults to `public`
-- Python code must always pass `community` explicitly
+- Community-based CLI manager and send commands default to `public`. For a community listener, no allowlist means accept any community, **not** just `public`.
+- Python v1/v2c managers and notifiers require an explicit community. The pool needs either a community or a USM user per request; v3 uses a user, not a community.
 - CLI notification send defaults `--port` to `162`
 - CLI listener defaults `--host` to `0.0.0.0` and `--count` to `0`
 

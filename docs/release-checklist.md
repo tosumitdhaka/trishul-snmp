@@ -52,7 +52,7 @@ Keep the version marked unreleased until publication.
   - Mark the version unreleased during review; add its date in `YYYY-MM-DD` when released.
   - `### Added` / `### Changed` / `### Fixed` / `### Removed` as applicable
   - `### Known limitations` if deferred issues remain relevant
-- [ ] Update `docs/architecture.md` `Last updated` date if the architecture changed
+- [ ] Update the source baseline and call flows in `docs/architecture.md` if the architecture changed
 - [ ] Update `docs/roadmap.md` to mark shipped items as `done` and note newly deferred work if needed
 - [ ] Update `README.md` if install instructions, public API examples, or docs links changed
 
@@ -106,7 +106,8 @@ Keep the version marked unreleased until publication.
   ```bash
   unset PYTHONPATH PYTHONHOME
   smoke=$(mktemp -d)
-  wheel="$PWD/dist/trishul_snmp-x.y.z-py3-none-any.whl"
+  version="$(hatch version)"
+  wheel="$PWD/dist/trishul_snmp-${version}-py3-none-any.whl"
   python -m venv "$smoke"
   "$smoke/bin/python" -I -m pip install --upgrade pip
   "$smoke/bin/python" -I -m pip install "${wheel}[v3]"
@@ -122,12 +123,17 @@ Keep the version marked unreleased until publication.
 
 - [ ] Verify the wheel has no duplicate entries:
   ```bash
-  python -c "
-  import zipfile, collections
-  z = zipfile.ZipFile('dist/trishul_snmp-x.y.z-py3-none-any.whl')
-  dupes = [n for n, c in collections.Counter(z.namelist()).items() if c > 1]
-  print('DUPLICATES:', dupes or 'none')
-  "
+  python - "$wheel" <<'PY'
+  from collections import Counter
+  import sys
+  from zipfile import ZipFile
+
+  with ZipFile(sys.argv[1]) as archive:
+      duplicates = [n for n, count in Counter(archive.namelist()).items() if count > 1]
+  if duplicates:
+      raise SystemExit(f"Duplicate wheel entries: {duplicates}")
+  print("No duplicate entries")
+  PY
   ```
 
 - [ ] Run ecosystem validation against the intended `tsmi` pairing:
@@ -140,6 +146,8 @@ Keep the version marked unreleased until publication.
     --host 127.0.0.1 \
     --keep-work-dir
   ```
+  The compiler version above is an example from the [recorded pairing](ecosystem.md#recorded-end-to-end-pairing); select the producer version you intend to validate. Supply readable MIB directories and a configured loopback agent for the live checks.
+
   This validates `tsmi` CLI output shapes, standalone module JSON loading, directory sidecar loading, live manager calls against a real agent, local trap/inform send/listen/decode, and local responder behavior.
 
   When choosing `--work-dir`, leave `worker-config.json`, `compile-plain`,

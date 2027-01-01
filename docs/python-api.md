@@ -16,7 +16,7 @@ same package surface.
 | `V1Notifier` | class | Async SNMPv1 trap sender |
 | `V2cNotifier` | class | Async SNMPv2c trap and inform sender |
 | `V3Notifier` | class | Async SNMPv3 USM notifier; informs use peer discovery, traps require `UsmLocalEngine` |
-| `V2cNotificationListener` | class | Async SNMPv2c trap and inform listener |
+| `V2cNotificationListener` | class | Async listener for SNMPv1 traps and SNMPv2c traps/informs |
 | `V3NotificationListener` | class | Async SNMPv3 USM notification listener for one configured user |
 | `V2cResponder` | class | Async SNMPv2c read-only responder for simulator-style use |
 | `decode_notification(data, *, bundle=None, source_address=None, user=None)` | function | Offline decode for BER-encoded v1 traps, v2c traps/informs, or strict SNMPv3 USM notifications |
@@ -33,12 +33,12 @@ same package surface.
 | `UdpServer` | class | Async bound UDP datagram server used by listeners and responders |
 | `Response` | dataclass | Result for `get`, `get_next`, `get_bulk`, and `set` |
 | `WalkError` | exception | Raised when a walk/streaming walk aborts on a nonzero agent error status |
-| `VarBind` | dataclass | OID/value pair plus optional enrichment fields |
+| `VarBind` | class | OID/value pair plus optional enrichment fields |
 | `NotificationEvent` | dataclass | Structured inbound notification event |
 | `NotificationMemberBinding` | dataclass | Declared notification member paired with the received varbind |
 
 SNMPv3 USM types (base install covers `noAuthNoPriv` and `authNoPriv`; add
-`pip install "trishul-snmp[v3]"` for AES privacy/authPriv):
+`pip install "trishul-snmp[v3]"` for SNMPv3 privacy (authPriv)):
 
 - `UsmUser`
 - `UsmLocalEngine`
@@ -73,8 +73,7 @@ is polled). Supports SNMPv1, SNMPv2c (`community`), and SNMPv3 (`user: UsmUser`
 with per-`(host, port, username, context_name)` `UsmModel` caching, a shared
 bounded LRU `Ku` cache across all pooled `UsmModel` instances (#62) cleared on
 `close()`, automatic engine discovery, and epoch-based `usmStatsNotInTimeWindows`
-recovery). Inbound datagrams that fail authentication in `RequestDispatcher` are
-logged and dropped without aborting unrelated in-flight requests (#57).
+recovery). Use `async with` to give these sockets and caches a clear lifetime. Inspect `pool.is_open` or `pool.socket_count` to check that a pool is being reused; neither measures outstanding requests.
 
 ```python
 import asyncio
@@ -96,9 +95,7 @@ async def poll_fleet() -> None:
         rows = await pool.bulkwalk("10.0.0.10", "1.3.6.1.2.1.2.2.1.2", community="public")
 ```
 
-All manager methods are available per-target: `get()`, `get_next()`,
-`get_bulk()`, `set()`, `walk()`, `bulkwalk()`, `iter_walk()`, and
-`iter_bulkwalk()`, taking `(host, *targets, port=161, community=..., user=..., version=...)`.
+The pool takes the host first: `get`, `get_next`, and `get_bulk` then take one or more OID targets; walks take one root; `set` takes typed `(target, value)` pairs. Use **either** `community=...` (v2c by default, `version=1` for v1) **or** `user=...` for v3. See [pool settings](configuration.md#snmpclientpool-defaults-vs-per-request-settings).
 
 ---
 
@@ -195,7 +192,7 @@ transparently to GETNEXT loops:
 ## `V3Manager`
 
 Base install covers `noAuthNoPriv` and `authNoPriv`. Add
-`pip install "trishul-snmp[v3]"` for AES privacy/authPriv.
+`pip install "trishul-snmp[v3]"` for SNMPv3 privacy (authPriv).
 
 ```python
 from trishul_snmp import V3Manager, UsmUser, AuthProtocol, PrivProtocol
@@ -328,7 +325,7 @@ Each `VarBind` exposes:
 | `match` | Optional bundle lookup match |
 | `display_name` | Optional symbolic name derived from the bundle |
 | `display_value` | Rendered value string with optional bundle-aware formatting |
-| `enum_label` | Optional enum label when an INTEGER/BITS value matched the object's enum map |
+| `enum_label` | Optional label when an INTEGER value matches the object's enum map; BITS labels appear in `display_value` |
 | `units` | Optional UNITS clause declared by the owning object |
 
 The raw typed value is always preserved. Enrichment only affects the additional
@@ -501,7 +498,7 @@ payload varbind and does not change the header timestamp or returned value.
 ## `V3Notifier`
 
 Base install covers `noAuthNoPriv` and `authNoPriv`. Add
-`pip install "trishul-snmp[v3]"` for AES privacy/authPriv.
+`pip install "trishul-snmp[v3]"` for SNMPv3 privacy (authPriv).
 
 Constructor fields are identical to `V2cNotifier` except `community` is replaced by
 `user: UsmUser`, and SNMPv3 adds `context_name: bytes = b""` plus
@@ -564,7 +561,7 @@ Available methods and properties:
 | `local_address` | `SocketAddress \| None` | Bound local address once the listener is open |
 | `dropped` | `int` | Datagrams rejected by the listener after dequeue |
 | `drop_counts` | `Mapping[DropReason, int]` | Breakdown of `dropped` by reason |
-| `udp_queue_drops` | `int` | Datagrams discarded because the UDP receive queue was full |
+| `udp_queue_drops` | `int` | Datagrams discarded because the UDP receive queue was full (0.7.4 checkout only; not in published 0.7.3) |
 | `__aiter__()` | async iterator | Async iterator-first consumption model |
 
 Behavior:
@@ -579,10 +576,12 @@ Observability:
 
 - `dropped` and `drop_counts` count only datagrams the listener dequeued and then
   rejected during decoding or filtering
-- `udp_queue_drops` counts each datagram discarded by the full application-level
+- **Unreleased 0.7.4:** `udp_queue_drops` counts each datagram discarded by the full application-level
   UDP queue before decoding. These drops do not increment `dropped` or
   `drop_counts` or invoke `on_error`. The count persists across close and reopen
   of the same listener; it does not measure packet loss in the kernel or network.
+  Published 0.7.3 does not expose this listener property. Its `dropped` and
+  `drop_counts` still count listener rejections, not receive-queue overflow.
 - `DropReason` values: `UNDECODABLE_BER`, `WRONG_COMMUNITY`, `UNSUPPORTED_VERSION`,
   `WRONG_USER`, `NOT_NOTIFICATION`, `AUTHENTICATION_FAILED`, `ENGINE_BOOTS_REPLAY`,
   `OUTSIDE_TIME_WINDOW`, `DUPLICATE_SALT`
@@ -650,7 +649,7 @@ Convenience properties:
 
 Methods:
 
-- `to_dict()` — returns a JSON-safe `dict` containing all event fields, varbinds, and member bindings
+- `to_dict()` — returns a JSON-safe summary with `source_host` / `source_port` and display strings for varbind and member values. This is not the CLI JSON schema, which also exposes typed varbind values
 
 `NotificationMemberBinding` exposes:
 
@@ -696,12 +695,13 @@ listener = V3NotificationListener(
 
 `V3NotificationListener` shares the same async context-manager, iterator, and
 observability model as `V2cNotificationListener` (`dropped`, `drop_counts`,
-`udp_queue_drops`, `on_error`, and `clock`), but handles one configured USM user, replies to
+`on_error`, `clock`, and, in the unreleased 0.7.4 checkout, `udp_queue_drops`),
+but handles one configured USM user, replies to
 discovery probes for `V3Notifier.send_inform()`, and automatically acknowledges
 inbound informs with matching v3 RESPONSE messages.
 
 Base install covers `noAuthNoPriv` and `authNoPriv` listeners. Add
-`pip install "trishul-snmp[v3]"` for AES privacy/authPriv listeners.
+`pip install "trishul-snmp[v3]"` for SNMPv3 privacy (authPriv) listeners.
 
 ---
 
@@ -876,6 +876,4 @@ bundle = load_bundle("./mibs-json")
 source = InMemoryObjectSource.from_bundle(bundle, max_instances=2)
 ```
 
-This generates scalar `.0` instances and column instances `1..max_instances` for
-every accessible, non-obsolete object in the bundle, with syntax-appropriate
-default values (`Counter32Value(0)`, `OctetStringValue(b"")`, etc.).
+This generates scalar `.0` instances and column instances `1..max_instances` for scalars and columns only. Not-accessible and obsolete objects are skipped; deprecated objects are skipped unless `include_deprecated=True`. Recognized counter, gauge and TimeTicks syntaxes receive dynamic rules rather than fixed values. Other syntaxes receive defaults (for example, an empty octet string).

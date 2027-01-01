@@ -24,6 +24,7 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Post-merge benchmark supplement:** the [warm pool64 check](benchmarks-pool64-merged.md) used the merged 0.7.4 wheel for this one loopback case. The slowdown versus 0.7.2 recurred, but not at the same magnitude as in the prior full study. No runtime change or release is implied.
 - The [corrected installed-wheel comparison](benchmarks-0.7.4-corrected.md) compares 0.7.2, 0.7.3 and the unreleased candidate after the three compatibility fixes. It reports checked replies, cold MIB read costs and loopback regressions separately. The [December 29 comparison](benchmarks-0.7.4.md) measured an earlier candidate.
 - **Size-capped GETBULK replies (#75, #109):** The responder reuses encoded varbinds when fitting a reply to its byte limit. The live byte path no longer constructs an unused truncated message, and repeater preparation is bounded by the remaining varbind budget. Source callback order, validation of discarded rows, the ordered response prefix and wire bytes are preserved. See the [responder work study](benchmark-studies/responder-work.md).
 - **Request allocations (#107):** Standalone and pooled request expiry reuse callbacks; smaller private pooled pending records keep the correlation keys and validation state. The [allocation study](benchmark-studies/dispatch-expiry.md) measures resource use without claiming lower fleet latency.

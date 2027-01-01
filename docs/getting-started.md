@@ -31,6 +31,8 @@ pip install -e ".[dev,v3]"
 
 Requires Python `>=3.10`.
 
+Installing from the package index and installing a checkout are different. To try the merged **0.7.4 source** before publication, run `python -m pip install .` at the repository root and check `python -m trishul_snmp version`. No compiler is required for a numeric GET.
+
 ---
 
 ## Scope
@@ -60,6 +62,10 @@ via explicit `--snmp-version {1,2c,3}` selection (SNMPv1 covers `get`, `getnext`
 user/auth/priv inputs.
 
 ---
+
+## First request with no equipment
+
+Start with the [copy-and-run localhost demo](../README.md#1-zero-setup-local-loopback-demo-copy--run). It starts a read-only simulated SNMPv2c agent on an OS-assigned port, reads `sysDescr.0`, prints `trishul-sim`, and closes both endpoints. No MIB bundle, community configuration on a device, or privileged port is needed. The remote examples below assume you supply an agent you manage and its credentials.
 
 ## First numeric GET
 
@@ -110,7 +116,7 @@ asyncio.run(main())
 ## First SNMPv3 GET
 
 This authNoPriv example works with the base package. Install
-`pip install "trishul-snmp[v3]"` only if you also need AES privacy/authPriv.
+`pip install "trishul-snmp[v3]"` only if you also need SNMPv3 privacy (authPriv).
 
 ```python
 import asyncio
@@ -223,7 +229,7 @@ asyncio.run(main())
 ## First SNMPv3 inform send
 
 This authNoPriv example works with the base package. Install
-`pip install "trishul-snmp[v3]"` only if you also need AES privacy/authPriv.
+`pip install "trishul-snmp[v3]"` only if you also need SNMPv3 privacy (authPriv).
 
 ```python
 import asyncio
@@ -399,6 +405,7 @@ Responder simulation:
 
 ## Where Next
 
+- [Troubleshooting](troubleshooting.md) — narrow down an unexpected result before changing settings
 - [Python API](python-api.md) — primary package surface for manager, notifier, listener, responder, and bundle usage
 - [CLI Reference](cli.md) — thin wrapper for smoke testing, notifications, and offline decode
 - [Ecosystem and Compatibility](ecosystem.md) — `tsnmp`/`tsmi` split, supported inputs, and current pairing status

@@ -1,6 +1,6 @@
 # trishul-snmp — Architecture
 
-> **Last updated:** 2026-12-05
+> **Source baseline:** merged 0.7.4 checkout (not a release announcement).
 
 ---
 
@@ -16,16 +16,16 @@ symbolic translation and richer display.
 ┌──────────────────────────────────────────────────────────────────────────────┐
 │                             Python API / CLI                                 │
 │  V1Manager / V2cManager / V3Manager · V1Notifier / V2cNotifier / V3Notifier  │
-│  V2cNotificationListener / V3NotificationListener  ·  V2cResponder          │
-│  decode_notification()                                                       │
+│  V2cNotificationListener / V3NotificationListener  ·  V2cResponder           │
+│  SnmpClientPool · decode_notification()                                      │
 ├──────────────────────────────────────────────────────────────────────────────┤
 │ manager/      target normalization, request shaping, walk logic              │
 │ notify/       send, listen, and offline notification decode                  │
 │ responder/    read-only request handling and simulator sources               │
-│ security/     SecurityModel protocol · CommunityModel · UsmModel (v3 USM)   │
+│ security/     SecurityModel protocol · CommunityModel · UsmModel (v3 USM)    │
 │ session.py    shared UdpClient + Dispatcher + Lock + MibBundle               │
 │ transport/    UDP client/server, request matching, retries                   │
-│ wire/         BER / ASN.1 / SNMPv2c + SNMPv3 message + PDU codec            │
+│ wire/         BER / ASN.1 / SNMPv1, v2c and v3 message + PDU codec           │
 │ mib/          optional bundle loading, registry, rendering                   │
 └──────────────────────────────────────────────────────────────────────────────┘
 ```
@@ -45,43 +45,47 @@ trishul_snmp/
 ├── errors.py            ← exception hierarchy (incl. AuthenticationError, EngineRecoveryReportError)
 ├── types.py             ← public response and SNMP value models
 ├── session.py           ← shared UdpClient + Dispatcher + Lock + MibBundle + engine recovery
-│
+                                                                               │
 ├── security/
 │   ├── model.py         ← SecurityModel protocol (structural)
 │   ├── community.py     ← CommunityModel for SNMPv1 and SNMPv2c
 │   ├── usm_crypto.py    ← unified _AuthSpec table, HMAC auth, AES-CFB / 3DES-EDE ciphers
 │   ├── usm_keys.py      ← RFC 3414 / Blumenthal / Reeder KDFs + bounded LRU key cache
 │   └── usm.py           ← UsmModel, UsmUser, UsmLocalEngine, discovery & timeliness
-│
+                                                                               │
 ├── wire/
 │   ├── ber.py           ← BER primitives
 │   ├── asn1.py          ← ASN.1 value encoding/decoding helpers
 │   ├── message.py       ← SNMPv1 and SNMPv2c message encode/decode
 │   ├── v3message.py     ← SNMPv3 outer message + ScopedPDU + USM params codec
 │   └── pdu.py           ← PDU models (incl. SET, REPORT, v1 TRAP) and PDU encode/decode
-│
+                                                                               │
 ├── transport/
+│   ├── pool.py          ← shared IPv4/IPv6 transport, target resolution and pending pool requests
+│   ├── _timeout.py      ← request-expiry callback
 │   ├── udp.py           ← DatagramProtocol UdpClient and bounded-queue UdpServer
 │   └── dispatcher.py    ← request ids, multiplexed pending futures, timeout/retry
-│
+                                                                               │
 ├── manager/
+│   ├── pool.py          ← SnmpClientPool target operations and per-peer USM state
+│   ├── _v1_bulk.py      ← GETNEXT-based v1 bulk emulation shared with the pool
 │   ├── client.py        ← SnmpManager base · V1Manager · V2cManager · V3Manager (GET/NEXT/BULK/SET/walk)
 │   ├── operations.py    ← target normalization and response shaping
 │   └── walk.py          ← subtree walk stop rules, WalkError, and streaming iter_walk_subtree
-│
+                                                                               │
 ├── notify/
 │   ├── client.py        ← SnmpNotifier base · V1Notifier · V2cNotifier · V3Notifier
 │   ├── listener.py      ← V2c/V3 notification listener public receive APIs
 │   ├── v3.py            ← listener-side v3 decode/report/response helpers and replay guard
 │   ├── events.py        ← notification event model + live/offline decode (v1/v2c/v3)
 │   └── __init__.py      ← notification package export
-│
+                                                                               │
 ├── responder/
 │   ├── server.py        ← V2cResponder public API
 │   ├── sources.py       ← in-memory and callback-backed data sources
 │   ├── rules.py         ← simulation rules for dynamic OID values
 │   └── __init__.py      ← responder package export
-│
+                                                                               │
 ├── mib/
 │   ├── loader.py        ← bundle file/directory loading
 │   ├── bundle.py        ← public MibBundle abstraction
@@ -89,7 +93,7 @@ trishul_snmp/
 │   ├── registry.py      ← arc-trie OID lookup, symbol registry, cached reverse enum maps
 │   ├── models.py        ← normalized compiled-JSON records
 │   └── render.py        ← single-pass varbind enrichment, DISPLAY-HINT, BITS & enum rendering
-│
+                                                                               │
 └── cli/
     ├── main.py          ← argument parser and command handlers
     ├── args.py          ← argparse option builders and network/version validators
@@ -109,7 +113,7 @@ Pure protocol codec. Responsibilities:
 
 - BER primitives
 - ASN.1 value encoding/decoding
-- SNMPv2c and SNMPv3 message and PDU encode/decode
+- SNMPv1, SNMPv2c and SNMPv3 message and PDU encode/decode
 - SNMPv3 outer message framing, ScopedPDU, and USM security parameters codec (`v3message.py`)
 
 Non-responsibilities:
@@ -137,7 +141,8 @@ importable without the `[v3]` extra, and base install still covers `noAuthNoPriv
 
 Owns request/response transport behavior:
 
-- connected UDP client behavior for manager/notifier flows
+- Standalone managers/notifiers: one bound, **unconnected** UDP client for the resolved destination. A short-lived route probe uses `connect()`; the data socket uses `sendto()`. The dispatcher correlates received responses with pending requests.
+- Pooled managers: a shared unconnected IPv4 socket and an IPv6 socket opened on demand; pending requests from different targets share the family socket. Socket count does not bound request concurrency.
 - bound UDP server behavior for listener/responder flows
 - timeout and retry handling for request/response paths
 - request-id matching in dispatcher-managed flows
@@ -212,8 +217,8 @@ Owns command-line UX only:
 2. `normalize_targets()` parses the numeric OID.
 3. `build_request_varbinds()` creates NULL placeholder varbinds.
 4. `RequestDispatcher.send_pdu()` assigns a request id, encodes the SNMP message, and sends it over UDP.
-5. `UdpClient.receive()` waits for a matching response with timeout/retry handling.
-6. `decode_message()` decodes the response and `response_from_pdu()` builds the public `Response`.
+5. The live UDP datagram callback passes the reply to the dispatcher, which unwraps it with the selected security model and completes the matching pending request. A timed-out attempt follows the request's retry policy.
+6. `response_from_pdu()` builds the public `Response`.
 7. With no bundle loaded, enrichment is effectively pass-through.
 
 This flow is shown with `V2cManager`. `V3Manager` follows the same request path after
@@ -229,8 +234,8 @@ This flow is shown with `V2cManager`. `V3Manager` follows the same request path 
 ### 4.3 Walk / bulkwalk
 
 1. `walk()` resolves the root once at the API boundary.
-2. `walk_subtree()` iterates via GETNEXT or GETBULK.
-3. Walk stops when the response leaves the subtree, repeats or decreases OIDs, or returns `endOfMibView`.
+2. `iter_walk_subtree()` iterates via GETNEXT or GETBULK.
+3. A duplicate at the cursor is skipped, not an immediate stop. An empty or non-progressing reply, a backward OID, leaving the subtree, or an end marker terminates the walk.
 4. The final result is a tuple of `VarBind` objects, optionally enriched by the bundle.
 
 ### 4.4 Offline translation
@@ -260,10 +265,10 @@ This flow is shown with `V2cManager`. `V3Manager` follows the same request path 
 
 ### 4.7 Offline trap/inform decode
 
-1. Caller invokes `decode_notification(raw_bytes, bundle=...)` for v2c or `decode_notification(raw_bytes, bundle=..., user=...)` for strict v3 USM decode.
-2. The function routes through the v2c or v3 codec path based on whether `user` was supplied.
+1. Omit `user` in `decode_notification(raw_bytes, bundle=...)` for v1/v2c community messages. Supply `user=UsmUser(...)` for strict v3 USM decode.
+2. The community path reads the wire version: v1 Trap-PDUs carry their own enterprise, trap code and timestamp; v2c traps and informs carry notification metadata in varbinds.
 3. The low-level decode builds the public `NotificationEvent`.
-4. If a bundle is loaded, `snmpTrapOID.0` is reverse-looked-up into `notification_name` and declared `member_bindings`.
+4. An optional bundle resolves the notification OID and declared member bindings. The OID comes from the v1 Trap-PDU header or the v2c/v3 `snmpTrapOID.0` value.
 5. No UDP transport or dispatcher code is involved.
 
 ### 4.8 Read-only responder flow
@@ -272,7 +277,8 @@ This flow is shown with `V2cManager`. `V3Manager` follows the same request path 
 2. `UdpServer` binds the requested host and port.
 3. The responder receives inbound SNMPv2c messages and filters by community.
 4. `GET`, `GET_NEXT`, and `GET_BULK` are answered from the configured source using lexicographic OID ordering.
-5. Missing exact objects become `noSuchObject`; next/bulk exhaustion becomes `endOfMibView`.
+5. A known object with a missing instance yields `noSuchInstance`; an unknown object yields `noSuchObject`. Next/bulk exhaustion yields `endOfMibView`. SET is rejected, not applied.
+   The built-in responder accepts **SNMPv2c only**; v1 and v3 support in the manager is independent of responder support.
 6. The responder sends a matching `RESPONSE` PDU back to the request source address.
 
 ---
