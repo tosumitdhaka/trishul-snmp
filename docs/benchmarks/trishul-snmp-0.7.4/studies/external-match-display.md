@@ -20,7 +20,7 @@ the manifest. In the empty-index case both define scalar `state` at O; in
 the misc-index case a third module has an unrelated unique OID. In the
 indexed case only A defines the scalar at O, also indexed. The index lists
 every unique OID and omits duplicates. All matches are obtained from a
-separate eager registry. The [16 public regression cases](../../tests/test_external_match_display.py)
+separate eager registry. The [16 public regression cases](../../../../tests/test_external_match_display.py)
 also cover retry after a parse failure, order, a preloaded scalar competing
 with an explicit canonical hint, repeated display and a single-arc root.
 
@@ -112,11 +112,11 @@ a wrong answer is not a faster implementation of that operation.
 | X (0.7.4) | `112c9fe380252a56cabf99174c6b88dda9886b25` | `0fb1598e664c4e8c7e332012c3a5420cb4586c9367896dca5bb8d46ddac4d36c` |
 | Y (0.7.4) | `3a9d5371b6038cf8efcb22ba63f393a46fb3a237` | `9a5c615261640bc7747de27b88be4a0065e745e34fd9c3c6126bd7d4829bef26` |
 
-Use the [quartet runner](../benchmark-quartet.md) and this
+Use the [quartet runner](../quartet-replay.md) and this
 [frozen probe and untimed read census](external-match/probe.py.txt);
 no devices, sockets or downloaded MIBs are required. For each placement set
 `--samples 12`, `--cpu 4` or `--cpu 6`, and `--probe
-docs/benchmark-studies/external-match/probe.py.txt`; supply the A/B published
+docs/benchmarks/trishul-snmp-0.7.4/studies/external-match/probe.py.txt`; supply the A/B published
 wheels and the full X/Y **commit IDs** above to `--x` and `--y`.
 Replay the saved raw result with the same probe. The read census is a
 separate `census()` invocation with each installed package, not part of the timer.

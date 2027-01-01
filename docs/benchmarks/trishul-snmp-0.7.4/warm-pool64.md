@@ -1,6 +1,6 @@
 # Post-merge check: one warm pool, 64 loopback endpoints
 
-**January 1, 2027.** Polling the same 64 endpoints with a reused pool took **6.6% and 9.6% longer than 0.7.2** in the two CPU placements (paired median wall time per batch). The [prior full candidate study](benchmarks-0.7.4-corrected.md#why-the-apparent-warm-64-slowdown-changed-versus-114) found **35.9% and 29.8% longer**. The adverse direction recurred; its size did not. Versus 0.7.3 the merged checkout took **1.1% and 4.9% less** wall time. This retest adds one result, not a rerun of the other workloads or evidence of real-fleet performance.
+**January 1, 2027.** Polling the same 64 endpoints with a reused pool took **6.6% and 9.6% longer than 0.7.2** in the two CPU placements (paired median wall time per batch). The [prior full candidate study](corrected-comparison.md#why-the-apparent-warm-64-slowdown-changed-versus-114) found **35.9% and 29.8% longer**. The adverse direction recurred; its size did not. Versus 0.7.3 the merged checkout took **1.1% and 4.9% less** wall time. This retest adds one result, not a rerun of the other workloads or evidence of real-fleet performance.
 
 ## Measured builds
 
@@ -37,4 +37,4 @@ C/A wall p50 was higher in 11/12 matched blocks, B/A in 12/12, and C/B lower in 
 - The short idle calibration saw at most 0.331% steal. During release workers, client steal ranged **4.65–18.69%** and **3.90–16.82%**; fixture steal ranged **0–8.26%** and **1.04–11.96%**. CPU quota counters were unavailable. Neither a quiet host nor an independent physical host was established.
 - The published A/B wheels did not change, yet their paired wall medians (B/A) shifted from **1.311/1.396** in the full study to **1.0879/1.1314** here. A single-case schedule is not a rotated full matrix. Do not pool the studies, attribute the shift to a particular fix, or infer equivalence to 0.7.3.
 
-The earlier [three-wheel collection and replay guide](benchmark-release-replay.md) describes a full-matrix runner. Running it unmodified does **not** reproduce this single-case schedule. This page publishes aggregate results and the method, not individual timing samples or a standalone retest wrapper.
+The earlier [three-wheel collection and replay guide](three-wheel-replay.md) describes a full-matrix runner. Running it unmodified does **not** reproduce this single-case schedule. This page publishes aggregate results and the method, not individual timing samples or a standalone retest wrapper.

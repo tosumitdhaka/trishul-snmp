@@ -7,9 +7,9 @@ they were corrected before this new measurement. This report supersedes
 the earlier candidate's performance report for current release decisions,
 but leaves [the exact prior #114 report](https://github.com/tosumitdhaka/trishul-snmp/blob/efdf42406215b02e1a5f3b827e9d75e77866c64d/docs/benchmarks-0.7.4-final.md)
 and its original raw evidence unchanged. That report measured G1, not the
-corrected G. The [December 29 study](benchmarks-0.7.4.md), the
-[da9eae3 replay](benchmark-release-replay.md), and the
-[historical fleet comparisons](benchmarks.md#historical-fleet-comparisons)
+corrected G. The [December 29 study](december-29-comparison.md), the
+[da9eae3 replay](three-wheel-replay.md), and the
+[historical fleet comparisons](../trishul-snmp-0.7.2/cross-library.md#historical-fleet-comparisons)
 also retain their original identities and are not pooled into these results.
 
 ## Corrected full-study results and limitations
@@ -203,9 +203,9 @@ canonical verification; do not attribute its aggregate timing to one correction.
 
 | Correction | Required behavior and cost |
 |---|---|
-| F1: [Tuple-subclass varbind encoding](benchmark-studies/varbind-tuple-compatibility.md) | The empty-list shortcut now checks the exact built-in tuple type. Iterating a tuple subtype must not call its independent truth or length hook: the old snapshot lost rows or raised. Both published releases and corrected builds retain the bytes. Normal 0/1/25-row Y/X wall p50 1.015/1.017/0.989 and 1.011/1.010/1.002 in the independent child placements; the small empty/single-row cost lies within study controls, not a proof of no cost. No unequal-output subclass timing. |
-| F2: [External-match display](benchmark-studies/external-match-display.md) | A structural scalar-instance match passed from another bundle must select the canonical scalar parent without needing a warming query. If unindexed, verify remaining files even when a competing scalar owner was preloaded. A valid indexed scalar reads only its owner; a single-arc root has no scalar parent and needs no reads. Empty-index first display opens 2 modules and nonempty index omitting the parent opens 3 on a fresh corrected bundle (0 opening reads, 0 settled repeats); preloading a competing owner reduces remaining reads to 1 or 2. Earlier wrong display outputs are not equal work and were not timed; eager open in published A/B empty-index fixture is a different contract. Comparable wall Y/X p50 stayed within controls; one CPU p50 settled-symbol exception 1.031x vs 1.022x in placement 1 was not repeated (1.021x vs 1.314x) and indexed-symbol p95 moved adversely in both. #51 remains open: this is verification, not a zero-read negative guarantee or all-case speedup. |
-| F3: [Rollback ordered walk bounds](benchmark-studies/walk-bounds.md) | **Original isolated #111 win is not shipped.** Valid public custom security/model response OID tuple subtypes can support strict ordering/equality without non-strict comparisons even when the request root contains plain ints. The upper-bound prototype raised TypeError on real loopback GETNEXT and GETBULK walks; reverting restores prefix test, strict <, and equality check. The corrected traversal costs 1.229x/1.211x BULK25 and 1.139x/1.139x NEXT CPU p50 relative to the still-optimized prior build in two isolated matched studies. Both corrected / published A and B median CPU p50 ratios were within 3.3% of 1.0, not proof of equivalence or an end-to-end speed claim. Existing focused walk tests remain. |
+| F1: [Tuple-subclass varbind encoding](studies/varbind-tuple-compatibility.md) | The empty-list shortcut now checks the exact built-in tuple type. Iterating a tuple subtype must not call its independent truth or length hook: the old snapshot lost rows or raised. Both published releases and corrected builds retain the bytes. Normal 0/1/25-row Y/X wall p50 1.015/1.017/0.989 and 1.011/1.010/1.002 in the independent child placements; the small empty/single-row cost lies within study controls, not a proof of no cost. No unequal-output subclass timing. |
+| F2: [External-match display](studies/external-match-display.md) | A structural scalar-instance match passed from another bundle must select the canonical scalar parent without needing a warming query. If unindexed, verify remaining files even when a competing scalar owner was preloaded. A valid indexed scalar reads only its owner; a single-arc root has no scalar parent and needs no reads. Empty-index first display opens 2 modules and nonempty index omitting the parent opens 3 on a fresh corrected bundle (0 opening reads, 0 settled repeats); preloading a competing owner reduces remaining reads to 1 or 2. Earlier wrong display outputs are not equal work and were not timed; eager open in published A/B empty-index fixture is a different contract. Comparable wall Y/X p50 stayed within controls; one CPU p50 settled-symbol exception 1.031x vs 1.022x in placement 1 was not repeated (1.021x vs 1.314x) and indexed-symbol p95 moved adversely in both. #51 remains open: this is verification, not a zero-read negative guarantee or all-case speedup. |
+| F3: [Rollback ordered walk bounds](studies/walk-bounds.md) | **Original isolated #111 win is not shipped.** Valid public custom security/model response OID tuple subtypes can support strict ordering/equality without non-strict comparisons even when the request root contains plain ints. The upper-bound prototype raised TypeError on real loopback GETNEXT and GETBULK walks; reverting restores prefix test, strict <, and equality check. The corrected traversal costs 1.229x/1.211x BULK25 and 1.139x/1.139x NEXT CPU p50 relative to the still-optimized prior build in two isolated matched studies. Both corrected / published A and B median CPU p50 ratios were within 3.3% of 1.0, not proof of equivalence or an end-to-end speed claim. Existing focused walk tests remain. |
 
 The complete corrected aggregate matrix below is a different measured package,
 with corrected G/G0/A/B comparisons. It cannot assess separate compatibility
@@ -220,16 +220,16 @@ not become a shipped improvement when a prototype is rejected or reverted.
 | Area | Corrected release decision |
 |---|---|
 | Failure cleanup and release safety | Keep pooled request ID cleanup on local construction failure, retirement of stale socket callbacks, distinct normal/coverage pytest passes, private diagnostics, native Windows regressions and nonpublishing PR package gate. |
-| [Community encode](benchmark-studies/community-encode.md) | Keep fewer body and OID payload constructions, with the F1 exact built-in tuple guard protecting subtype iteration. |
-| [Request expiry](benchmark-studies/dispatch-expiry.md) | Keep shared callbacks and removal of unread duplicated private slots; resource reductions, not fewer timers/futures/wakeups. |
-| [Community decode](benchmark-studies/community-decode.md) | Keep redundant community-only peek removal, immutable all-seven-bit OID path and bounded immutable VarBindList offsets. Mixed-model validation and fallback remain; isolated short-25 decode improved, not general transport. |
-| [Responder work](benchmark-studies/responder-work.md) | Keep the bytes-only capped path and reachable repeater state bound. Reject bounded prefix-buffer extra normal-path work and a periodic yield that changes a stateful callback's response. |
-| [Walk bounds](benchmark-studies/walk-bounds.md) | Revert #111's measured optimization (F3), keeping original observable ordering/prefix semantics for custom-model response types. Its original speedup must not be counted as shipped. |
-| [Notification work](benchmark-studies/notification-work.md) | Keep constant reserved OIDs and earliest-unused payload cursor. Reject early queue-overflow shortcut despite saturation saving because the normal accepted path was repeatedly more expensive. Preserve valid V1 notification behavior and strict IPv4 validation. |
-| [Pool fan-out](benchmark-studies/pool-fanout.md) | Reject canonical-peer reuse and same-OID preparation under full guards; reject numeric resolution cap with repeated above-cap rescan penalty. Do not imply no regression or that these prototypes were shipped. |
-| [Standalone lifecycle](benchmark-studies/standalone-lifecycle.md) | Reject literal resolver and early route ordering for compatibility; classification fast path does not pass normal-public-path performance guard. |
-| [Responder table](benchmark-studies/responder-table.md) | Reject warm append and bisect deletion for numeric subclass semantics, parent-presence index for memory cost, and cursor for compatibility/weak measured benefit. |
-| [Lazy MIB](benchmark-studies/lazy-mib-trie.md) | Reject deferred reverse trie for large-catalog first-use guard. No complete immutable catalog proof. F2 strengthens external-match parent verification; #51 remains open. |
+| [Community encode](studies/community-encode.md) | Keep fewer body and OID payload constructions, with the F1 exact built-in tuple guard protecting subtype iteration. |
+| [Request expiry](studies/dispatch-expiry.md) | Keep shared callbacks and removal of unread duplicated private slots; resource reductions, not fewer timers/futures/wakeups. |
+| [Community decode](studies/community-decode.md) | Keep redundant community-only peek removal, immutable all-seven-bit OID path and bounded immutable VarBindList offsets. Mixed-model validation and fallback remain; isolated short-25 decode improved, not general transport. |
+| [Responder work](studies/responder-work.md) | Keep the bytes-only capped path and reachable repeater state bound. Reject bounded prefix-buffer extra normal-path work and a periodic yield that changes a stateful callback's response. |
+| [Walk bounds](studies/walk-bounds.md) | Revert #111's measured optimization (F3), keeping original observable ordering/prefix semantics for custom-model response types. Its original speedup must not be counted as shipped. |
+| [Notification work](studies/notification-work.md) | Keep constant reserved OIDs and earliest-unused payload cursor. Reject early queue-overflow shortcut despite saturation saving because the normal accepted path was repeatedly more expensive. Preserve valid V1 notification behavior and strict IPv4 validation. |
+| [Pool fan-out](studies/pool-fanout.md) | Reject canonical-peer reuse and same-OID preparation under full guards; reject numeric resolution cap with repeated above-cap rescan penalty. Do not imply no regression or that these prototypes were shipped. |
+| [Standalone lifecycle](studies/standalone-lifecycle.md) | Reject literal resolver and early route ordering for compatibility; classification fast path does not pass normal-public-path performance guard. |
+| [Responder table](studies/responder-table.md) | Reject warm append and bisect deletion for numeric subclass semantics, parent-presence index for memory cost, and cursor for compatibility/weak measured benefit. |
+| [Lazy MIB](studies/lazy-mib-trie.md) | Reject deferred reverse trie for large-catalog first-use guard. No complete immutable catalog proof. F2 strengthens external-match parent verification; #51 remains open. |
 
 All listed timing studies are synthetic and local; the full corrected benchmark
 does not time every optimization-specific fixture or guarantee general tail
@@ -277,7 +277,7 @@ occurs twice in each triplet position. Every sample checks complete expected
 ordered typed results, builder byte identity on comparable cases, or the
 expected MIB result. Unequal integer packing is intentionally untimed.
 
-The five separate four-wheel probes are the [same frozen source snapshots](benchmark-studies/final-probes/)
+The five separate four-wheel probes are the [same frozen source snapshots](studies/final-probes/)
 as the earlier study. Four A/A and four X/X pairs bracket eight balanced
 four-wheel blocks per probe. Pin CPU 4, then CPU 6, reversing probe order in
 the second placement. Per measured worker: pool (16 cases), standalone (4)
@@ -308,11 +308,11 @@ were different older comparison runs and are not reproduced here.
 
 ## Reproduce or replay
 
-Use the [three-release collector/replay guide](benchmark-release-replay.md)
+Use the [three-release collector/replay guide](three-wheel-replay.md)
 with the corrected G checkout replacing the historical C source. Use the
-[four-wheel guide](benchmark-quartet.md) with A/B actual published wheels,
+[four-wheel guide](quartet-replay.md) with A/B actual published wheels,
 X=6f0e59bdebe35f13de05bd8677ca0b6484ffb721 and corrected G for Y. The
-[earlier study's exact plain-source probes](benchmark-studies/final-probes/)
+[earlier study's exact plain-source probes](studies/final-probes/)
 are retained unchanged. Use 50 samples for pool, standalone and MIB or 100
 for responder and V1 trap; perform both placements and reverse probe order.
 A new checkout's commit hash may differ if using the equivalent hosted tree;
@@ -324,11 +324,11 @@ method inspectable without committing raw samples.
 
 | Probe | Exact source SHA-256 | Samples per timed worker/case |
 |---|---|---:|
-| [mib](benchmark-studies/final-probes/mib.py.txt) | `e0d9031d52fb5d79f413d9a5c9bd5ca068eddd3c47ac991058914df33f477be3` | 50 |
-| [pool](benchmark-studies/final-probes/pool.py.txt) | `0e3555524d1c370ee0b5aa4f142ae154ba83bfd977e13973a60f31651fd949c3` | 50 |
-| [responder](benchmark-studies/final-probes/responder.py.txt) | `f11b26056da5444d81a4c48badc2eb56d39bad3ad412d5f1cdf85e5ba886f020` | 100 |
-| [standalone](benchmark-studies/final-probes/standalone.py.txt) | `9a862dfb7ca7aa61527767e653e0b1c7211fbdd01fb5f187f7e28ae464e1026a` | 50 |
-| [v1trap](benchmark-studies/final-probes/v1trap.py.txt) | `d3efe8561406475c1342c1d9a8c05e81c04acbcf8b8533e395d535f2ba7e603d` | 100 |
+| [mib](studies/final-probes/mib.py.txt) | `e0d9031d52fb5d79f413d9a5c9bd5ca068eddd3c47ac991058914df33f477be3` | 50 |
+| [pool](studies/final-probes/pool.py.txt) | `0e3555524d1c370ee0b5aa4f142ae154ba83bfd977e13973a60f31651fd949c3` | 50 |
+| [responder](studies/final-probes/responder.py.txt) | `f11b26056da5444d81a4c48badc2eb56d39bad3ad412d5f1cdf85e5ba886f020` | 100 |
+| [standalone](studies/final-probes/standalone.py.txt) | `9a862dfb7ca7aa61527767e653e0b1c7211fbdd01fb5f187f7e28ae464e1026a` | 50 |
+| [v1trap](studies/final-probes/v1trap.py.txt) | `d3efe8561406475c1342c1d9a8c05e81c04acbcf8b8533e395d535f2ba7e603d` | 100 |
 
 Exact driver digests: `benchmark_quartet.py` SHA-256 `aca1062c2df721a504292d3730ce8fb8a503f60b54945b37d65dd7835e7c33d4`, `benchmark_release_pair.py` SHA-256 `01fb726ff0e4ce290a10b55bfbbee1fcbdeeae0e6e09b271c52780bce5b58d58`, `replay_release_study.py` SHA-256 `56a9b2d2789758ab8a920ac099aa6f9c6db26c57c5900dcb8d29c921297c05b4`.
 

@@ -1,19 +1,23 @@
 # Python SNMP 0.7.4: what the localhost benchmarks measured
 
-On the eight warm SNMPv2c manager workloads, the **unreleased** Trishul 0.7.4 wheel had lower median wall time than both PySNMP 7.1.38 asyncio APIs on both CPU placements. That did not carry over to every cold start or tail, or make it faster than its own previous releases. For example, a reused 64-endpoint pool remained slower than Trishul 0.7.2 in three separate studies.
+On the eight warm SNMPv2c manager workloads, the measured **pre-release** Trishul 0.7.4 wheel (same runtime code as published 0.7.4) had lower median wall time than both PySNMP 7.1.38 asyncio APIs on both CPU placements. The published distribution itself was not retimed. That did not carry over to every cold start or tail, or make it faster than its own previous releases. For example, a reused 64-endpoint pool remained slower than Trishul 0.7.2 in three separate studies.
 
-The [evidence and replay guide](benchmarks-0.7.4-evidence.md) identifies the measured wheels, immutable harness sources, reports and raw-data boundaries. These are existing measurements, not new timings from a documentation build. All restricted cross-library tests used synthetic data on one shared Linux VM. Each measured process had one logical CPU and a 1 GiB **address-space** limit, not a dedicated core or physical RAM reservation.
+The [full release benchmark matrix](README.md) links every workload family and the historical ten-case six-participant grid. The [evidence and replay guide](evidence-and-replay.md) identifies the measured wheels, immutable harness sources, reports and raw-data boundaries. These are existing measurements, not new timings from a documentation build. All restricted cross-library tests used synthetic data on one shared Linux VM. Each measured process had one logical CPU and a 1 GiB **address-space** limit, not a dedicated core or physical RAM reservation.
 
 ## Manager and traversal
 
-**T** = Python Trishul 0.7.4; **D** = PySNMP 7.1.38 dispatcher; **E** = PySNMP 7.1.38 full engine. D and E are two public paths of one wheel. Both use v2c on the wire here. Each cell below gives wall p50 in milliseconds for CPU placement 1 / 2, per completed operation or **whole** batch. The [baseline report][baseline] has all eight rows, paired ratios, CPU, tails and same-build controls.
+**T** = Python Trishul 0.7.4; **D** = PySNMP 7.1.38 dispatcher; **E** = PySNMP 7.1.38 full engine. D and E are two public paths of one wheel. Both use v2c on the wire here. Each cell below gives wall p50 in milliseconds for CPU placement 1 / 2, per completed operation or **whole** batch. D/T and E/T are medians of matched-block wall-time ratios (dispatcher or engine divided by T), not quotients of the displayed medians; above 1 means T took less time. The [baseline report][baseline] has the complete CPU, tails and same-build controls.
 
-| Baseline operation | T | D | E |
-|---|---:|---:|---:|
-| One numeric GET | 0.405 / 0.683 | 1.279 / 1.530 | 1.409 / 1.476 |
-| GETBULK, 25 bindings | 0.770 / 0.866 | 5.002 / 4.789 | 5.357 / 5.093 |
-| Reused pool, 64 endpoints | 11.236 / 14.044 | 58.940 / 62.635 | 89.002 / 73.375 |
-| GETNEXT walk, 200 bindings | 61.958 / 80.105 | 307.630 / 357.227 | 438.564 / 394.359 |
+| Baseline operation | T ms | D ms | E ms | D/T × | E/T × |
+|---|---:|---:|---:|---:|---:|
+| One numeric GET | 0.405 / 0.683 | 1.279 / 1.530 | 1.409 / 1.476 | 2.92 / 2.22 | 2.68 / 2.07 |
+| GET, 10 bindings in one PDU | 0.746 / 0.623 | 3.131 / 4.011 | 3.267 / 3.407 | 4.43 / 4.71 | 4.45 / 4.62 |
+| 16 concurrent GETs, one endpoint | 2.612 / 3.489 | 15.387 / 15.774 | 20.655 / 18.423 | 5.89 / 4.33 | 8.11 / 5.82 |
+| Reused pool, 16 endpoints | 2.965 / 3.358 | 16.565 / 15.492 | 20.097 / 20.711 | 4.79 / 4.52 | 6.84 / 5.39 |
+| Reused pool, 64 endpoints | 11.236 / 14.044 | 58.940 / 62.635 | 89.002 / 73.375 | 5.32 / 4.77 | 7.98 / 5.08 |
+| GETBULK, 25 bindings | 0.770 / 0.866 | 5.002 / 4.789 | 5.357 / 5.093 | 6.54 / 4.86 | 6.48 / 5.16 |
+| GETNEXT walk, 200 bindings | 61.958 / 80.105 | 307.630 / 357.227 | 438.564 / 394.359 | 4.80 / 3.54 | 6.91 / 4.90 |
+| BULKWALK, 200 bindings | 8.480 / 8.761 | 52.133 / 52.293 | 66.701 / 61.588 | 6.70 / 5.48 | 7.89 / 6.81 |
 
 Across 60 workers the fixture checked 396,060 timed exchanges and 687,420 delivered bindings. T won only 9/12 paired GET1 wall-p95 comparisons against each PySNMP path. Cold import through first GET favored T over D in only 4/6 and 3/6 blocks. Do not turn batch medians into a sustained fleet rate.
 
@@ -24,7 +28,7 @@ Across 60 workers the fixture checked 396,060 timed exchanges and 687,420 delive
 
 These are **three separate schedules**, not different estimates from one experiment. Entries are paired median wall-time ratios for whole warm64 batches, placement 1 / 2. Above 1 means the numerator took longer. The cross-library baseline above is a fourth, different fixture.
 
-| Comparison | 0.7.3 / 0.7.2 | Unreleased 0.7.4 / 0.7.2 | Unreleased 0.7.4 / 0.7.3 |
+| Comparison | 0.7.3 / 0.7.2 | Pre-release 0.7.4 / 0.7.2 | Pre-release 0.7.4 / 0.7.3 |
 |---|---:|---:|---:|
 | [Original full study][original], before compatibility fixes (superseded) | 1.166 / 1.125 | 1.089 / 1.089 | 0.925 / 0.942 |
 | [Corrected full study][corrected] | 1.311 / 1.396 | 1.359 / 1.298 | 0.981 / 0.959 |

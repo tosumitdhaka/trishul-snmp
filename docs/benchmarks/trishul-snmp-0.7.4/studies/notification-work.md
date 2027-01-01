@@ -231,10 +231,10 @@ verified by the H1 runner and local exact trial commits:
 python scripts/benchmark_quartet.py run \
   --repo REPO --x X_FULL_SHA --y Y_FULL_SHA \
   --a-wheel WHEEL_072 --b-wheel WHEEL_073 --cpu 0 --samples 400 \
-  --probe docs/benchmark-studies/notification-work/probe-events.py.txt \
+  --probe docs/benchmarks/trishul-snmp-0.7.4/studies/notification-work/probe-events.py.txt \
   --out notification-repeat.raw.json > notification-repeat.summary.json
 python scripts/benchmark_quartet.py replay notification-repeat.raw.json \
-  --probe docs/benchmark-studies/notification-work/probe-events.py.txt
+  --probe docs/benchmarks/trishul-snmp-0.7.4/studies/notification-work/probe-events.py.txt
 ```
 
 Use the queue snapshot with 600 samples/launch for Q and the final V1

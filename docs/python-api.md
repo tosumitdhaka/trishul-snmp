@@ -302,7 +302,7 @@ Use `load_bundle(path, lazy=True)` to defer reading module files in a directory
 with both sidecars. Qualified names, imported types and filtered queries use
 the module names in the files. A stale manifest label or an unknown module
 can require scanning the remaining files. See [bundle discovery](bundles.md#directory-discovery-rules)
-for the lookup rules and [file-read counts for the corrected candidate](benchmarks-0.7.4-corrected.md#corrected-full-study-results-and-limitations).
+for the lookup rules and [file-read counts for the corrected candidate](benchmarks/trishul-snmp-0.7.4/corrected-comparison.md#corrected-full-study-results-and-limitations).
 
 ```python
 from trishul_snmp import load_bundle

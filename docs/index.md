@@ -41,11 +41,11 @@ fleet polling, symbolic enrichment, notifications, simulator and CLI examples.
 
 ## Evidence
 
-- [Benchmarks](benchmarks.md) — measured comparison hub, including historical cross-library and responder studies.
-  - [0.7.4 and PySNMP 7.1.38](benchmarks-0.7.4-pysnmp.md): localhost results and limits, with the [original harness and replay guide](benchmarks-0.7.4-evidence.md).
-  - [Corrected full 0.7.4 comparison](benchmarks-0.7.4-corrected.md) — three-release, two-placement plus quartet evidence.
-  - [Post-merge warm pool64 retest](benchmarks-pool64-merged.md) — the narrower, later check of one loopback workload.
-  - [Three-wheel replay guide](benchmark-release-replay.md) and [quartet guide](benchmark-quartet.md) — reproduction methods; dates, exact input identities and scope remain separate.
+- [Benchmarks](benchmarks/README.md) — measured comparison hub, including historical cross-library and responder studies.
+  - [0.7.4 and PySNMP 7.1.38](benchmarks/trishul-snmp-0.7.4/cross-library.md): localhost results and limits, with the [original harness and replay guide](benchmarks/trishul-snmp-0.7.4/evidence-and-replay.md).
+  - [Corrected full 0.7.4 comparison](benchmarks/trishul-snmp-0.7.4/corrected-comparison.md) — three-release, two-placement plus quartet evidence.
+  - [Post-merge warm pool64 retest](benchmarks/trishul-snmp-0.7.4/warm-pool64.md) — the narrower, later check of one loopback workload.
+  - [Three-wheel replay guide](benchmarks/trishul-snmp-0.7.4/three-wheel-replay.md) and [quartet guide](benchmarks/trishul-snmp-0.7.4/quartet-replay.md) — reproduction methods; dates, exact input identities and scope remain separate.
 
 The old candidate measurements and specific optimization studies remain linked from the benchmark hub and full report. They are evidence for their own measured snapshots, not current guarantees.
 

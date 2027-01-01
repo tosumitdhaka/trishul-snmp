@@ -176,7 +176,7 @@ median X/X drift; non-target guard was no material tail regression (ratio
 acceptable. Comparator counterexamples override numeric results.
 
 The consolidated, formatted fixture reproducer is
-[`scripts/probes/responder_table.py`](../../scripts/probes/responder_table.py).
+[`scripts/probes/responder_table.py`](../../../../scripts/probes/responder_table.py).
 Copy it locally and set STUDY to warm, cold, duplicate, delete, or cursor,
 then run the same installed-wheel quartet harness with an exact base and
 candidate, the authenticated A/B wheels and the sample counts below.

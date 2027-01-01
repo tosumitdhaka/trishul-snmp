@@ -74,19 +74,19 @@ Next, run a [walk](https://github.com/tosumitdhaka/trishul-snmp/blob/main/docs/g
 
 ### 2. Fleet Polling with Shared Sockets (`SnmpClientPool`)
 
-[Poll multiple targets](https://github.com/tosumitdhaka/trishul-snmp/blob/29e1d5ba7f358d71d3726ad1cd4a951faaacb93b/docs/getting-started.md#fleet-polling) in one async pool with one shared IPv4 socket and an optional IPv6 socket.
+[Poll multiple targets](https://github.com/tosumitdhaka/trishul-snmp/blob/v0.7.4/docs/getting-started.md#fleet-polling) in one async pool with one shared IPv4 socket and an optional IPv6 socket.
 
 ### 3. SNMPv3 USM (`authPriv`) & Lazy Compiled-JSON MIB Enrichment
 
-[Use v3 privacy with a compiled bundle](https://github.com/tosumitdhaka/trishul-snmp/blob/29e1d5ba7f358d71d3726ad1cd4a951faaacb93b/docs/getting-started.md#snmpv3-with-privacy-and-symbolic-oids). Numeric queries do not require a bundle.
+[Use v3 privacy with a compiled bundle](https://github.com/tosumitdhaka/trishul-snmp/blob/v0.7.4/docs/getting-started.md#snmpv3-with-privacy-and-symbolic-oids). Numeric queries do not require a bundle.
 
 ### 4. Dynamic Agent Simulator (`V2cResponder`)
 
-[Run a local simulator with dynamic counters](https://github.com/tosumitdhaka/trishul-snmp/blob/29e1d5ba7f358d71d3726ad1cd4a951faaacb93b/docs/getting-started.md#first-read-only-responder); it accepts only SNMPv2c and is read-only over SNMP.
+[Run a local simulator with dynamic counters](https://github.com/tosumitdhaka/trishul-snmp/blob/v0.7.4/docs/getting-started.md#first-read-only-responder); it accepts only SNMPv2c and is read-only over SNMP.
 
 ### 5. Built-In CLI (`tsnmp` / `trishul-snmp`)
 
-Use [the CLI examples](https://github.com/tosumitdhaka/trishul-snmp/blob/29e1d5ba7f358d71d3726ad1cd4a951faaacb93b/docs/getting-started.md#command-line-examples) or run `trishul-snmp --help` for available commands.
+Use [the CLI examples](https://github.com/tosumitdhaka/trishul-snmp/blob/v0.7.4/docs/getting-started.md#command-line-examples) or run `trishul-snmp --help` for available commands.
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/tosumitdhaka/trishul-snmp/main/docs/media/trishul-snmp-python-port-traffic.gif" alt="Python SNMP demo: identify a simulated switch, read its port counters twice, and find the busiest port." width="896">
@@ -115,34 +115,36 @@ See [Python API](https://github.com/tosumitdhaka/trishul-snmp/blob/main/docs/pyt
 
 ## Performance & Benchmarks
 
-See the [Trishul 0.7.4 / PySNMP 7.1.38 comparison](https://github.com/tosumitdhaka/trishul-snmp/blob/d240791f9f1136e990e2fbe6af499caff98c410d/docs/benchmarks-0.7.4-pysnmp.md) and [original harness and replay instructions](https://github.com/tosumitdhaka/trishul-snmp/blob/d240791f9f1136e990e2fbe6af499caff98c410d/docs/benchmarks-0.7.4-evidence.md). Eight warm SNMPv2c manager workloads favored Trishul on median wall time on both CPU placements; not every cold start or tail did.
+### Trishul 0.7.4 vs. PySNMP 7.1.38
 
-**Compared with Trishul 0.7.2:** these local studies measured pre-release 0.7.4 wheels. The runtime code is unchanged; these are not timings of the final distribution.
+Trishul 0.7.4 had lower median wall time than both PySNMP asyncio backends in all eight warm SNMPv2c workloads on loopback. Four are shown below. Times are **Run 1 / Run 2**, in milliseconds per complete operation or batch, with CPU placement swapped between runs.
+
+| Warm workload | Trishul 0.7.4 | PySNMP dispatcher | PySNMP full engine | × vs dispatcher |
+|---|---:|---:|---:|---:|
+| Numeric GET, 1 OID | 0.405 / 0.683 | 1.279 / 1.530 | 1.409 / 1.476 | **2.92× / 2.22×** |
+| GETBULK, 25 bindings | 0.770 / 0.866 | 5.002 / 4.789 | 5.357 / 5.093 | **6.54× / 4.86×** |
+| Reused pool, 64 endpoints | 11.236 / 14.044 | 58.940 / 62.635 | 89.002 / 73.375 | **5.32× / 4.77×** |
+| GETNEXT walk, 200 OIDs | 61.958 / 80.105 | 307.630 / 357.227 | 438.564 / 394.359 | **4.80× / 3.54×** |
+
+Speedups are **Run 1 / Run 2**, using the median of matched-block dispatcher ÷ Trishul wall-time ratios, not division of the displayed medians or a throughput claim.
+
+The benchmark build used the same runtime code as the published 0.7.4 release. Measurements used a shared Linux VM, with one logical CPU and a 1 GiB address-space limit per measured process. Trishul’s single-GET p95 was lower in 9 of 12 paired blocks against each backend. From a cold import through the first GET, it beat the dispatcher in only 4 of 6 and 3 of 6 blocks. [All eight workloads and methodology](https://github.com/tosumitdhaka/trishul-snmp/blob/c89f9cc40ef54fe3f3d9c95abeb665b0b4b88713/docs/benchmarks/trishul-snmp-0.7.4_vs_pysnmp-7.1.38/README.md) · [Archived benchmark summary](https://github.com/tosumitdhaka/trishul-snmp/blob/d240791f9f1136e990e2fbe6af499caff98c410d/docs/benchmarks-0.7.4-pysnmp.md)
+
+### Upgrading from Trishul 0.7.2
 
 | Workload | 0.7.2 | 0.7.4 | Change |
 |---|---:|---:|---|
-| [Build the same size-limited 476-byte GETBULK reply](https://github.com/tosumitdhaka/trishul-snmp/blob/4d426fc99d573c1148f201db19785652a7331dea/docs/benchmarks-0.7.4-corrected.md) | 122.6 / 126.7 µs | 104.2 / 107.1 µs | About **15% less time** |
-| Filtered lazy MIB lookup for a known module | 10 module files | 1 module file | 9 fewer files |
-| [64 concurrent loopback GETs, one reused IPv4 socket](https://github.com/tosumitdhaka/trishul-snmp/blob/fedcf83afed976cf80379afeb160986eb4b8f92f/docs/benchmarks-pool64-merged.md) | 7.794 / 7.532 ms | 8.181 / 8.240 ms | 6.6% / 9.6% longer |
+| Same 476-byte, size-limited GETBULK reply | 122.6 / 126.7 µs | 104.2 / 107.1 µs | About 15% less time |
+| Known-module MIB lookup | 10 module files | 1 module file | 9 fewer files |
+| Reused pool, 64 loopback GETs | 7.794 / 7.532 ms | 8.181 / 8.240 ms | 6.6% / 9.6% longer |
 
-GETBULK and MIB use the corrected full study; polling uses the separate post-merge retest. Time cells show median wall time in each study's two CPU placements (Run 1 / Run 2); polling is per whole batch. Percent changes use the median of paired ratios, not divisions of the displayed medians. MIB file counts exclude sidecars.
+**Detailed benchmarking:** [Full benchmark results](https://github.com/tosumitdhaka/trishul-snmp/blob/c68c765f87acfbe74c20e116dfe89c2967f3b626/docs/benchmarks/trishul-snmp-0.7.4/README.md) · [Artifacts & replay](https://github.com/tosumitdhaka/trishul-snmp/blob/e42d980eab268d8cd41769c93f6da878331e8b22/docs/benchmarks/trishul-snmp-0.7.4/evidence-and-replay.md). Reports cover million-binding walks, sparse tables, traps/INFORMs, SNMPv3, codec, startup/MIB, CPU/RSS, responder capacity and collector tests, including adverse outcomes and limitations.
 
-The 0.7.4 responder encodes complete bindings once and reuses the bytes to fit size-limited replies. Replies that already fit showed no clear improvement beyond run-to-run variation. Lazy lookup checks remaining modules when needed to verify the result; repeating a resolved lookup in the fixture read no more module files.
+The [GETBULK and MIB study](https://github.com/tosumitdhaka/trishul-snmp/blob/4d426fc99d573c1148f201db19785652a7331dea/docs/benchmarks-0.7.4-corrected.md) and [64-GET retest](https://github.com/tosumitdhaka/trishul-snmp/blob/fedcf83afed976cf80379afeb160986eb4b8f92f/docs/benchmarks-pool64-merged.md) used separate fixtures. Compare versions **within** a row, not timings across studies. Percentages use paired timings; file counts exclude sidecars.
 
-**Extra work in pooled polling.** [Profiling](https://github.com/tosumitdhaka/trishul-snmp/blob/4d426fc99d573c1148f201db19785652a7331dea/docs/benchmark-studies/pool-fanout.md#historical-072-to-073-shift) found two additional peer-address normalizations per successful pooled community GET compared with 0.7.2: one outgoing and one incoming (128 per 64 requests). Version 0.7.4 retains this work to match replies to expected peers. Tests did not isolate its elapsed-time cost. The [gap versus 0.7.2 was larger in the earlier full study](https://github.com/tosumitdhaka/trishul-snmp/blob/4d426fc99d573c1148f201db19785652a7331dea/docs/benchmarks-0.7.4-corrected.md#why-the-apparent-warm-64-slowdown-changed-versus-114); scheduling and control variation differed on the shared VM. Local timings do not predict your device fleet.
+The pool does two extra peer-address normalizations per successful pooled community GET to match replies to the expected peer. Their timing cost was not isolated; the [earlier study found a larger slowdown](https://github.com/tosumitdhaka/trishul-snmp/blob/4d426fc99d573c1148f201db19785652a7331dea/docs/benchmarks-0.7.4-corrected.md#why-the-apparent-warm-64-slowdown-changed-versus-114).
 
-### Historical cross-library comparison
-
-[Original Python comparison](https://github.com/tosumitdhaka/trishul-snmp/blob/fedcf83afed976cf80379afeb160986eb4b8f92f/README.md#historical-cross-library-comparison): hot SNMPv2c workloads on CPython 3.11.2, using the same separate-process 16-port UDP loopback fixture. Exact OID/value outputs were checked before timing; PySNMP reused its engine with `lookupMib=False`.
-
-| Workload (median wall time) | trishul-snmp 0.7.2 | pysnmp 7.1.32 |
-|---|---:|---:|
-| GET (1 OID) | 0.14 ms | 0.60 ms |
-| GET (10 OIDs per PDU) | 0.24 ms | 1.24 ms |
-| Pool, 16 endpoints | 1.97 ms | 8.98 ms |
-| BULKWALK (200 OIDs) | 2.81 ms | 17.6 ms |
-
-These are historical results, not 0.7.4 measurements. The checked-in scripts do not reproduce that paired 16-endpoint run. See the [benchmark hub](https://github.com/tosumitdhaka/trishul-snmp/blob/main/docs/benchmarks.md) and [historical fleet comparison notes](https://github.com/tosumitdhaka/trishul-snmp/blob/d240791f9f1136e990e2fbe6af499caff98c410d/docs/benchmarks.md#historical-fleet-comparisons).
+[Historical comparison: Trishul 0.7.2 vs. PySNMP 7.1.32](https://github.com/tosumitdhaka/trishul-snmp/blob/main/docs/benchmarks/trishul-snmp-0.7.2/cross-library.md#historical-readme-comparison) · [Benchmark index](https://github.com/tosumitdhaka/trishul-snmp/blob/main/docs/benchmarks/README.md)
 
 ## Need GIL-Releasing PyO3 or Native Rust? (`trishul-snmp-rust`)
 
