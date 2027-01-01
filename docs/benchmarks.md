@@ -2,6 +2,8 @@
 
 **Current cross-library study:** [Python trishul-snmp 0.7.4 vs both PySNMP 7.1.38 asyncio APIs](benchmarks/trishul-snmp-0.7.4_vs_pysnmp-7.1.38/README.md), with one logical CPU and a 1 GiB address-space limit per process. Includes exact loopback v2c results, raw timings, controls, and a runnable harness.
 
+**Heavy-table extension:** [200 tables / one million addressable records](benchmarks/trishul-snmp-0.7.4_vs_pysnmp-7.1.38/heavy/README.md), including full million-binding BULKWALK sweeps per client, sustained GET and GETNEXT, capped streaming fixtures and independent replicated smaller-profile controls.
+
 **Post-merge, January 1:** [warm 64-endpoint retest](benchmarks-pool64-merged.md) compares the merged 0.7.4 wheel with 0.7.2 and 0.7.3. Paired wall p50 versus 0.7.2 was +6.6%/+9.6%, rather than the full study’s +35.9%/+29.8%. Only this reused-pool case was timed.
 
 **Full-matrix results:** [corrected 0.7.4 installed-wheel audit rerun](benchmarks-0.7.4-corrected.md). After three compatibility corrections, including reverting the measured walk optimization, the same full two-placement and four-wheel matrix was rerun on the exact corrected candidate, which remains unreleased. The report gives the cap improvement, MIB verification costs, inherited pooled and V1 signals, adverse timings and measured correction tradeoffs, with exact identities and controls.
