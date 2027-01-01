@@ -113,15 +113,17 @@ See [Python API](docs/python-api.md), [configuration](docs/configuration.md), an
 
 ## Performance & Benchmarks
 
-The [corrected 0.7.4 comparison](docs/benchmarks-0.7.4-corrected.md) used installed wheels for 0.7.2, 0.7.3 and the unreleased candidate. On the same host, with client and responder CPUs swapped between runs:
+The [corrected 0.7.4 installed-wheel study](docs/benchmarks-0.7.4-corrected.md) highlights targeted work reductions in the unreleased candidate:
 
-- Building the same 476-byte capped GETBULK reply took **59% less median wall time than 0.7.3** in both runs. Replies that already fit showed no consistent improvement.
-- The corrected full study found a 64-endpoint warm-pool batch took **35.9% and 29.8% longer than 0.7.2** across the two placements. A separate [January 1 post-merge retest](docs/benchmarks-pool64-merged.md) found **6.6% and 9.6% longer**, and 1.1% and 4.9% less time than 0.7.3. These are paired wall medians for the entire loopback batch. The direction versus 0.7.2 recurred; the size and tail latency did not transfer reliably between runs.
-- A filtered MIB hit read one of ten files. To verify a qualified miss or an unindexed scalar instance, the candidate read all ten; repeating the lookup read no more files.
+- **Capped GETBULK:** build size-limited replies without repeatedly encoding the same bindings. Reusing complete encoded varbinds took about **59% less median wall time** than 0.7.3 to build the same 476-byte reply in both placements. Already-fitting replies showed no consistent gain.
+- **Lazy MIB lookup:** a filtered hit read **1 of 10 module files** versus 10 in both earlier releases. In the fixture, cold qualified misses and unindexed scalar instances read all ten to verify missing modules or duplicate aliases. Settled repeats needed no more module reads ([#51](https://github.com/tosumitdhaka/trishul-snmp/issues/51) remains open).
+- **Shared-socket polling:** one reused IPv4 socket polled 64 loopback endpoints concurrently. In the [post-merge retest](docs/benchmarks-pool64-merged.md), median wall time per whole batch was about **8.2 ms** (0.7.3: 8.5–8.6 ms; 0.7.2: 7.5–7.8 ms). Paired wall medians were 1–5% lower than 0.7.3 and 7–10% higher than 0.7.2.
+
+[Profiling](docs/benchmark-studies/pool-fanout.md#historical-072-to-073-shift) observed two additional peer-address normalizations per successful pooled community GET in 0.7.3 versus 0.7.2; these operations support matching replies to expected peers and remain in the candidate. Their elapsed-time contribution was not isolated. The [earlier full study](docs/benchmarks-0.7.4-corrected.md#why-the-apparent-warm-64-slowdown-changed-versus-114) saw a larger 30–36% gap versus 0.7.2. Shared-VM contention and control variation limit attribution across runs. These are checked local workloads, not general throughput or device-fleet guarantees.
 
 ### Historical cross-library comparison
 
-The older v0.7.2 loopback runs reported 4.4×–6.3× faster hot v2c operations than `pysnmp 7.1.32`, including one 16-endpoint comparison of **4.6×** (8,144 vs 1,783 req/s). The 9.19× result belongs to a different historical run. Neither is a real-device fleet claim. See the [benchmark hub](docs/benchmarks.md), [historical fleet comparisons](docs/benchmarks.md#historical-fleet-comparisons), and [original README tables](https://github.com/tosumitdhaka/trishul-snmp/blob/fedcf83afed976cf80379afeb160986eb4b8f92f/README.md#historical-cross-library-comparison) for the original versions, conditions and numbers.
+The [historical 16-endpoint comparisons](docs/benchmarks.md#historical-fleet-comparisons) reported 4.6× (8,144 vs 1,783 req/s) and 9.19× against `pysnmp 7.1.32` using v0.7.2 in separate loopback runs. The checked-in scripts do not reproduce either paired comparison; neither measures 0.7.4 or a real-device fleet. Consult the [benchmark hub](docs/benchmarks.md) and [original README tables](https://github.com/tosumitdhaka/trishul-snmp/blob/fedcf83afed976cf80379afeb160986eb4b8f92f/README.md#historical-cross-library-comparison) for full methods, versions and numbers.
 
 ## Need GIL-Releasing PyO3 or Native Rust? (`trishul-snmp-rust`)
 
