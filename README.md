@@ -117,16 +117,18 @@ See [Python API](https://github.com/tosumitdhaka/trishul-snmp/blob/main/docs/pyt
 
 ### Trishul 0.7.4 vs. PySNMP 7.1.38
 
-Trishul had lower median wall time than both PySNMP asyncio backends in all eight warm SNMPv2c workloads on loopback. Four are shown below. Each cell is **Run 1 / Run 2**, in milliseconds per complete operation or batch, with the CPU placement swapped between runs.
+Trishul 0.7.4 had lower median wall time than both PySNMP asyncio backends in all eight warm SNMPv2c workloads on loopback. Four are shown below. Times are **Run 1 / Run 2**, in milliseconds per complete operation or batch, with CPU placement swapped between runs.
 
-| Warm workload | Trishul 0.7.4 | PySNMP dispatcher | PySNMP full engine |
-|---|---:|---:|---:|
-| Numeric GET, 1 OID | 0.405 / 0.683 | 1.279 / 1.530 | 1.409 / 1.476 |
-| GETBULK, 25 bindings | 0.770 / 0.866 | 5.002 / 4.789 | 5.357 / 5.093 |
-| Reused pool, 64 endpoints | 11.236 / 14.044 | 58.940 / 62.635 | 89.002 / 73.375 |
-| GETNEXT walk, 200 OIDs | 61.958 / 80.105 | 307.630 / 357.227 | 438.564 / 394.359 |
+| Warm workload | Trishul 0.7.4 | PySNMP dispatcher | PySNMP full engine | × vs dispatcher |
+|---|---:|---:|---:|---:|
+| Numeric GET, 1 OID | 0.405 / 0.683 | 1.279 / 1.530 | 1.409 / 1.476 | **2.92× / 2.22×** |
+| GETBULK, 25 bindings | 0.770 / 0.866 | 5.002 / 4.789 | 5.357 / 5.093 | **6.54× / 4.86×** |
+| Reused pool, 64 endpoints | 11.236 / 14.044 | 58.940 / 62.635 | 89.002 / 73.375 | **5.32× / 4.77×** |
+| GETNEXT walk, 200 OIDs | 61.958 / 80.105 | 307.630 / 357.227 | 438.564 / 394.359 | **4.80× / 3.54×** |
 
-The study used a pre-release wheel with the same runtime code as 0.7.4, on a shared Linux VM with one logical CPU and a 1 GiB address-space limit per measured process. Trishul’s single-GET p95 was lower in 9 of 12 paired blocks against each backend. From a cold import through the first GET, it beat the dispatcher in only 4 of 6 and 3 of 6 blocks. [All eight workloads and methodology](https://github.com/tosumitdhaka/trishul-snmp/blob/c89f9cc40ef54fe3f3d9c95abeb665b0b4b88713/docs/benchmarks/trishul-snmp-0.7.4_vs_pysnmp-7.1.38/README.md) · [Archived benchmark summary](https://github.com/tosumitdhaka/trishul-snmp/blob/d240791f9f1136e990e2fbe6af499caff98c410d/docs/benchmarks-0.7.4-pysnmp.md)
+Speedups are **Run 1 / Run 2**, using the median of matched-block dispatcher ÷ Trishul wall-time ratios, not division of the displayed medians or a throughput claim.
+
+The benchmark build used the same runtime code as the published 0.7.4 release. Measurements used a shared Linux VM, with one logical CPU and a 1 GiB address-space limit per measured process. Trishul’s single-GET p95 was lower in 9 of 12 paired blocks against each backend. From a cold import through the first GET, it beat the dispatcher in only 4 of 6 and 3 of 6 blocks. [All eight workloads and methodology](https://github.com/tosumitdhaka/trishul-snmp/blob/c89f9cc40ef54fe3f3d9c95abeb665b0b4b88713/docs/benchmarks/trishul-snmp-0.7.4_vs_pysnmp-7.1.38/README.md) · [Archived benchmark summary](https://github.com/tosumitdhaka/trishul-snmp/blob/d240791f9f1136e990e2fbe6af499caff98c410d/docs/benchmarks-0.7.4-pysnmp.md)
 
 ### Upgrading from Trishul 0.7.2
 
