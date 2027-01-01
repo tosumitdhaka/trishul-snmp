@@ -1,0 +1,399 @@
+{
+  "arms": {
+    "D": "PySNMP v1arch async dispatcher walk/bulk_walk",
+    "E": "PySNMP v3arch async engine walk/bulk_walk (v2c on wire)",
+    "T": "Trishul iter_walk"
+  },
+  "cases": [
+    {
+      "expected_result": {
+        "column_counts": [
+          23,
+          23,
+          23,
+          23,
+          23,
+          23,
+          23,
+          24,
+          23,
+          24,
+          20,
+          23,
+          23,
+          23,
+          23,
+          23,
+          23,
+          23,
+          24,
+          23,
+          24,
+          20,
+          23,
+          23,
+          23,
+          23,
+          23,
+          23,
+          23,
+          24,
+          23,
+          24
+        ],
+        "count": 736,
+        "first_oid": [
+          1,
+          3,
+          6,
+          1,
+          4,
+          1,
+          32473,
+          71,
+          1,
+          1,
+          1,
+          1
+        ],
+        "last_oid": [
+          1,
+          3,
+          6,
+          1,
+          4,
+          1,
+          32473,
+          71,
+          1,
+          1,
+          32,
+          32
+        ],
+        "sha256": "2d2d6801e8419c52626a3d9c581a0a1ddf5341e116d42dbd081d3ff5a816614b",
+        "type_counts": {
+          "COUNTER32": 116,
+          "GAUGE32": 113,
+          "INTEGER": 139,
+          "OCTETS": 140,
+          "OID": 112,
+          "TICKS": 116
+        },
+        "wire": {
+          "count": 737,
+          "request_cursor_sha256": "5bc9f579943c688f98d88013ae14d5e48b1cb7a6d664f943ad319a1786fac557",
+          "terminal_sentinel": [
+            1,
+            3,
+            6,
+            1,
+            4,
+            1,
+            32473,
+            71,
+            1,
+            2,
+            0
+          ]
+        }
+      },
+      "fixture_parameters": {
+        "columns": 32,
+        "holes": "(17*r+7*c) mod 11 in {0,1,4} or (c%11==0 and r%7==0)",
+        "possible_row_indexes": 32,
+        "type_cycle": [
+          "INTEGER",
+          "OCTETS",
+          "COUNTER32",
+          "GAUGE32",
+          "OID",
+          "TICKS"
+        ]
+      },
+      "id": "small-walk",
+      "measurement_units": [
+        "complete subtree wall ns",
+        "client CPU ns",
+        "validated bindings/s",
+        "KiB"
+      ],
+      "offered_work": {
+        "iteration": "complete subtree, one column-major numeric cursor",
+        "repetitions": 1,
+        "retries": 0,
+        "timeout_s": 2
+      },
+      "operation": "WALK",
+      "protocol": "SNMPv2c"
+    },
+    {
+      "expected_result": {
+        "column_counts": [
+          23,
+          23,
+          23,
+          23,
+          23,
+          23,
+          23,
+          24,
+          23,
+          24,
+          20,
+          23,
+          23,
+          23,
+          23,
+          23,
+          23,
+          23,
+          24,
+          23,
+          24,
+          20,
+          23,
+          23,
+          23,
+          23,
+          23,
+          23,
+          23,
+          24,
+          23,
+          24
+        ],
+        "count": 736,
+        "first_oid": [
+          1,
+          3,
+          6,
+          1,
+          4,
+          1,
+          32473,
+          71,
+          1,
+          1,
+          1,
+          1
+        ],
+        "last_oid": [
+          1,
+          3,
+          6,
+          1,
+          4,
+          1,
+          32473,
+          71,
+          1,
+          1,
+          32,
+          32
+        ],
+        "sha256": "2d2d6801e8419c52626a3d9c581a0a1ddf5341e116d42dbd081d3ff5a816614b",
+        "type_counts": {
+          "COUNTER32": 116,
+          "GAUGE32": 113,
+          "INTEGER": 139,
+          "OCTETS": 140,
+          "OID": 112,
+          "TICKS": 116
+        },
+        "wire": {
+          "count": 30,
+          "request_cursor_sha256": "700fedf937ef49aca774fea0ce0816fdfe94749e8e6f6f305b2c3ee75862c80f",
+          "terminal_sentinel": [
+            1,
+            3,
+            6,
+            1,
+            4,
+            1,
+            32473,
+            71,
+            1,
+            2,
+            0
+          ]
+        }
+      },
+      "fixture_parameters": {
+        "columns": 32,
+        "holes": "(17*r+7*c) mod 11 in {0,1,4} or (c%11==0 and r%7==0)",
+        "possible_row_indexes": 32,
+        "type_cycle": [
+          "INTEGER",
+          "OCTETS",
+          "COUNTER32",
+          "GAUGE32",
+          "OID",
+          "TICKS"
+        ]
+      },
+      "id": "small-bulkwalk",
+      "measurement_units": [
+        "complete subtree wall ns",
+        "client CPU ns",
+        "validated bindings/s",
+        "KiB"
+      ],
+      "offered_work": {
+        "iteration": "complete subtree, one column-major numeric cursor",
+        "repetitions": 25,
+        "retries": 0,
+        "timeout_s": 2
+      },
+      "operation": "BULKWALK",
+      "protocol": "SNMPv2c"
+    },
+    {
+      "expected_result": {
+        "column_counts": [
+          727,
+          727,
+          727,
+          727,
+          727,
+          727,
+          727,
+          728,
+          727,
+          728,
+          624,
+          727,
+          727,
+          727,
+          727,
+          727,
+          727,
+          727,
+          728,
+          727,
+          728,
+          624,
+          727,
+          727,
+          727,
+          727,
+          727,
+          727,
+          727,
+          728,
+          727,
+          728
+        ],
+        "count": 23064,
+        "first_oid": [
+          1,
+          3,
+          6,
+          1,
+          4,
+          1,
+          32473,
+          71,
+          2,
+          1,
+          1,
+          1
+        ],
+        "last_oid": [
+          1,
+          3,
+          6,
+          1,
+          4,
+          1,
+          32473,
+          71,
+          2,
+          1,
+          32,
+          1000
+        ],
+        "sha256": "8e7d721ca6c537e0333f6b1f9dcd875bf5a06c843ef775a1b0096ba14d9c38d2",
+        "type_counts": {
+          "COUNTER32": 3636,
+          "GAUGE32": 3533,
+          "INTEGER": 4363,
+          "OCTETS": 4364,
+          "OID": 3532,
+          "TICKS": 3636
+        },
+        "wire": {
+          "count": 923,
+          "request_cursor_sha256": "296e2d36019288c08a34c7848668246b40a7af18ede05ee98e321145936483ee",
+          "terminal_sentinel": [
+            1,
+            3,
+            6,
+            1,
+            4,
+            1,
+            32473,
+            71,
+            2,
+            2,
+            0
+          ]
+        }
+      },
+      "fixture_parameters": {
+        "columns": 32,
+        "holes": "(17*r+7*c) mod 11 in {0,1,4} or (c%11==0 and r%7==0)",
+        "possible_row_indexes": 1000,
+        "type_cycle": [
+          "INTEGER",
+          "OCTETS",
+          "COUNTER32",
+          "GAUGE32",
+          "OID",
+          "TICKS"
+        ]
+      },
+      "id": "wide-bulkwalk",
+      "measurement_units": [
+        "complete subtree wall ns",
+        "client CPU ns",
+        "validated bindings/s",
+        "KiB"
+      ],
+      "offered_work": {
+        "iteration": "complete subtree, one column-major numeric cursor",
+        "repetitions": 25,
+        "retries": 0,
+        "timeout_s": 2
+      },
+      "operation": "BULKWALK",
+      "protocol": "SNMPv2c"
+    }
+  ],
+  "contract": "trishul-benchmark-v1",
+  "fixture": "fixed Trishul V2cResponder with preloaded typed rows and external sentinel",
+  "profile": "wide-sparse-table",
+  "resources": {
+    "address_space_hard_soft_bytes": 1073741824,
+    "cpu_per_process": 1,
+    "fixture_on_separate_cpu": true
+  },
+  "schedule": [
+    [
+      "TDE",
+      "DET",
+      "ETD"
+    ],
+    [
+      "DTE",
+      "TED",
+      "EDT"
+    ]
+  ],
+  "validations": [
+    "all ordered binding OIDs/types/values against independent caller-side iterator",
+    "streamed typed SHA and per-column totals",
+    "actual request PDU/parameters and cursor transcript",
+    "decode only final fixture response to prove out-of-prefix terminator",
+    "installed wheel RECORDs and kernel caps"
+  ]
+}

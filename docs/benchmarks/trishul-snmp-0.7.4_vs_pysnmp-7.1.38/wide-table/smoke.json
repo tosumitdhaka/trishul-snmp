@@ -1,0 +1,2538 @@
+{
+ "controller_end": {
+  "kib": {
+   "VmHWM": 14120,
+   "VmRSS": 14120,
+   "VmSize": 30616
+  },
+  "usage": [
+   284966,
+   13952
+  ]
+ },
+ "controller_start": {
+  "kib": {
+   "VmHWM": 14000,
+   "VmRSS": 14000,
+   "VmSize": 29592
+  },
+  "usage": [
+   255188,
+   13952
+  ]
+ },
+ "cpus": [
+  0,
+  1,
+  2
+ ],
+ "files": {
+  "protocol.py": "a5094450fb596f518c347b81a24fb199644e4161d84aacc7bf96870b5f495c83",
+  "responder-capacity/support.py": "4e2e89979c3e774a2e62c25d5105d9ec8b2a944d38c7c483c86674c4de5f4887",
+  "wheels.lock": "1cc36a152792da3a88a02a69bd609246e3013eb9a026eb1d2038b8a33b018124",
+  "wide-table/design.py": "5778bf5a552359bde17a2072d0fc7c6676a4d5bdf3eb851fcd3358d5ce16459b",
+  "wide-table/manifest.json": "f6ae41dab7e00394bcda78028c60ea506aeb1575c860bb479cfabe8c7c6631a8",
+  "wide-table/run.py": "a8e1c741cc8265b9cab6248fb0f475d8502a44f55d88df45c6585221cda357d3",
+  "wide-table/worker.py": "26832c19434f70384094b729142ce3db2f021004bc559fbc704dc7c8e9fde89a"
+ },
+ "guard": {
+  "as_bytes": [
+   1073741824,
+   1073741824
+  ],
+  "cpu": 2,
+  "threads": 1
+ },
+ "guard_end": {
+  "as_bytes": [
+   1073741824,
+   1073741824
+  ],
+  "cpu": 2,
+  "threads": 1
+ },
+ "host": {
+  "cgroup_cpu_max": null,
+  "cpu_model": "AMD EPYC 7763 64-Core Processor",
+  "guest_core_map": {
+   "0": [
+    0,
+    0
+   ],
+   "1": [
+    0,
+    1
+   ],
+   "2": [
+    0,
+    2
+   ],
+   "3": [
+    0,
+    3
+   ],
+   "4": [
+    0,
+    4
+   ],
+   "5": [
+    0,
+    5
+   ],
+   "6": [
+    0,
+    6
+   ],
+   "7": [
+    0,
+    7
+   ],
+   "8": [
+    0,
+    8
+   ]
+  },
+  "kernel": "6.18.64",
+  "machine": "x86_64",
+  "perf_counter_resolution_s": 1e-09,
+  "python": "3.12.16",
+  "tick_hz": 100
+ },
+ "mode": "smoke",
+ "negative_cap": "ENOMEM",
+ "placements": [
+  {
+   "fixture": {
+    "guard": {
+     "as_bytes": [
+      1073741824,
+      1073741824
+     ],
+     "cpu": 1,
+     "threads": 1
+    },
+    "header": {
+     "cpu": 1,
+     "guard": {
+      "as_bytes": [
+       1073741824,
+       1073741824
+      ],
+      "cpu": 1,
+      "threads": 1
+     },
+     "memory_kib": {
+      "VmHWM": 21836,
+      "VmRSS": 21836,
+      "VmSize": 42428
+     },
+     "negative_cap": "ENOMEM",
+     "packages": {
+      "trishul-snmp": [
+       "0.7.4",
+       53,
+       "d6b03f0e72288358d7ef2a9662ac634d946ec09d893a27db4bb710d0f24d76bf"
+      ]
+     },
+     "usage": [
+      138555,
+      21728
+     ]
+    },
+    "kib": {
+     "VmHWM": 33436,
+     "VmRSS": 32996,
+     "VmSize": 53948
+    },
+    "usage": [
+     296947,
+     33436
+    ]
+   },
+   "fixture_end": {
+    "drain_ms": 50,
+    "guard": {
+     "as_bytes": [
+      1073741824,
+      1073741824
+     ],
+     "cpu": 1,
+     "threads": 1
+    },
+    "idle": {
+     "nonloopback": 0,
+     "queue_drops": 0,
+     "rx": 0,
+     "tx": 0
+    },
+    "kib": {
+     "VmHWM": 33436,
+     "VmRSS": 33056,
+     "VmSize": 53948
+    },
+    "usage": [
+     2529050,
+     33436
+    ],
+    "worker_sources": 0
+   },
+   "trials": [
+    {
+     "arm": "T",
+     "block": 0,
+     "cases": [
+      {
+       "before": {
+        "guard": {
+         "as_bytes": [
+          1073741824,
+          1073741824
+         ],
+         "cpu": 1,
+         "threads": 1
+        },
+        "idle": {
+         "nonloopback": 0,
+         "queue_drops": 0,
+         "rx": 0,
+         "tx": 0
+        },
+        "kib": {
+         "VmHWM": 33436,
+         "VmRSS": 33012,
+         "VmSize": 53948
+        },
+        "usage": [
+         297956,
+         33436
+        ]
+       },
+       "case": "warm",
+       "client": {
+        "guard": {
+         "as_bytes": [
+          1073741824,
+          1073741824
+         ],
+         "cpu": 0,
+         "threads": 2
+        },
+        "kib": {
+         "VmHWM": 24376,
+         "VmRSS": 24376,
+         "VmSize": 120040
+        },
+        "usage": [
+         207131,
+         24292
+        ],
+        "warm": true
+       },
+       "fixture": {
+        "datagrams": {
+         "nonloopback": 0,
+         "rx": 1,
+         "sources": 1,
+         "tx": 1
+        },
+        "drain_ms": 25,
+        "errors": 0,
+        "guard": {
+         "as_bytes": [
+          1073741824,
+          1073741824
+         ],
+         "cpu": 1,
+         "threads": 1
+        },
+        "idle": {
+         "nonloopback": 0,
+         "queue_drops": 0,
+         "rx": 0,
+         "tx": 0
+        },
+        "kib": {
+         "VmHWM": 33436,
+         "VmRSS": 33028,
+         "VmSize": 53948
+        },
+        "usage": [
+         298902,
+         33436
+        ],
+        "wire": {
+         "count": 1,
+         "request_cursor_sha256": "8f2f9ddca371a58ac714da7500d157106b3b1e71253f8229febd0896077e2b45",
+         "terminal_sentinel": null
+        }
+       },
+       "ticks": [
+        [
+         0,
+         0
+        ],
+        [
+         0,
+         0
+        ]
+       ]
+      },
+      {
+       "before": {
+        "guard": {
+         "as_bytes": [
+          1073741824,
+          1073741824
+         ],
+         "cpu": 1,
+         "threads": 1
+        },
+        "idle": {
+         "nonloopback": 0,
+         "queue_drops": 0,
+         "rx": 0,
+         "tx": 0
+        },
+        "kib": {
+         "VmHWM": 33436,
+         "VmRSS": 33028,
+         "VmSize": 53948
+        },
+        "usage": [
+         299361,
+         33436
+        ]
+       },
+       "case": "small-walk",
+       "client": {
+        "case": "small-walk",
+        "end_kib": {
+         "VmHWM": 24456,
+         "VmRSS": 24456,
+         "VmSize": 120040
+        },
+        "end_usage": [
+         357956,
+         24292
+        ],
+        "guard": {
+         "as_bytes": [
+          1073741824,
+          1073741824
+         ],
+         "cpu": 0,
+         "threads": 2
+        },
+        "result": {
+         "column_counts": [
+          23,
+          23,
+          23,
+          23,
+          23,
+          23,
+          23,
+          24,
+          23,
+          24,
+          20,
+          23,
+          23,
+          23,
+          23,
+          23,
+          23,
+          23,
+          24,
+          23,
+          24,
+          20,
+          23,
+          23,
+          23,
+          23,
+          23,
+          23,
+          23,
+          24,
+          23,
+          24
+         ],
+         "count": 736,
+         "first_oid": [
+          1,
+          3,
+          6,
+          1,
+          4,
+          1,
+          32473,
+          71,
+          1,
+          1,
+          1,
+          1
+         ],
+         "last_oid": [
+          1,
+          3,
+          6,
+          1,
+          4,
+          1,
+          32473,
+          71,
+          1,
+          1,
+          32,
+          32
+         ],
+         "sha256": "2d2d6801e8419c52626a3d9c581a0a1ddf5341e116d42dbd081d3ff5a816614b",
+         "type_counts": {
+          "COUNTER32": 116,
+          "GAUGE32": 113,
+          "INTEGER": 139,
+          "OCTETS": 140,
+          "OID": 112,
+          "TICKS": 116
+         }
+        },
+        "span_ns": [
+         340244859,
+         150310344
+        ],
+        "start_kib": {
+         "VmHWM": 24376,
+         "VmRSS": 24376,
+         "VmSize": 120040
+        },
+        "start_usage": [
+         207614,
+         24292
+        ]
+       },
+       "fixture": {
+        "datagrams": {
+         "nonloopback": 0,
+         "rx": 737,
+         "sources": 1,
+         "tx": 737
+        },
+        "drain_ms": 25,
+        "errors": 0,
+        "guard": {
+         "as_bytes": [
+          1073741824,
+          1073741824
+         ],
+         "cpu": 1,
+         "threads": 1
+        },
+        "idle": {
+         "nonloopback": 0,
+         "queue_drops": 0,
+         "rx": 0,
+         "tx": 0
+        },
+        "kib": {
+         "VmHWM": 33436,
+         "VmRSS": 33048,
+         "VmSize": 53948
+        },
+        "usage": [
+         499730,
+         33436
+        ],
+        "wire": {
+         "count": 737,
+         "request_cursor_sha256": "5bc9f579943c688f98d88013ae14d5e48b1cb7a6d664f943ad319a1786fac557",
+         "terminal_sentinel": [
+          1,
+          3,
+          6,
+          1,
+          4,
+          1,
+          32473,
+          71,
+          1,
+          2,
+          0
+         ]
+        }
+       },
+       "ticks": [
+        [
+         35,
+         0
+        ],
+        [
+         31,
+         9
+        ]
+       ]
+      },
+      {
+       "before": {
+        "guard": {
+         "as_bytes": [
+          1073741824,
+          1073741824
+         ],
+         "cpu": 1,
+         "threads": 1
+        },
+        "idle": {
+         "nonloopback": 0,
+         "queue_drops": 0,
+         "rx": 0,
+         "tx": 0
+        },
+        "kib": {
+         "VmHWM": 33436,
+         "VmRSS": 33048,
+         "VmSize": 53948
+        },
+        "usage": [
+         500176,
+         33436
+        ]
+       },
+       "case": "small-bulkwalk",
+       "client": {
+        "case": "small-bulkwalk",
+        "end_kib": {
+         "VmHWM": 24484,
+         "VmRSS": 24484,
+         "VmSize": 120040
+        },
+        "end_usage": [
+         378394,
+         24292
+        ],
+        "guard": {
+         "as_bytes": [
+          1073741824,
+          1073741824
+         ],
+         "cpu": 0,
+         "threads": 2
+        },
+        "result": {
+         "column_counts": [
+          23,
+          23,
+          23,
+          23,
+          23,
+          23,
+          23,
+          24,
+          23,
+          24,
+          20,
+          23,
+          23,
+          23,
+          23,
+          23,
+          23,
+          23,
+          24,
+          23,
+          24,
+          20,
+          23,
+          23,
+          23,
+          23,
+          23,
+          23,
+          23,
+          24,
+          23,
+          24
+         ],
+         "count": 736,
+         "first_oid": [
+          1,
+          3,
+          6,
+          1,
+          4,
+          1,
+          32473,
+          71,
+          1,
+          1,
+          1,
+          1
+         ],
+         "last_oid": [
+          1,
+          3,
+          6,
+          1,
+          4,
+          1,
+          32473,
+          71,
+          1,
+          1,
+          32,
+          32
+         ],
+         "sha256": "2d2d6801e8419c52626a3d9c581a0a1ddf5341e116d42dbd081d3ff5a816614b",
+         "type_counts": {
+          "COUNTER32": 116,
+          "GAUGE32": 113,
+          "INTEGER": 139,
+          "OCTETS": 140,
+          "OID": 112,
+          "TICKS": 116
+         }
+        },
+        "span_ns": [
+         29688783,
+         19742648
+        ],
+        "start_kib": {
+         "VmHWM": 24460,
+         "VmRSS": 24460,
+         "VmSize": 120040
+        },
+        "start_usage": [
+         358595,
+         24292
+        ]
+       },
+       "fixture": {
+        "datagrams": {
+         "nonloopback": 0,
+         "rx": 30,
+         "sources": 1,
+         "tx": 30
+        },
+        "drain_ms": 25,
+        "errors": 0,
+        "guard": {
+         "as_bytes": [
+          1073741824,
+          1073741824
+         ],
+         "cpu": 1,
+         "threads": 1
+        },
+        "idle": {
+         "nonloopback": 0,
+         "queue_drops": 0,
+         "rx": 0,
+         "tx": 0
+        },
+        "kib": {
+         "VmHWM": 33436,
+         "VmRSS": 33052,
+         "VmSize": 53948
+        },
+        "usage": [
+         510353,
+         33436
+        ],
+        "wire": {
+         "count": 30,
+         "request_cursor_sha256": "700fedf937ef49aca774fea0ce0816fdfe94749e8e6f6f305b2c3ee75862c80f",
+         "terminal_sentinel": [
+          1,
+          3,
+          6,
+          1,
+          4,
+          1,
+          32473,
+          71,
+          1,
+          2,
+          0
+         ]
+        }
+       },
+       "ticks": [
+        [
+         3,
+         0
+        ],
+        [
+         3,
+         0
+        ]
+       ]
+      },
+      {
+       "before": {
+        "guard": {
+         "as_bytes": [
+          1073741824,
+          1073741824
+         ],
+         "cpu": 1,
+         "threads": 1
+        },
+        "idle": {
+         "nonloopback": 0,
+         "queue_drops": 0,
+         "rx": 0,
+         "tx": 0
+        },
+        "kib": {
+         "VmHWM": 33436,
+         "VmRSS": 33052,
+         "VmSize": 53948
+        },
+        "usage": [
+         510973,
+         33436
+        ]
+       },
+       "case": "wide-bulkwalk",
+       "client": {
+        "case": "wide-bulkwalk",
+        "end_kib": {
+         "VmHWM": 24516,
+         "VmRSS": 24516,
+         "VmSize": 120040
+        },
+        "end_usage": [
+         1029922,
+         24420
+        ],
+        "guard": {
+         "as_bytes": [
+          1073741824,
+          1073741824
+         ],
+         "cpu": 0,
+         "threads": 2
+        },
+        "result": {
+         "column_counts": [
+          727,
+          727,
+          727,
+          727,
+          727,
+          727,
+          727,
+          728,
+          727,
+          728,
+          624,
+          727,
+          727,
+          727,
+          727,
+          727,
+          727,
+          727,
+          728,
+          727,
+          728,
+          624,
+          727,
+          727,
+          727,
+          727,
+          727,
+          727,
+          727,
+          728,
+          727,
+          728
+         ],
+         "count": 23064,
+         "first_oid": [
+          1,
+          3,
+          6,
+          1,
+          4,
+          1,
+          32473,
+          71,
+          2,
+          1,
+          1,
+          1
+         ],
+         "last_oid": [
+          1,
+          3,
+          6,
+          1,
+          4,
+          1,
+          32473,
+          71,
+          2,
+          1,
+          32,
+          1000
+         ],
+         "sha256": "8e7d721ca6c537e0333f6b1f9dcd875bf5a06c843ef775a1b0096ba14d9c38d2",
+         "type_counts": {
+          "COUNTER32": 3636,
+          "GAUGE32": 3533,
+          "INTEGER": 4363,
+          "OCTETS": 4364,
+          "OID": 3532,
+          "TICKS": 3636
+         }
+        },
+        "span_ns": [
+         1034360279,
+         650777806
+        ],
+        "start_kib": {
+         "VmHWM": 24488,
+         "VmRSS": 24488,
+         "VmSize": 120040
+        },
+        "start_usage": [
+         379118,
+         24292
+        ]
+       },
+       "fixture": {
+        "datagrams": {
+         "nonloopback": 0,
+         "rx": 923,
+         "sources": 1,
+         "tx": 923
+        },
+        "drain_ms": 25,
+        "errors": 0,
+        "guard": {
+         "as_bytes": [
+          1073741824,
+          1073741824
+         ],
+         "cpu": 1,
+         "threads": 1
+        },
+        "idle": {
+         "nonloopback": 0,
+         "queue_drops": 0,
+         "rx": 0,
+         "tx": 0
+        },
+        "kib": {
+         "VmHWM": 33436,
+         "VmRSS": 33052,
+         "VmSize": 53948
+        },
+        "usage": [
+         882151,
+         33436
+        ],
+        "wire": {
+         "count": 923,
+         "request_cursor_sha256": "296e2d36019288c08a34c7848668246b40a7af18ede05ee98e321145936483ee",
+         "terminal_sentinel": [
+          1,
+          3,
+          6,
+          1,
+          4,
+          1,
+          32473,
+          71,
+          2,
+          2,
+          0
+         ]
+        }
+       },
+       "ticks": [
+        [
+         104,
+         13
+        ],
+        [
+         112,
+         9
+        ]
+       ]
+      }
+     ],
+     "drain": {
+      "drain_ms": 50,
+      "guard": {
+       "as_bytes": [
+        1073741824,
+        1073741824
+       ],
+       "cpu": 1,
+       "threads": 1
+      },
+      "idle": {
+       "nonloopback": 0,
+       "queue_drops": 0,
+       "rx": 0,
+       "tx": 0
+      },
+      "kib": {
+       "VmHWM": 33436,
+       "VmRSS": 33052,
+       "VmSize": 53948
+      },
+      "usage": [
+       882923,
+       33436
+      ],
+      "worker_sources": 1
+     },
+     "end": {
+      "guard": {
+       "as_bytes": [
+        1073741824,
+        1073741824
+       ],
+       "cpu": 0,
+       "threads": 2
+      },
+      "kib": {
+       "VmHWM": 24520,
+       "VmRSS": 24520,
+       "VmSize": 120040
+      },
+      "usage": [
+       1030605,
+       24420
+      ]
+     },
+     "position": 0,
+     "start": {
+      "guard": {
+       "as_bytes": [
+        1073741824,
+        1073741824
+       ],
+       "cpu": 0,
+       "threads": 2
+      },
+      "header": {
+       "cpu": 0,
+       "guard": {
+        "as_bytes": [
+         1073741824,
+         1073741824
+        ],
+        "cpu": 0,
+        "threads": 1
+       },
+       "memory_kib": {
+        "VmHWM": 21840,
+        "VmRSS": 21840,
+        "VmSize": 42428
+       },
+       "negative_cap": "ENOMEM",
+       "packages": {
+        "trishul-snmp": [
+         "0.7.4",
+         53,
+         "d6b03f0e72288358d7ef2a9662ac634d946ec09d893a27db4bb710d0f24d76bf"
+        ]
+       },
+       "usage": [
+        150177,
+        21732
+       ]
+      },
+      "kib": {
+       "VmHWM": 24356,
+       "VmRSS": 24356,
+       "VmSize": 120040
+      },
+      "usage": [
+       206290,
+       24292
+      ]
+     }
+    },
+    {
+     "arm": "D",
+     "block": 0,
+     "cases": [
+      {
+       "before": {
+        "guard": {
+         "as_bytes": [
+          1073741824,
+          1073741824
+         ],
+         "cpu": 1,
+         "threads": 1
+        },
+        "idle": {
+         "nonloopback": 0,
+         "queue_drops": 0,
+         "rx": 0,
+         "tx": 0
+        },
+        "kib": {
+         "VmHWM": 33436,
+         "VmRSS": 33052,
+         "VmSize": 53948
+        },
+        "usage": [
+         883919,
+         33436
+        ]
+       },
+       "case": "warm",
+       "client": {
+        "guard": {
+         "as_bytes": [
+          1073741824,
+          1073741824
+         ],
+         "cpu": 0,
+         "threads": 2
+        },
+        "kib": {
+         "VmHWM": 26428,
+         "VmRSS": 26428,
+         "VmSize": 122072
+        },
+        "usage": [
+         213518,
+         26340
+        ],
+        "warm": true
+       },
+       "fixture": {
+        "datagrams": {
+         "nonloopback": 0,
+         "rx": 1,
+         "sources": 1,
+         "tx": 1
+        },
+        "drain_ms": 25,
+        "errors": 0,
+        "guard": {
+         "as_bytes": [
+          1073741824,
+          1073741824
+         ],
+         "cpu": 1,
+         "threads": 1
+        },
+        "idle": {
+         "nonloopback": 0,
+         "queue_drops": 0,
+         "rx": 0,
+         "tx": 0
+        },
+        "kib": {
+         "VmHWM": 33436,
+         "VmRSS": 33052,
+         "VmSize": 53948
+        },
+        "usage": [
+         885021,
+         33436
+        ],
+        "wire": {
+         "count": 1,
+         "request_cursor_sha256": "8f2f9ddca371a58ac714da7500d157106b3b1e71253f8229febd0896077e2b45",
+         "terminal_sentinel": null
+        }
+       },
+       "ticks": [
+        [
+         0,
+         0
+        ],
+        [
+         0,
+         0
+        ]
+       ]
+      },
+      {
+       "before": {
+        "guard": {
+         "as_bytes": [
+          1073741824,
+          1073741824
+         ],
+         "cpu": 1,
+         "threads": 1
+        },
+        "idle": {
+         "nonloopback": 0,
+         "queue_drops": 0,
+         "rx": 0,
+         "tx": 0
+        },
+        "kib": {
+         "VmHWM": 33436,
+         "VmRSS": 33052,
+         "VmSize": 53948
+        },
+        "usage": [
+         885505,
+         33436
+        ]
+       },
+       "case": "small-walk",
+       "client": {
+        "case": "small-walk",
+        "end_kib": {
+         "VmHWM": 30948,
+         "VmRSS": 30704,
+         "VmSize": 125620
+        },
+        "end_usage": [
+         858074,
+         30948
+        ],
+        "guard": {
+         "as_bytes": [
+          1073741824,
+          1073741824
+         ],
+         "cpu": 0,
+         "threads": 2
+        },
+        "result": {
+         "column_counts": [
+          23,
+          23,
+          23,
+          23,
+          23,
+          23,
+          23,
+          24,
+          23,
+          24,
+          20,
+          23,
+          23,
+          23,
+          23,
+          23,
+          23,
+          23,
+          24,
+          23,
+          24,
+          20,
+          23,
+          23,
+          23,
+          23,
+          23,
+          23,
+          23,
+          24,
+          23,
+          24
+         ],
+         "count": 736,
+         "first_oid": [
+          1,
+          3,
+          6,
+          1,
+          4,
+          1,
+          32473,
+          71,
+          1,
+          1,
+          1,
+          1
+         ],
+         "last_oid": [
+          1,
+          3,
+          6,
+          1,
+          4,
+          1,
+          32473,
+          71,
+          1,
+          1,
+          32,
+          32
+         ],
+         "sha256": "2d2d6801e8419c52626a3d9c581a0a1ddf5341e116d42dbd081d3ff5a816614b",
+         "type_counts": {
+          "COUNTER32": 116,
+          "GAUGE32": 113,
+          "INTEGER": 139,
+          "OCTETS": 140,
+          "OID": 112,
+          "TICKS": 116
+         }
+        },
+        "span_ns": [
+         817363699,
+         644064965
+        ],
+        "start_kib": {
+         "VmHWM": 26432,
+         "VmRSS": 26432,
+         "VmSize": 122072
+        },
+        "start_usage": [
+         213980,
+         26340
+        ]
+       },
+       "fixture": {
+        "datagrams": {
+         "nonloopback": 0,
+         "rx": 737,
+         "sources": 1,
+         "tx": 737
+        },
+        "drain_ms": 25,
+        "errors": 0,
+        "guard": {
+         "as_bytes": [
+          1073741824,
+          1073741824
+         ],
+         "cpu": 1,
+         "threads": 1
+        },
+        "idle": {
+         "nonloopback": 0,
+         "queue_drops": 0,
+         "rx": 0,
+         "tx": 0
+        },
+        "kib": {
+         "VmHWM": 33436,
+         "VmRSS": 33052,
+         "VmSize": 53948
+        },
+        "usage": [
+         1042212,
+         33436
+        ],
+        "wire": {
+         "count": 737,
+         "request_cursor_sha256": "5bc9f579943c688f98d88013ae14d5e48b1cb7a6d664f943ad319a1786fac557",
+         "terminal_sentinel": [
+          1,
+          3,
+          6,
+          1,
+          4,
+          1,
+          32473,
+          71,
+          1,
+          2,
+          0
+         ]
+        }
+       },
+       "ticks": [
+        [
+         83,
+         12
+        ],
+        [
+         85,
+         4
+        ]
+       ]
+      },
+      {
+       "before": {
+        "guard": {
+         "as_bytes": [
+          1073741824,
+          1073741824
+         ],
+         "cpu": 1,
+         "threads": 1
+        },
+        "idle": {
+         "nonloopback": 0,
+         "queue_drops": 0,
+         "rx": 0,
+         "tx": 0
+        },
+        "kib": {
+         "VmHWM": 33436,
+         "VmRSS": 33052,
+         "VmSize": 53948
+        },
+        "usage": [
+         1042758,
+         33436
+        ]
+       },
+       "case": "small-bulkwalk",
+       "client": {
+        "case": "small-bulkwalk",
+        "end_kib": {
+         "VmHWM": 30948,
+         "VmRSS": 30704,
+         "VmSize": 125620
+        },
+        "end_usage": [
+         959185,
+         30948
+        ],
+        "guard": {
+         "as_bytes": [
+          1073741824,
+          1073741824
+         ],
+         "cpu": 0,
+         "threads": 2
+        },
+        "result": {
+         "column_counts": [
+          23,
+          23,
+          23,
+          23,
+          23,
+          23,
+          23,
+          24,
+          23,
+          24,
+          20,
+          23,
+          23,
+          23,
+          23,
+          23,
+          23,
+          23,
+          24,
+          23,
+          24,
+          20,
+          23,
+          23,
+          23,
+          23,
+          23,
+          23,
+          23,
+          24,
+          23,
+          24
+         ],
+         "count": 736,
+         "first_oid": [
+          1,
+          3,
+          6,
+          1,
+          4,
+          1,
+          32473,
+          71,
+          1,
+          1,
+          1,
+          1
+         ],
+         "last_oid": [
+          1,
+          3,
+          6,
+          1,
+          4,
+          1,
+          32473,
+          71,
+          1,
+          1,
+          32,
+          32
+         ],
+         "sha256": "2d2d6801e8419c52626a3d9c581a0a1ddf5341e116d42dbd081d3ff5a816614b",
+         "type_counts": {
+          "COUNTER32": 116,
+          "GAUGE32": 113,
+          "INTEGER": 139,
+          "OCTETS": 140,
+          "OID": 112,
+          "TICKS": 116
+         }
+        },
+        "span_ns": [
+         114003354,
+         100381253
+        ],
+        "start_kib": {
+         "VmHWM": 30948,
+         "VmRSS": 30704,
+         "VmSize": 125620
+        },
+        "start_usage": [
+         858776,
+         30948
+        ]
+       },
+       "fixture": {
+        "datagrams": {
+         "nonloopback": 0,
+         "rx": 30,
+         "sources": 1,
+         "tx": 30
+        },
+        "drain_ms": 25,
+        "errors": 0,
+        "guard": {
+         "as_bytes": [
+          1073741824,
+          1073741824
+         ],
+         "cpu": 1,
+         "threads": 1
+        },
+        "idle": {
+         "nonloopback": 0,
+         "queue_drops": 0,
+         "rx": 0,
+         "tx": 0
+        },
+        "kib": {
+         "VmHWM": 33436,
+         "VmRSS": 33052,
+         "VmSize": 53948
+        },
+        "usage": [
+         1058522,
+         33436
+        ],
+        "wire": {
+         "count": 30,
+         "request_cursor_sha256": "700fedf937ef49aca774fea0ce0816fdfe94749e8e6f6f305b2c3ee75862c80f",
+         "terminal_sentinel": [
+          1,
+          3,
+          6,
+          1,
+          4,
+          1,
+          32473,
+          71,
+          1,
+          2,
+          0
+         ]
+        }
+       },
+       "ticks": [
+        [
+         13,
+         2
+        ],
+        [
+         11,
+         0
+        ]
+       ]
+      },
+      {
+       "before": {
+        "guard": {
+         "as_bytes": [
+          1073741824,
+          1073741824
+         ],
+         "cpu": 1,
+         "threads": 1
+        },
+        "idle": {
+         "nonloopback": 0,
+         "queue_drops": 0,
+         "rx": 0,
+         "tx": 0
+        },
+        "kib": {
+         "VmHWM": 33436,
+         "VmRSS": 33052,
+         "VmSize": 53948
+        },
+        "usage": [
+         1059135,
+         33436
+        ]
+       },
+       "case": "wide-bulkwalk",
+       "client": {
+        "case": "wide-bulkwalk",
+        "end_kib": {
+         "VmHWM": 30948,
+         "VmRSS": 30712,
+         "VmSize": 125620
+        },
+        "end_usage": [
+         5338458,
+         30948
+        ],
+        "guard": {
+         "as_bytes": [
+          1073741824,
+          1073741824
+         ],
+         "cpu": 0,
+         "threads": 2
+        },
+        "result": {
+         "column_counts": [
+          727,
+          727,
+          727,
+          727,
+          727,
+          727,
+          727,
+          728,
+          727,
+          728,
+          624,
+          727,
+          727,
+          727,
+          727,
+          727,
+          727,
+          727,
+          728,
+          727,
+          728,
+          624,
+          727,
+          727,
+          727,
+          727,
+          727,
+          727,
+          727,
+          728,
+          727,
+          728
+         ],
+         "count": 23064,
+         "first_oid": [
+          1,
+          3,
+          6,
+          1,
+          4,
+          1,
+          32473,
+          71,
+          2,
+          1,
+          1,
+          1
+         ],
+         "last_oid": [
+          1,
+          3,
+          6,
+          1,
+          4,
+          1,
+          32473,
+          71,
+          2,
+          1,
+          32,
+          1000
+         ],
+         "sha256": "8e7d721ca6c537e0333f6b1f9dcd875bf5a06c843ef775a1b0096ba14d9c38d2",
+         "type_counts": {
+          "COUNTER32": 3636,
+          "GAUGE32": 3533,
+          "INTEGER": 4363,
+          "OCTETS": 4364,
+          "OID": 3532,
+          "TICKS": 3636
+         }
+        },
+        "span_ns": [
+         5000164689,
+         4378399740
+        ],
+        "start_kib": {
+         "VmHWM": 30948,
+         "VmRSS": 30704,
+         "VmSize": 125620
+        },
+        "start_usage": [
+         960033,
+         30948
+        ]
+       },
+       "fixture": {
+        "datagrams": {
+         "nonloopback": 0,
+         "rx": 923,
+         "sources": 1,
+         "tx": 923
+        },
+        "drain_ms": 25,
+        "errors": 0,
+        "guard": {
+         "as_bytes": [
+          1073741824,
+          1073741824
+         ],
+         "cpu": 1,
+         "threads": 1
+        },
+        "idle": {
+         "nonloopback": 0,
+         "queue_drops": 0,
+         "rx": 0,
+         "tx": 0
+        },
+        "kib": {
+         "VmHWM": 33436,
+         "VmRSS": 33052,
+         "VmSize": 53948
+        },
+        "usage": [
+         1623188,
+         33436
+        ],
+        "wire": {
+         "count": 923,
+         "request_cursor_sha256": "296e2d36019288c08a34c7848668246b40a7af18ede05ee98e321145936483ee",
+         "terminal_sentinel": [
+          1,
+          3,
+          6,
+          1,
+          4,
+          1,
+          32473,
+          71,
+          2,
+          2,
+          0
+         ]
+        }
+       },
+       "ticks": [
+        [
+         516,
+         141
+        ],
+        [
+         514,
+         27
+        ]
+       ]
+      }
+     ],
+     "drain": {
+      "drain_ms": 50,
+      "guard": {
+       "as_bytes": [
+        1073741824,
+        1073741824
+       ],
+       "cpu": 1,
+       "threads": 1
+      },
+      "idle": {
+       "nonloopback": 0,
+       "queue_drops": 0,
+       "rx": 0,
+       "tx": 0
+      },
+      "kib": {
+       "VmHWM": 33436,
+       "VmRSS": 33052,
+       "VmSize": 53948
+      },
+      "usage": [
+       1624365,
+       33436
+      ],
+      "worker_sources": 1
+     },
+     "end": {
+      "guard": {
+       "as_bytes": [
+        1073741824,
+        1073741824
+       ],
+       "cpu": 0,
+       "threads": 2
+      },
+      "kib": {
+       "VmHWM": 30948,
+       "VmRSS": 30712,
+       "VmSize": 125620
+      },
+      "usage": [
+       5339696,
+       30948
+      ]
+     },
+     "position": 1,
+     "start": {
+      "guard": {
+       "as_bytes": [
+        1073741824,
+        1073741824
+       ],
+       "cpu": 0,
+       "threads": 2
+      },
+      "header": {
+       "cpu": 0,
+       "guard": {
+        "as_bytes": [
+         1073741824,
+         1073741824
+        ],
+        "cpu": 0,
+        "threads": 1
+       },
+       "memory_kib": {
+        "VmHWM": 21936,
+        "VmRSS": 21936,
+        "VmSize": 42400
+       },
+       "negative_cap": "ENOMEM",
+       "packages": {
+        "pyasn1": [
+         "0.6.5",
+         32,
+         "b2a05c1c389f2d1c0056a7102af76be5ef7baffc359456212305c214c66498a6"
+        ],
+        "pysnmp": [
+         "7.1.38",
+         155,
+         "438ecee338e2333cbe011554e6171e1095637b386c11e5442cba251b4c1db736"
+        ]
+       },
+       "usage": [
+        161645,
+        21860
+       ]
+      },
+      "kib": {
+       "VmHWM": 26368,
+       "VmRSS": 26368,
+       "VmSize": 122072
+      },
+      "usage": [
+       211817,
+       26340
+      ]
+     }
+    },
+    {
+     "arm": "E",
+     "block": 0,
+     "cases": [
+      {
+       "before": {
+        "guard": {
+         "as_bytes": [
+          1073741824,
+          1073741824
+         ],
+         "cpu": 1,
+         "threads": 1
+        },
+        "idle": {
+         "nonloopback": 0,
+         "queue_drops": 0,
+         "rx": 0,
+         "tx": 0
+        },
+        "kib": {
+         "VmHWM": 33436,
+         "VmRSS": 33056,
+         "VmSize": 53948
+        },
+        "usage": [
+         1625596,
+         33436
+        ]
+       },
+       "case": "warm",
+       "client": {
+        "guard": {
+         "as_bytes": [
+          1073741824,
+          1073741824
+         ],
+         "cpu": 0,
+         "threads": 2
+        },
+        "kib": {
+         "VmHWM": 31148,
+         "VmRSS": 31148,
+         "VmSize": 125848
+        },
+        "usage": [
+         376510,
+         30984
+        ],
+        "warm": true
+       },
+       "fixture": {
+        "datagrams": {
+         "nonloopback": 0,
+         "rx": 1,
+         "sources": 1,
+         "tx": 1
+        },
+        "drain_ms": 25,
+        "errors": 0,
+        "guard": {
+         "as_bytes": [
+          1073741824,
+          1073741824
+         ],
+         "cpu": 1,
+         "threads": 1
+        },
+        "idle": {
+         "nonloopback": 0,
+         "queue_drops": 0,
+         "rx": 0,
+         "tx": 0
+        },
+        "kib": {
+         "VmHWM": 33436,
+         "VmRSS": 33056,
+         "VmSize": 53948
+        },
+        "usage": [
+         1627144,
+         33436
+        ],
+        "wire": {
+         "count": 1,
+         "request_cursor_sha256": "8f2f9ddca371a58ac714da7500d157106b3b1e71253f8229febd0896077e2b45",
+         "terminal_sentinel": null
+        }
+       },
+       "ticks": [
+        [
+         2,
+         0
+        ],
+        [
+         3,
+         0
+        ]
+       ]
+      },
+      {
+       "before": {
+        "guard": {
+         "as_bytes": [
+          1073741824,
+          1073741824
+         ],
+         "cpu": 1,
+         "threads": 1
+        },
+        "idle": {
+         "nonloopback": 0,
+         "queue_drops": 0,
+         "rx": 0,
+         "tx": 0
+        },
+        "kib": {
+         "VmHWM": 33436,
+         "VmRSS": 33056,
+         "VmSize": 53948
+        },
+        "usage": [
+         1627509,
+         33436
+        ]
+       },
+       "case": "small-walk",
+       "client": {
+        "case": "small-walk",
+        "end_kib": {
+         "VmHWM": 31344,
+         "VmRSS": 31344,
+         "VmSize": 126872
+        },
+        "end_usage": [
+         1355879,
+         31112
+        ],
+        "guard": {
+         "as_bytes": [
+          1073741824,
+          1073741824
+         ],
+         "cpu": 0,
+         "threads": 2
+        },
+        "result": {
+         "column_counts": [
+          23,
+          23,
+          23,
+          23,
+          23,
+          23,
+          23,
+          24,
+          23,
+          24,
+          20,
+          23,
+          23,
+          23,
+          23,
+          23,
+          23,
+          23,
+          24,
+          23,
+          24,
+          20,
+          23,
+          23,
+          23,
+          23,
+          23,
+          23,
+          23,
+          24,
+          23,
+          24
+         ],
+         "count": 736,
+         "first_oid": [
+          1,
+          3,
+          6,
+          1,
+          4,
+          1,
+          32473,
+          71,
+          1,
+          1,
+          1,
+          1
+         ],
+         "last_oid": [
+          1,
+          3,
+          6,
+          1,
+          4,
+          1,
+          32473,
+          71,
+          1,
+          1,
+          32,
+          32
+         ],
+         "sha256": "2d2d6801e8419c52626a3d9c581a0a1ddf5341e116d42dbd081d3ff5a816614b",
+         "type_counts": {
+          "COUNTER32": 116,
+          "GAUGE32": 113,
+          "INTEGER": 139,
+          "OCTETS": 140,
+          "OID": 112,
+          "TICKS": 116
+         }
+        },
+        "span_ns": [
+         1209575655,
+         978834716
+        ],
+        "start_kib": {
+         "VmHWM": 31148,
+         "VmRSS": 31148,
+         "VmSize": 125848
+        },
+        "start_usage": [
+         377013,
+         30984
+        ]
+       },
+       "fixture": {
+        "datagrams": {
+         "nonloopback": 0,
+         "rx": 737,
+         "sources": 1,
+         "tx": 737
+        },
+        "drain_ms": 25,
+        "errors": 0,
+        "guard": {
+         "as_bytes": [
+          1073741824,
+          1073741824
+         ],
+         "cpu": 1,
+         "threads": 1
+        },
+        "idle": {
+         "nonloopback": 0,
+         "queue_drops": 0,
+         "rx": 0,
+         "tx": 0
+        },
+        "kib": {
+         "VmHWM": 33436,
+         "VmRSS": 33056,
+         "VmSize": 53948
+        },
+        "usage": [
+         1849824,
+         33436
+        ],
+        "wire": {
+         "count": 737,
+         "request_cursor_sha256": "5bc9f579943c688f98d88013ae14d5e48b1cb7a6d664f943ad319a1786fac557",
+         "terminal_sentinel": [
+          1,
+          3,
+          6,
+          1,
+          4,
+          1,
+          32473,
+          71,
+          1,
+          2,
+          0
+         ]
+        }
+       },
+       "ticks": [
+        [
+         129,
+         20
+        ],
+        [
+         123,
+         7
+        ]
+       ]
+      },
+      {
+       "before": {
+        "guard": {
+         "as_bytes": [
+          1073741824,
+          1073741824
+         ],
+         "cpu": 1,
+         "threads": 1
+        },
+        "idle": {
+         "nonloopback": 0,
+         "queue_drops": 0,
+         "rx": 0,
+         "tx": 0
+        },
+        "kib": {
+         "VmHWM": 33436,
+         "VmRSS": 33056,
+         "VmSize": 53948
+        },
+        "usage": [
+         1850671,
+         33436
+        ]
+       },
+       "case": "small-bulkwalk",
+       "client": {
+        "case": "small-bulkwalk",
+        "end_kib": {
+         "VmHWM": 31396,
+         "VmRSS": 31396,
+         "VmSize": 126872
+        },
+        "end_usage": [
+         1524680,
+         31240
+        ],
+        "guard": {
+         "as_bytes": [
+          1073741824,
+          1073741824
+         ],
+         "cpu": 0,
+         "threads": 2
+        },
+        "result": {
+         "column_counts": [
+          23,
+          23,
+          23,
+          23,
+          23,
+          23,
+          23,
+          24,
+          23,
+          24,
+          20,
+          23,
+          23,
+          23,
+          23,
+          23,
+          23,
+          23,
+          24,
+          23,
+          24,
+          20,
+          23,
+          23,
+          23,
+          23,
+          23,
+          23,
+          23,
+          24,
+          23,
+          24
+         ],
+         "count": 736,
+         "first_oid": [
+          1,
+          3,
+          6,
+          1,
+          4,
+          1,
+          32473,
+          71,
+          1,
+          1,
+          1,
+          1
+         ],
+         "last_oid": [
+          1,
+          3,
+          6,
+          1,
+          4,
+          1,
+          32473,
+          71,
+          1,
+          1,
+          32,
+          32
+         ],
+         "sha256": "2d2d6801e8419c52626a3d9c581a0a1ddf5341e116d42dbd081d3ff5a816614b",
+         "type_counts": {
+          "COUNTER32": 116,
+          "GAUGE32": 113,
+          "INTEGER": 139,
+          "OCTETS": 140,
+          "OID": 112,
+          "TICKS": 116
+         }
+        },
+        "span_ns": [
+         185198527,
+         167383186
+        ],
+        "start_kib": {
+         "VmHWM": 31348,
+         "VmRSS": 31348,
+         "VmSize": 126872
+        },
+        "start_usage": [
+         1357268,
+         31112
+        ]
+       },
+       "fixture": {
+        "datagrams": {
+         "nonloopback": 0,
+         "rx": 30,
+         "sources": 1,
+         "tx": 30
+        },
+        "drain_ms": 25,
+        "errors": 0,
+        "guard": {
+         "as_bytes": [
+          1073741824,
+          1073741824
+         ],
+         "cpu": 1,
+         "threads": 1
+        },
+        "idle": {
+         "nonloopback": 0,
+         "queue_drops": 0,
+         "rx": 0,
+         "tx": 0
+        },
+        "kib": {
+         "VmHWM": 33436,
+         "VmRSS": 33056,
+         "VmSize": 53948
+        },
+        "usage": [
+         1868938,
+         33436
+        ],
+        "wire": {
+         "count": 30,
+         "request_cursor_sha256": "700fedf937ef49aca774fea0ce0816fdfe94749e8e6f6f305b2c3ee75862c80f",
+         "terminal_sentinel": [
+          1,
+          3,
+          6,
+          1,
+          4,
+          1,
+          32473,
+          71,
+          1,
+          2,
+          0
+         ]
+        }
+       },
+       "ticks": [
+        [
+         19,
+         5
+        ],
+        [
+         19,
+         1
+        ]
+       ]
+      },
+      {
+       "before": {
+        "guard": {
+         "as_bytes": [
+          1073741824,
+          1073741824
+         ],
+         "cpu": 1,
+         "threads": 1
+        },
+        "idle": {
+         "nonloopback": 0,
+         "queue_drops": 0,
+         "rx": 0,
+         "tx": 0
+        },
+        "kib": {
+         "VmHWM": 33436,
+         "VmRSS": 33056,
+         "VmSize": 53948
+        },
+        "usage": [
+         1869683,
+         33436
+        ]
+       },
+       "case": "wide-bulkwalk",
+       "client": {
+        "case": "wide-bulkwalk",
+        "end_kib": {
+         "VmHWM": 31700,
+         "VmRSS": 31700,
+         "VmSize": 126872
+        },
+        "end_usage": [
+         6713870,
+         31624
+        ],
+        "guard": {
+         "as_bytes": [
+          1073741824,
+          1073741824
+         ],
+         "cpu": 0,
+         "threads": 2
+        },
+        "result": {
+         "column_counts": [
+          727,
+          727,
+          727,
+          727,
+          727,
+          727,
+          727,
+          728,
+          727,
+          728,
+          624,
+          727,
+          727,
+          727,
+          727,
+          727,
+          727,
+          727,
+          728,
+          727,
+          728,
+          624,
+          727,
+          727,
+          727,
+          727,
+          727,
+          727,
+          727,
+          728,
+          727,
+          728
+         ],
+         "count": 23064,
+         "first_oid": [
+          1,
+          3,
+          6,
+          1,
+          4,
+          1,
+          32473,
+          71,
+          2,
+          1,
+          1,
+          1
+         ],
+         "last_oid": [
+          1,
+          3,
+          6,
+          1,
+          4,
+          1,
+          32473,
+          71,
+          2,
+          1,
+          32,
+          1000
+         ],
+         "sha256": "8e7d721ca6c537e0333f6b1f9dcd875bf5a06c843ef775a1b0096ba14d9c38d2",
+         "type_counts": {
+          "COUNTER32": 3636,
+          "GAUGE32": 3533,
+          "INTEGER": 4363,
+          "OCTETS": 4364,
+          "OID": 3532,
+          "TICKS": 3636
+         }
+        },
+        "span_ns": [
+         5942093333,
+         5188218675
+        ],
+        "start_kib": {
+         "VmHWM": 31396,
+         "VmRSS": 31396,
+         "VmSize": 126872
+        },
+        "start_usage": [
+         1525623,
+         31240
+        ]
+       },
+       "fixture": {
+        "datagrams": {
+         "nonloopback": 0,
+         "rx": 923,
+         "sources": 1,
+         "tx": 923
+        },
+        "drain_ms": 25,
+        "errors": 0,
+        "guard": {
+         "as_bytes": [
+          1073741824,
+          1073741824
+         ],
+         "cpu": 1,
+         "threads": 1
+        },
+        "idle": {
+         "nonloopback": 0,
+         "queue_drops": 0,
+         "rx": 0,
+         "tx": 0
+        },
+        "kib": {
+         "VmHWM": 33436,
+         "VmRSS": 33056,
+         "VmSize": 53948
+        },
+        "usage": [
+         2527335,
+         33436
+        ],
+        "wire": {
+         "count": 923,
+         "request_cursor_sha256": "296e2d36019288c08a34c7848668246b40a7af18ede05ee98e321145936483ee",
+         "terminal_sentinel": [
+          1,
+          3,
+          6,
+          1,
+          4,
+          1,
+          32473,
+          71,
+          2,
+          2,
+          0
+         ]
+        }
+       },
+       "ticks": [
+        [
+         608,
+         143
+        ],
+        [
+         633,
+         42
+        ]
+       ]
+      }
+     ],
+     "drain": {
+      "drain_ms": 50,
+      "guard": {
+       "as_bytes": [
+        1073741824,
+        1073741824
+       ],
+       "cpu": 1,
+       "threads": 1
+      },
+      "idle": {
+       "nonloopback": 0,
+       "queue_drops": 0,
+       "rx": 0,
+       "tx": 0
+      },
+      "kib": {
+       "VmHWM": 33436,
+       "VmRSS": 33056,
+       "VmSize": 53948
+      },
+      "usage": [
+       2528141,
+       33436
+      ],
+      "worker_sources": 1
+     },
+     "end": {
+      "guard": {
+       "as_bytes": [
+        1073741824,
+        1073741824
+       ],
+       "cpu": 0,
+       "threads": 2
+      },
+      "kib": {
+       "VmHWM": 31700,
+       "VmRSS": 31700,
+       "VmSize": 126872
+      },
+      "usage": [
+       6714589,
+       31624
+      ]
+     },
+     "position": 2,
+     "start": {
+      "guard": {
+       "as_bytes": [
+        1073741824,
+        1073741824
+       ],
+       "cpu": 0,
+       "threads": 2
+      },
+      "header": {
+       "cpu": 0,
+       "guard": {
+        "as_bytes": [
+         1073741824,
+         1073741824
+        ],
+        "cpu": 0,
+        "threads": 1
+       },
+       "memory_kib": {
+        "VmHWM": 21932,
+        "VmRSS": 21932,
+        "VmSize": 42400
+       },
+       "negative_cap": "ENOMEM",
+       "packages": {
+        "pyasn1": [
+         "0.6.5",
+         32,
+         "b2a05c1c389f2d1c0056a7102af76be5ef7baffc359456212305c214c66498a6"
+        ],
+        "pysnmp": [
+         "7.1.38",
+         155,
+         "438ecee338e2333cbe011554e6171e1095637b386c11e5442cba251b4c1db736"
+        ]
+       },
+       "usage": [
+        205208,
+        21856
+       ]
+      },
+      "kib": {
+       "VmHWM": 31084,
+       "VmRSS": 31084,
+       "VmSize": 125848
+      },
+      "usage": [
+       347078,
+       30984
+      ]
+     }
+    }
+   ]
+  }
+ ],
+ "profile": "wide-sparse-table",
+ "revision": 1
+}
