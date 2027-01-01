@@ -1,8 +1,20 @@
 from __future__ import annotations
 
-from trishul_snmp.types import NullValue, OctetStringValue, TimeTicksValue
+from dataclasses import replace
+
+import pytest
+
+from trishul_snmp.types import IntegerValue, NullValue, OctetStringValue, TimeTicksValue
 from trishul_snmp.wire.message import SnmpMessage, decode_message, encode_message
-from trishul_snmp.wire.pdu import Pdu, PduType, RawVarBind, build_null_varbinds, build_raw_varbinds
+from trishul_snmp.wire.pdu import (
+    Pdu,
+    PduType,
+    RawVarBind,
+    build_null_varbinds,
+    build_raw_varbinds,
+    decode_pdu,
+    encode_pdu,
+)
 
 
 def test_snmp_get_message_roundtrip() -> None:
@@ -92,3 +104,42 @@ def test_raw_varbind_builder_helpers() -> None:
     assert explicit_varbinds[0].oid == (1, 3, 6, 1)
     assert isinstance(explicit_varbinds[0].value, OctetStringValue)
     assert isinstance(explicit_varbinds[1].value, TimeTicksValue)
+
+
+class _FalseRows(tuple[RawVarBind, ...]):
+    def __bool__(self) -> bool:
+        return False
+
+
+class _UnsizedRows(tuple[RawVarBind, ...]):
+    def __bool__(self) -> bool:
+        raise AssertionError("codec consulted truth instead of iterating")
+
+    def __len__(self) -> int:
+        raise AssertionError("codec consulted length instead of iterating")
+
+
+@pytest.mark.parametrize("rows_type", [tuple, _FalseRows, _UnsizedRows])
+@pytest.mark.parametrize("row_count", [0, 1])
+@pytest.mark.parametrize(
+    ("version", "kind"), [(0, PduType.RESPONSE), (1, PduType.RESPONSE), (0, PduType.TRAP)]
+)
+def test_varbinds_encoded_by_iteration(
+    version: int, kind: PduType, row_count: int, rows_type: type[tuple[RawVarBind, ...]]
+) -> None:
+    row = RawVarBind((1, 3, 6, 1, 2, 1, 1, 7, 0), IntegerValue(17))
+    rows = (row,) * row_count
+    if kind == PduType.TRAP:
+        reference = Pdu(kind, 0, 0, 0, rows, enterprise=(1, 3, 6, 1, 4, 1, 8072))
+    else:
+        reference = Pdu(kind, 10, 0, 0, rows)
+    # Use Pdu directly: the trap builder normalizes its iterable to a plain tuple.
+    pdu = replace(reference, varbinds=rows_type(rows))
+    encoded_pdu = encode_pdu(pdu)
+    assert encoded_pdu == encode_pdu(reference)
+    assert decode_pdu(encoded_pdu) == reference
+
+    reference_message = SnmpMessage(version, "public", reference)
+    encoded_message = encode_message(replace(reference_message, pdu=pdu))
+    assert encoded_message == encode_message(reference_message)
+    assert decode_message(encoded_message) == reference_message

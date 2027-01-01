@@ -14,6 +14,7 @@ from trishul_snmp.types import (
     SnmpValueType,
 )
 from trishul_snmp.wire.asn1 import (
+    _append_oid_payload,
     _decode_ip_address,
     _decode_oid,
     _decode_signed_integer,
@@ -26,6 +27,7 @@ from trishul_snmp.wire.asn1 import (
     encode_value,
 )
 from trishul_snmp.wire.ber import (
+    _decode_tlv_bounds,
     append_tlv,
     append_tlv_header,
     decode_tlv,
@@ -136,9 +138,15 @@ def build_trap_pdu(
 
 
 def _append_varbind_list(buf: bytearray, varbinds: tuple[RawVarBind, ...]) -> None:
+    # A tuple subclass can override truth or length independently of iteration.
+    if type(varbinds) is tuple and not varbinds:
+        append_tlv_header(buf, _SEQUENCE_TAG, 0)
+        return
     vb_buf = bytearray()
+    oid_bytes = bytearray()
     for varbind in varbinds:
-        oid_bytes = _encode_oid(varbind.oid)
+        oid_bytes.clear()
+        _append_oid_payload(oid_bytes, varbind.oid)
         val_bytes = encode_value(varbind.value)
         oid_len = len(oid_bytes)
         if oid_len < 0x80:
@@ -267,33 +275,61 @@ def _encode_varbind(varbind: RawVarBind) -> bytes:
     return encode_tlv(_SEQUENCE_TAG, buf)
 
 
+def _decode_varbind_list_sliced(data: bytes, offset: int) -> tuple[tuple[RawVarBind, ...], int]:
+    """Preserve slicing semantics for bytes subclasses."""
+    tag, content, new_offset = decode_tlv(data, offset)
+    if tag != _SEQUENCE_TAG:
+        raise ProtocolError(f"Expected VarBindList SEQUENCE, found 0x{tag:02x}")
+    inner_offset = 0
+    content_len = len(content)
+    varbinds: list[RawVarBind] = []
+    append = varbinds.append
+    while inner_offset < content_len:
+        vb_tag, vb_content, inner_offset = decode_tlv(content, inner_offset)
+        if vb_tag != _SEQUENCE_TAG:
+            raise ProtocolError(f"Expected VarBind SEQUENCE, found 0x{vb_tag:02x}")
+        oid_tag, oid_content, vb_offset = decode_tlv(vb_content, 0)
+        if oid_tag != _OID_TAG:
+            raise ProtocolError(f"Expected OBJECT IDENTIFIER, found 0x{oid_tag:02x}")
+        oid = _decode_oid(oid_content)
+        value_tag, value_content, value_offset = decode_tlv(vb_content, vb_offset)
+        value = decode_value_from(value_tag, value_content)
+        if value_offset != len(vb_content):
+            raise ProtocolError("Unexpected trailing BER content")
+        append(RawVarBind(oid=oid, value=value))
+    if inner_offset != content_len:
+        raise ProtocolError("Unexpected trailing BER content")
+    return tuple(varbinds), new_offset
+
+
 def _decode_varbind_list(
     data: bytes | bytearray | memoryview, offset: int
 ) -> tuple[tuple[RawVarBind, ...], int]:
-    if isinstance(data, bytes):
-        tag, content, new_offset = decode_tlv(data, offset)
+    if type(data) is bytes:
+        tag, inner_offset, new_offset = _decode_tlv_bounds(data, offset, len(data))
         if tag != _SEQUENCE_TAG:
             raise ProtocolError(f"Expected VarBindList SEQUENCE, found 0x{tag:02x}")
-        inner_offset = 0
-        content_len = len(content)
         varbinds: list[RawVarBind] = []
         append = varbinds.append
-        while inner_offset < content_len:
-            vb_tag, vb_content, inner_offset = decode_tlv(content, inner_offset)
+        while inner_offset < new_offset:
+            vb_tag, vb_start, inner_offset = _decode_tlv_bounds(data, inner_offset, new_offset)
             if vb_tag != _SEQUENCE_TAG:
                 raise ProtocolError(f"Expected VarBind SEQUENCE, found 0x{vb_tag:02x}")
-            oid_tag, oid_content, vb_offset = decode_tlv(vb_content, 0)
+            oid_tag, oid_start, vb_offset = _decode_tlv_bounds(data, vb_start, inner_offset)
             if oid_tag != _OID_TAG:
                 raise ProtocolError(f"Expected OBJECT IDENTIFIER, found 0x{oid_tag:02x}")
-            oid = _decode_oid(oid_content)
-            value_tag, value_content, value_offset = decode_tlv(vb_content, vb_offset)
-            value = decode_value_from(value_tag, value_content)
-            if value_offset != len(vb_content):
+            oid = _decode_oid(data[oid_start:vb_offset])
+            value_tag, value_start, value_offset = _decode_tlv_bounds(data, vb_offset, inner_offset)
+            value = decode_value_from(value_tag, data[value_start:value_offset])
+            if value_offset != inner_offset:
                 raise ProtocolError("Unexpected trailing BER content")
             append(RawVarBind(oid=oid, value=value))
-        if inner_offset != content_len:
+        if inner_offset != new_offset:
             raise ProtocolError("Unexpected trailing BER content")
         return tuple(varbinds), new_offset
+
+    if isinstance(data, bytes):
+        return _decode_varbind_list_sliced(data, offset)
 
     tag, content_view, new_offset = decode_tlv_view(data, offset)
     if tag != _SEQUENCE_TAG:

@@ -6,7 +6,36 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
 
-## [Unreleased]
+## [0.7.4] — Unreleased
+
+### Fixed
+
+- **Lazy MIB bundles (#50, partial #51, #72)** now retry failed reads and reuse loaded modules. An accurate manifest name directs filtered queries to one file. Qualified names and imported enum labels also resolve when a file has a stale label, including after a filtered search. A cold miss may still read every file to verify the module is absent; the zero-read cold-miss goal in #51 remains open. Numeric lookup of an unindexed descendant such as `sysUpTime.0` checks the remaining modules for duplicate aliases. Displaying a matching structural scalar instance obtained from another bundle also verifies an unindexed parent in the receiving bundle, rather than missing an unread canonical scalar. See the [external-match study](benchmark-studies/external-match-display.md) and the [bundle contract](bundles.md) for canonical ordering and read costs.
+- **SNMPv1 bulk requests (#52):** A pooled GETBULK emulated with GETNEXT keeps returning results from longer columns when another column ends, like the standalone manager. On an agent error, both entry points keep previously collected results and the last GETNEXT request ID. Valid indices identify the original caller target; zero or an out-of-range index identifies no target and is returned as zero.
+- **Pooled request cleanup (#98):** If a pooled SNMPv1 or v2c request cannot be encoded, the pool releases its reserved request ID.
+- **UDP lifecycle (#71):** Closing a dual-stack pool starts shutdown for both socket families before waiting. Server shutdown coordinates with an in-progress bind, and opening a manager again after endpoint loss no longer trusts a stale open flag. A delayed callback from a retired pool socket no longer fails requests after the pool reopens (#90).
+- **Release checks (#70)** refuse populated virtualenv destinations. The local gate builds into a fresh directory under `--dist-dir`, upgrades pip in each smoke environment and checks both CLI versions and the installed module for each artifact outside the checkout. A checkout on `PYTHONPATH` can no longer hide missing CLI files.
+- **Ecosystem validation** preserves existing worker configuration and compile directories when a caller reuses a work directory. The validator now passes its generated worker configuration through a private pipe rather than leaving it in that directory and redacts community strings from validation failures (#100). The worker and its CLIs ignore the caller's `PYTHONPATH` and `PYTHONHOME` so they test the requested installation.
+
+### Added
+
+- **CI checks (#101, #102):** Pull requests run focused UDP lifecycle and junction checks on Windows and verify the built wheel and sdist without publishing either.
+- **Notification drop metrics (#73):** Both listener classes expose `udp_queue_drops` for datagrams discarded before the listener could dequeue them. Existing `dropped` and `drop_counts` still count listener rejections only. Queue overflows do not trigger `on_error`.
+
+### Changed
+
+- The [corrected installed-wheel comparison](benchmarks-0.7.4-corrected.md) compares 0.7.2, 0.7.3 and the unreleased candidate after the three compatibility fixes. It reports checked replies, cold MIB read costs and loopback regressions separately. The [December 29 comparison](benchmarks-0.7.4.md) measured an earlier candidate.
+- **Size-capped GETBULK replies (#75, #109):** The responder reuses encoded varbinds when fitting a reply to its byte limit. The live byte path no longer constructs an unused truncated message, and repeater preparation is bounded by the remaining varbind budget. Source callback order, validation of discarded rows, the ordered response prefix and wire bytes are preserved. See the [responder work study](benchmark-studies/responder-work.md).
+- **Request allocations (#107):** Standalone and pooled request expiry reuse callbacks; smaller private pooled pending records keep the correlation keys and validation state. The [allocation study](benchmark-studies/dispatch-expiry.md) measures resource use without claiming lower fleet latency.
+- **Community wire codec (#103, #108):** Encoding removes intermediate message-body and per-row OID payload copies. Only an exact built-in empty tuple uses the empty-list shortcut; tuple subclasses retain iteration-based encoding without consulting their custom truth or length methods. See the [tuple-subclass compatibility study](benchmark-studies/varbind-tuple-compatibility.md). Decoding avoids a redundant version peek on the community-only pooled path, uses a fast path for OIDs with only single-octet BER subidentifiers, and uses bounded offsets for immutable-byte varbind lists. Mixed routing, public value types and validation remain intact. See the [encoder](benchmark-studies/community-encode.md) and [decoder](benchmark-studies/community-decode.md) studies for workload-specific evidence.
+- **Subtree walks:** The exclusive-bound experiment (#111) is reverted to preserve the original prefix, strict ordering and duplicate checks for response OIDs supplied by custom security models. The earlier 15–21% CPU-time reduction in isolated 200-row fixtures is **not shipped**. Restoring the original checks raised paired median CPU time versus the optimized candidate by 22.9%/21.1% for GETBULK and 13.9%/13.9% for GETNEXT in two matched runs; versus the published wheels the ratios were within 3.3% of unity, not proof of equivalence. This is an in-process traversal measurement, not network latency. Compatibility takes precedence. See the [walk and rollback study](benchmark-studies/walk-bounds.md).
+- **Notification member binding:** Reuse the reserved-OID set and avoid repeatedly scanning already-consumed leading payload entries. Preserve earliest-unused prefix matching, positional fallback for unresolved members, raw varbinds and strict validation. See the [notification work study](benchmark-studies/notification-work.md).
+- Evaluated but rejected alternatives for [standalone lifecycle](benchmark-studies/standalone-lifecycle.md), [pooled fan-out](benchmark-studies/pool-fanout.md), [lazy MIB discovery](benchmark-studies/lazy-mib-trie.md) and [responder table operations](benchmark-studies/responder-table.md) do not ship. The responder work study also rejects the bounded-prefix buffer and the cooperative scheduling change. The [queue-overload trial](benchmark-studies/notification-work.md) did not justify its cost on accepted traffic; the original UDP queue behavior is retained. Unknown-module cold misses still require discovery when optional sidecars cannot prove completeness (#51).
+- **Benchmark interpretation (#74):** The [responder benchmark](benchmarks.md#responder-byte-path-benchmark) times the bytes the responder sends, checks them before timing, and reports fitting and capped replies separately. The two published 16-host comparisons are historical; neither has a paired runner in this checkout.
+
+---
+
+## [0.7.3] — 2026-12-21
 
 Security hardening, correctness fixes, and hot-path optimizations covering issues #56–#65.
 

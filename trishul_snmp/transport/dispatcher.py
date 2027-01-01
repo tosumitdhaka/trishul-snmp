@@ -16,6 +16,7 @@ from trishul_snmp.errors import (
     TransportError,
 )
 from trishul_snmp.security.model import SecurityModel
+from trishul_snmp.transport._timeout import _expire_request
 from trishul_snmp.transport.udp import UdpClient
 from trishul_snmp.wire.pdu import Pdu, PduType, RawVarBind
 
@@ -216,13 +217,9 @@ class RequestDispatcher:
         future: asyncio.Future[Pdu] = loop.create_future()
         self._pending[request_id] = future
 
-        def _on_timeout() -> None:
-            if not future.done():
-                future.set_exception(
-                    RequestTimeoutError("SNMP request timed out waiting for a response")
-                )
-
-        timer = loop.call_later(self._timeout, _on_timeout)
+        timer = loop.call_later(
+            self._timeout, _expire_request, future, "SNMP request timed out waiting for a response"
+        )
         try:
             await self._client.send(encoded_message)
             return await future

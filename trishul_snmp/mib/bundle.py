@@ -10,6 +10,13 @@ from trishul_snmp.mib.registry import MibRegistry, NodeValueMetadata
 from trishul_snmp.types import OID, OidMatch
 
 
+def _search_candidates(record: MibModuleRecord, type_filter: str | None) -> Iterator[MibNode]:
+    if type_filter != "NOTIFICATION-TYPE":
+        yield from record.objects.values()
+    if type_filter != "OBJECT-TYPE":
+        yield from record.notifications.values()
+
+
 class MibBundle:
     """Loaded MIB artifact set used for translation and enrichment."""
 
@@ -72,9 +79,7 @@ class MibBundle:
         type_filter: str | None = None,
     ) -> Iterator[MibNode]:
         """Iterate over object nodes, optionally filtered by module and object_type."""
-        for mod_name, mod_record in self._registry.modules.items():
-            if module is not None and mod_name != module:
-                continue
+        for mod_record in self._registry.iter_module_records(module):
             for node in mod_record.objects.values():
                 if type_filter is not None and node.object_type != type_filter:
                     continue
@@ -86,9 +91,7 @@ class MibBundle:
         module: str | None = None,
     ) -> Iterator[MibNode]:
         """Iterate over notification nodes, optionally filtered by module."""
-        for mod_name, mod_record in self._registry.modules.items():
-            if module is not None and mod_name != module:
-                continue
+        for mod_record in self._registry.iter_module_records(module):
             yield from mod_record.notifications.values()
 
     def search(
@@ -104,15 +107,8 @@ class MibBundle:
             return []
         needle = query.lower()
         results: list[MibNode] = []
-        for mod_name, mod_record in self._registry.modules.items():
-            if module is not None and mod_name != module:
-                continue
-            candidates: list[MibNode] = []
-            if type_filter != "NOTIFICATION-TYPE":
-                candidates.extend(mod_record.objects.values())
-            if type_filter != "OBJECT-TYPE":
-                candidates.extend(mod_record.notifications.values())
-            for node in candidates:
+        for mod_record in self._registry.iter_module_records(module):
+            for node in _search_candidates(mod_record, type_filter):
                 if type_filter is not None and node.object_type != type_filter:
                     continue
                 name_match = needle in node.name.lower()

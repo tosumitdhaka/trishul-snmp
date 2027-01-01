@@ -6,7 +6,16 @@ from dataclasses import dataclass
 
 from trishul_snmp.errors import ProtocolError
 from trishul_snmp.wire.asn1 import _decode_signed_integer, _encode_signed_integer
-from trishul_snmp.wire.ber import append_tlv, decode_tlv, encode_tlv, expect_end
+from trishul_snmp.wire.ber import (
+    append_tlv,
+    append_tlv_header,
+    decode_length,
+    decode_tlv,
+    decode_tlv_view,
+    encode_length,
+    encode_tlv,
+    expect_end,
+)
 from trishul_snmp.wire.pdu import Pdu, PduType, decode_pdu_from, encode_pdu
 
 _SEQUENCE_TAG = 0x30
@@ -66,7 +75,63 @@ def _encode_message_python(message: SnmpMessage) -> bytes:
     buf = bytearray(_V2C_VERSION_TLV if message.version == SNMP_V2C_VERSION else _V1_VERSION_TLV)
     append_tlv(buf, _OCTET_STRING_TAG, _encode_community(message.community))
     buf.extend(encode_pdu(message.pdu))
-    return encode_tlv(_SEQUENCE_TAG, bytes(buf))
+    return encode_tlv(_SEQUENCE_TAG, buf)
+
+
+def _tlv_content_budget(limit: int) -> int:
+    """Largest content length whose single-tag TLV fits, or negative if none fits."""
+    # Start with the minimum (short-form) header, then allow for long-form
+    # lengths. At UDP sizes at most two extra length octets are needed.
+    size = limit - 2
+    while size >= 0 and 1 + len(encode_length(size)) + size > limit:
+        size -= 1
+    return size
+
+
+def _split_envelope(
+    encoded: bytes | memoryview, field_count: int
+) -> tuple[int, memoryview, memoryview]:
+    """Split our encoder's TLV into its fixed fields and final nested TLV."""
+    tag, body, _ = decode_tlv_view(encoded)
+    offset = 0
+    for _ in range(field_count):
+        length, start = decode_length(body, offset + 1)
+        offset = start + length
+    return tag, body[:offset], body[offset:]
+
+
+def _fit_encoded_bulk_response(encoded: bytes, limit: int) -> tuple[int, bytes] | None:
+    """Trim a locally encoded response, reusing varbind bytes and retaining whole TLVs."""
+    msg_tag, msg_fields, pdu = _split_envelope(encoded, 2)  # version, community
+    pdu_tag, pdu_fields, vb_list = _split_envelope(pdu, 3)  # request-id, status, index
+    list_tag, rows, _ = decode_tlv_view(vb_list)
+
+    # Work from the outside in: reserve each enclosing header at the size it
+    # will actually need after truncation, not its pre-truncation size.
+    pdu_budget = _tlv_content_budget(limit) - len(msg_fields)
+    list_budget = _tlv_content_budget(pdu_budget) - len(pdu_fields)
+    row_budget = _tlv_content_budget(list_budget)
+    if row_budget < 0:
+        return None
+
+    end = count = 0
+    while end < len(rows):
+        length, start = decode_length(rows, end + 1)
+        if start + length > row_budget:
+            break
+        end = start + length
+        count += 1
+
+    list_size = 1 + len(encode_length(end)) + end
+    pdu_content_size = len(pdu_fields) + list_size
+    pdu_size = 1 + len(encode_length(pdu_content_size)) + pdu_content_size
+    header = bytearray()
+    append_tlv_header(header, msg_tag, len(msg_fields) + pdu_size)
+    header.extend(msg_fields)
+    append_tlv_header(header, pdu_tag, pdu_content_size)
+    header.extend(pdu_fields)
+    append_tlv_header(header, list_tag, end)
+    return count, b"".join((header, rows[:end]))
 
 
 def _decode_message_python(data: bytes) -> SnmpMessage:

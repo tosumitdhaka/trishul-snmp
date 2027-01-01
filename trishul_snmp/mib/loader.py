@@ -26,8 +26,8 @@ _SIDECAR_FILENAMES = {"manifest.json", "oid_index.json"}
 @dataclass(frozen=True, slots=True)
 class _LoadedDirectory:
     module_paths: tuple[Path, ...]
-    oid_index: dict[OID, _OidIndexEntry]
-    manifest_module_map: dict[str, Path] | None = None
+    oid_index: dict[OID, _OidIndexEntry] | None
+    manifest_modules: dict[Path, str | None] | None = None
 
 
 def load_bundle(path: str | Path, *, lazy: bool = False) -> MibBundle:
@@ -46,11 +46,12 @@ def load_bundle(path: str | Path, *, lazy: bool = False) -> MibBundle:
 
     if source.is_dir():
         loaded = _discover_directory(source)
-        if lazy and loaded.manifest_module_map and loaded.oid_index:
+        # A valid, empty index can describe a catalog with only duplicate OIDs.
+        if lazy and loaded.manifest_modules and loaded.oid_index is not None:
             registry = MibRegistry(
                 {},
                 oid_index=loaded.oid_index,
-                lazy_modules=loaded.manifest_module_map,
+                manifest_modules=loaded.manifest_modules,
                 module_loader=_load_module_json,
             )
             return MibBundle(registry, source=source)
@@ -63,7 +64,7 @@ def load_bundle(path: str | Path, *, lazy: bool = False) -> MibBundle:
 def _build_registry(
     module_paths: tuple[Path, ...],
     *,
-    oid_index: dict[OID, _OidIndexEntry],
+    oid_index: dict[OID, _OidIndexEntry] | None,
 ) -> MibRegistry:
     """Load module files into a registry, rejecting duplicate module names.
 
@@ -96,9 +97,9 @@ def _load_module_json(path: Path) -> MibModuleRecord:
 def _discover_directory(path: Path) -> _LoadedDirectory:
     manifest_path = path / "manifest.json"
     module_paths: tuple[Path, ...]
-    manifest_module_map: dict[str, Path] | None = None
+    manifest_modules: dict[Path, str | None] | None = None
     if manifest_path.exists():
-        module_paths, manifest_module_map = _module_entries_from_manifest(path, manifest_path)
+        module_paths, manifest_modules = _module_entries_from_manifest(path, manifest_path)
     else:
         module_paths = tuple(
             sorted(
@@ -115,17 +116,17 @@ def _discover_directory(path: Path) -> _LoadedDirectory:
         )
 
     oid_index_path = path / "oid_index.json"
-    oid_index = _load_oid_index(oid_index_path) if oid_index_path.exists() else {}
+    oid_index = _load_oid_index(oid_index_path) if oid_index_path.exists() else None
     return _LoadedDirectory(
         module_paths=module_paths,
         oid_index=oid_index,
-        manifest_module_map=manifest_module_map,
+        manifest_modules=manifest_modules,
     )
 
 
 def _module_entries_from_manifest(
     bundle_dir: Path, manifest_path: Path
-) -> tuple[tuple[Path, ...], dict[str, Path]]:
+) -> tuple[tuple[Path, ...], dict[Path, str | None]]:
     manifest = _read_json(manifest_path)
     if not isinstance(manifest, dict):
         raise BundleValidationError("Manifest must be a JSON object", path=manifest_path)
@@ -144,9 +145,7 @@ def _module_entries_from_manifest(
             path=manifest_path,
         )
 
-    module_paths: list[Path] = []
-    module_map: dict[str, Path] = {}
-    seen_files: set[Path] = set()
+    modules: dict[Path, str | None] = {}
     resolved_dir = bundle_dir.resolve()
     for entry in raw_modules:
         file_name = _manifest_module_filename(entry, manifest_path=manifest_path)
@@ -156,23 +155,20 @@ def _module_entries_from_manifest(
                 "Manifest module file must stay within the bundle directory",
                 path=manifest_path,
             )
-        if module_path in seen_files:
+        if module_path in modules:
             continue
         if not module_path.exists():
             raise BundleValidationError(
                 f"Manifest references a missing module file {file_name!r}",
                 path=manifest_path,
             )
-        seen_files.add(module_path)
-        module_paths.append(module_path)
         declared_name = (
             entry.get("module")
             if isinstance(entry, dict) and isinstance(entry.get("module"), str)
             else None
         )
-        mod_key = sys.intern(declared_name if declared_name else module_path.stem)
-        module_map[mod_key] = module_path
-    return tuple(module_paths), module_map
+        modules[module_path] = sys.intern(declared_name) if declared_name else None
+    return tuple(modules), modules
 
 
 def _module_paths_from_manifest(bundle_dir: Path, manifest_path: Path) -> tuple[Path, ...]:

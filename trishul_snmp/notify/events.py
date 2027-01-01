@@ -33,6 +33,7 @@ _PDU_TYPE_NAMES = {
 }
 _SYS_UPTIME_INSTANCE_OID: OID = (1, 3, 6, 1, 2, 1, 1, 3, 0)
 _SNMP_TRAP_OID_INSTANCE_OID: OID = (1, 3, 6, 1, 6, 3, 1, 1, 4, 1, 0)
+_RESERVED_NOTIFICATION_OIDS = frozenset((_SYS_UPTIME_INSTANCE_OID, _SNMP_TRAP_OID_INSTANCE_OID))
 _SNMP_TRAPS_PREFIX: OID = (1, 3, 6, 1, 6, 3, 1, 1, 5)
 
 
@@ -406,39 +407,44 @@ def _build_member_bindings(
         return ()
 
     payload_varbinds = tuple(
-        varbind
-        for varbind in varbinds
-        if varbind.oid not in {_SYS_UPTIME_INSTANCE_OID, _SNMP_TRAP_OID_INSTANCE_OID}
+        varbind for varbind in varbinds if varbind.oid not in _RESERVED_NOTIFICATION_OIDS
     )
 
     matched: list[VarBind | None] = [None] * len(declared_members)
-    used_indices: set[int] = set()
-    unresolved_slots: set[int] = set()
-
-    # First pass: match declared members by OID prefix (exact or instance suffix).
-    if bundle is not None:
-        for slot, member in enumerate(declared_members):
-            member_node = bundle.resolve_node(member.module, member.object)
-            if member_node is None:
-                unresolved_slots.add(slot)
+    # All positions below first_unused have been consumed. Only out-of-order
+    # matches need entries in used_ahead; an ordered payload scans each entry once.
+    first_unused = 0
+    used_ahead: set[int] = set()
+    unresolved_slots: list[int] = []
+    payload_count = len(payload_varbinds)
+    for slot, member in enumerate(declared_members):
+        node = bundle.resolve_node(member.module, member.object) if bundle is not None else None
+        if node is None:
+            unresolved_slots.append(slot)
+            continue
+        member_oid = node.oid
+        prefix_len = len(member_oid)
+        for idx in range(first_unused, payload_count):
+            if idx in used_ahead:
                 continue
-            member_oid = member_node.oid
-            prefix_len = len(member_oid)
-            for idx, vb in enumerate(payload_varbinds):
-                if idx in used_indices:
-                    continue
-                if vb.oid[:prefix_len] == member_oid:
-                    matched[slot] = vb
-                    used_indices.add(idx)
-                    break
-    else:
-        unresolved_slots.update(range(len(declared_members)))
+            vb = payload_varbinds[idx]
+            if vb.oid[:prefix_len] != member_oid:
+                continue
+            matched[slot] = vb
+            if idx == first_unused:
+                first_unused += 1
+                while first_unused in used_ahead:
+                    used_ahead.remove(first_unused)
+                    first_unused += 1
+            else:
+                used_ahead.add(idx)
+            break
 
-    # Second pass: positional fallback only for slots whose member OID could not be resolved.
-    for slot in sorted(unresolved_slots):
-        if slot < len(payload_varbinds) and slot not in used_indices:
+    # Only unresolved members fall back to their own positions. These slots
+    # are distinct, so assigning one cannot affect another positional claim.
+    for slot in unresolved_slots:
+        if first_unused <= slot < payload_count and slot not in used_ahead:
             matched[slot] = payload_varbinds[slot]
-            used_indices.add(slot)
 
     return tuple(
         NotificationMemberBinding(member=member, varbind=varbind)

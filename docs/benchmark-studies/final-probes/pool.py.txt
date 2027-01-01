@@ -1,0 +1,168 @@
+"""Matched IPv4 loopback-shaped fake UDP (no network I/O). Fixed ports, distinct replies.
+
+Each action uses public pool.get for one numeric scalar per destination. Queue all replies
+on the event loop before delivery: genuine overlapping live request IDs, transport parse,
+dispatch and public response conversion; no responder under test. Cold includes open/close.
+Returns sideband wire records for verification AFTER timing. No addresses or request IDs
+are part of the stable proof except the fixed expected fixture destinations.
+"""
+import asyncio
+import atexit
+
+from trishul_snmp import SnmpClientPool
+from trishul_snmp.types import IntegerValue
+
+HOST = "127.0.0.1"
+PORT = 40000
+OID = (1, 3, 6, 1, 2, 1, 1, 7, 0)
+COMMUNITY = b"\x04\x06public"
+OID_TLV = bytes.fromhex("06082b06010201010700")
+ZEROES = bytes.fromhex("020100020100")
+
+
+def need(value):
+    if not value:
+        raise AssertionError("fixture equivalence failed")
+
+
+def field(tag, content):
+    return bytes((tag, len(content))) + content
+
+
+def message(version, pdu, request_id, value, suffix=0):
+    binding = field(0x30, OID_TLV[:-1] + bytes((suffix,)) + value)
+    return field(0x30, bytes((2, 1, version)) + COMMUNITY +
+                 field(pdu, request_id + ZEROES + field(0x30, binding)))
+
+
+class Endpoint(asyncio.DatagramTransport):
+    def __init__(self, protocol, loop):
+        self.protocol = protocol
+        self.loop = loop
+        self.closing = False
+        self.records = []
+        self.mode = "same"
+
+    def sendto(self, data, addr):
+        request_id = data[15:17 + data[16]]
+        val = bytes((2, 1, addr[1] - PORT + 1))
+        suffix = (addr[1] - PORT) if self.mode == "changing" else 0
+        reply = message(data[4], 0xA2, request_id, val, suffix)
+        self.records.append((addr, data, request_id, reply))
+        self.loop.call_soon(self.protocol.datagram_received, reply, addr)
+
+    def is_closing(self):
+        return self.closing
+
+    def close(self):
+        self.closing = True
+        self.protocol.connection_lost(None)
+
+
+def fanout(controls=False):
+    loop = asyncio.new_event_loop()
+
+    async def endpoint(factory, *, sock):
+        sock.close()
+        proto = factory()
+        tr = Endpoint(proto, loop)
+        proto.connection_made(tr)
+        return tr, proto
+
+    loop.create_datagram_endpoint = endpoint
+    pool = SnmpClientPool(timeout=1, retries=0)
+    loop.run_until_complete(pool.open())
+    def shutdown():
+        loop.run_until_complete(pool.close())
+        loop.close()
+    atexit.register(shutdown)
+
+    def case(n, version, cold, mode="same"):
+        if mode == "fresh":
+            targets = tuple(tuple(list(OID)) for _ in range(n))
+            need(len(set(map(id, targets))) == n)
+        elif mode == "changing":
+            targets = tuple((*OID[:-1], i) for i in range(n))
+        else:
+            targets = (OID,) * n
+
+        def protocol(index):
+            return version or (index % 2 + 1)
+
+        async def do():
+            p = SnmpClientPool(timeout=1, retries=0) if cold else pool
+            if cold:
+                await p.open()
+            transport = p._transport._v4_transport
+            transport.records.clear()
+            transport.mode = mode
+            try:
+                sock_open = p.socket_count
+                result = await asyncio.gather(*(
+                    p.get(HOST, targets[i], port=PORT + i, community="public", version=protocol(i))
+                    for i in range(n)
+                ))
+            finally:
+                if cold:
+                    await p.close()
+            return p, result, transport, sock_open
+
+        def verify(value):
+            p, result, tr, sockets = value
+            need(len(result) == len(tr.records) == n and sockets == 1 and p.socket_count == int(not cold))
+            need(not p._transport._pending_v12 and not p._transport._issued_request_ids)
+            ids = set()
+            proof = bytearray()
+            for index, (resp, (addr, request, rid, reply)) in enumerate(zip(result, tr.records, strict=True)):
+                need(addr == (HOST, PORT + index))
+                need(rid[0] == 2 and rid[1] == len(rid) - 2)
+                number = int.from_bytes(rid[2:], "big", signed=True)
+                need(0 < number < 2**31 and number == resp.request_id and number not in ids)
+                ids.add(number)
+                suffix = targets[index][-1]
+                wire_version = protocol(index) - 1
+                need(request == message(wire_version, 0xA0, rid, b"\x05\x00", suffix))
+                val = bytes((2, 1, index+1))
+                need(reply == message(wire_version, 0xA2, rid, val, suffix))
+                need(resp.error_status == resp.error_index == 0 and len(resp.varbinds) == 1)
+                vb, = resp.varbinds
+                need(vb.oid == targets[index] and type(vb.value) is IntegerValue and vb.value.value == index+1)
+                fixed = b"\x02\x04\x01\x02\x03\x04"
+                proof.extend((PORT + index).to_bytes(2, "big"))
+                proof.extend(message(wire_version, 0xA0, fixed, b"\x05\x00", suffix))
+                proof.extend(message(wire_version, 0xA2, fixed, val, suffix))
+            return bytes(proof)
+        return f"v{version}_{n}_{mode}_ipv4_distinct", lambda: loop.run_until_complete(do()), verify
+
+    cases = {("cold" if cold else "warm") + f"_{n}_v{v}": case(n,v,cold)
+            for v in (1,2) for cold in (False,True) for n in (1,4,16,64)}
+
+    if controls:
+        cases.update({
+            f"warm_{n}_{mode}_v{v}": case(n,v,False,mode)
+            for v in (1,2,0) for n in (16,64) for mode in ("fresh","changing")
+        })
+    return cases
+
+
+
+import socket
+
+def churn():
+    loop = asyncio.new_event_loop()
+    atexit.register(loop.close)
+    def case(n):
+        pool = SnmpClientPool()
+        tr = pool._transport
+        async def action():
+            return [await tr.resolve_target("127.0.0.1", 12000+i) for i in range(n)]
+        def verify(result):
+            if len(result) != n or not all(row == (socket.AF_INET, ("127.0.0.1",12000+i)) for i,row in enumerate(result)):
+                raise AssertionError("unexpected resolution")
+            return bytes(row[0] for row in result)
+        return f"ipv4_resolve_{n}", lambda: loop.run_until_complete(action()), verify
+    return {"over_limit_rescan":case(2048), "within_limit_rescan":case(256)}
+
+
+def prepare():
+    return fanout()

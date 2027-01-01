@@ -12,13 +12,46 @@ concurrency:
 
 jobs:
 
+  # Nonpublishing; no path filter that could miss a packaging input.
+  packages:
+    name: Packages
+    if: github.event_name == 'pull_request'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/packages.yml
+
   # ------------------------------------------------------------------ #
-  # All quality gates live in the reusable `quality` workflow, shared
-  # with the release (tag) pipeline. This guarantees main/PR CI and the
-  # tag path run byte-identical checks: ruff lint + format check, strict
+  # The reusable `quality` workflow is also called by the tag pipeline.
+  # Main/PR CI and tags share these Linux checks: ruff lint + format, strict
   # mypy, pytest matrix (3.10-3.13) with >=95% coverage enforcement, and
   # the live-snmpd integration job.
   # ------------------------------------------------------------------ #
   quality:
     name: Quality
     uses: ./.github/workflows/quality.yml
+
+  # PR-only native coverage supplements the shared Linux/release gates.
+  # The pull_request branch filters above apply to the PR base, so this
+  # runs both on children into release/** and on the parent into main.
+  windows-regressions:
+    name: Windows (junctions and UDP)
+    if: github.event_name == 'pull_request'
+    runs-on: windows-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install test dependencies
+        run: python -m pip install "pytest>=8.0" "pytest-asyncio>=0.23"
+      - name: Native junction rejection and UDP lifecycle/loopback
+        run: >-
+          python -m pytest -q -ra
+          tests/test_windows_junctions.py
+          tests/test_udp_lifecycle.py
+          tests/test_pr2_transport_perf_packaging.py::test_v2c_manager_concurrent_gather_pipelining
+          tests/test_v072_optimizations.py::test_snmp_client_pool_v1_get_bulk_and_walk

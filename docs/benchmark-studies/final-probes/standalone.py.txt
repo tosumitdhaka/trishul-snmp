@@ -1,0 +1,157 @@
+"""Benign public GET fixture, no network traffic. Correct wire/public answers checked after timing.
+Warm direct sync mirrors #98. Deferred single and 64 distinct routes await actual completion.
+Retry/exhaust cause real expiry handlers to run without measuring intentional idle delays:
+only in these cases, the harness sets the loop's timer deadline to the present.
+Cancellation is ordinary task cancellation. No cryptographic calls or synthetic traffic on a network.
+"""
+from __future__ import annotations
+import asyncio
+import atexit
+import socket
+from trishul_snmp import SnmpClientPool, V1Manager, V2cManager
+from trishul_snmp.errors import RequestTimeoutError
+from trishul_snmp.types import IntegerValue
+
+OID = (1, 3, 6, 1, 2, 1, 1, 7, 0)
+HOST = "127.0.0.1"
+PORT = 40000
+FIXED = b"\x02\x04\x01\x02\x03\x04"
+def must(v):
+    if not v:
+        raise AssertionError("fixture/wire mismatch")
+def tlv(tag, body):
+    must(len(body) < 128)
+    return bytes((tag,len(body)))+body
+def message(v, pdu, ident, value):
+    binding = tlv(0x30,bytes.fromhex("06082b06010201010700")+value)
+    body = ident + bytes.fromhex("020100020100") + tlv(0x30, binding)
+    return tlv(0x30,bytes((2,1,v)) + b"\x04\x06public" + tlv(pdu,body))
+
+class Fixture:
+    def __init__(self, standalone=0):
+        self.standalone=standalone
+        self.loop=asyncio.new_event_loop()
+        self.loop.create_datagram_endpoint=self.endpoint
+        # When true, a real timer expires on the following event-loop tick.
+        self.immediate=False
+        orig=self.loop.call_at
+        def at(when,cb,*args,**kw):
+            return orig(self.loop.time() if self.immediate else when, cb,*args,**kw)
+        self.loop.call_at=at
+        if standalone:
+            # No DNS or outbound traffic; public standalone uses its normal multiplexed path.
+            async def resolve(host, port, **kw):
+                must((host,port)==(HOST,PORT))
+                return [(socket.AF_INET,socket.SOCK_DGRAM,socket.IPPROTO_UDP,"",(HOST,PORT))]
+            self.loop.getaddrinfo=resolve
+            self.pool=(V1Manager if standalone==1 else V2cManager)(host=HOST,port=PORT,community="public",timeout=10,retries=1)
+        else:
+            self.pool=SnmpClientPool(timeout=10, retries=0)
+        self.loop.run_until_complete(self.pool.open())
+        self.history=[]
+        self.pending=[]
+        self.mode="sync"
+        self.sends=0
+    async def endpoint(self,factory,*,sock):
+        sock.close()
+        self.protocol=factory()
+        self.protocol.connection_made(self)
+        self.closed=False
+        return self,self.protocol
+    def is_closing(self):
+        return self.closed
+    def close(self):
+        self.closed=True
+        self.protocol.connection_lost(None)
+    def finish(self):
+        self.loop.run_until_complete(self.pool.close())
+        self.loop.close()
+    def sendto(self,data,addr):
+        self.sends+=1
+        rid=data[15:17+data[16]]
+        idx=addr[1]-PORT
+        val=bytes((2,1,idx+1))
+        reply=message(data[4],0xA2,rid,val)
+        self.history.append((addr,data,rid,reply))
+        if self.mode=="hold":
+            self.pending.append((reply,addr))
+        elif self.mode=="deferred":
+            self.loop.call_soon(self.protocol.datagram_received,reply,addr)
+        elif self.mode=="sync" or (self.mode=="retry" and self.sends==2):
+            self.protocol.datagram_received(reply,addr)
+        elif self.mode=="cancel":
+            self.loop.call_soon(asyncio.current_task().cancel)
+    async def one(self,v,i):
+        if self.standalone:
+            must(v==self.standalone)
+            return await self.pool.get(OID)
+        return await self.pool.get(HOST,OID,port=PORT+i,version=v,community="public",
+                                   retries=int(self.mode in {"retry","timeout"}))
+    def before(self,v,n,mode):
+        self.mode=mode
+        self.history.clear()
+        self.pending.clear()
+        self.sends=0
+        self.immediate=mode in {"retry","timeout"}
+    async def act(self,v,n):
+        try:
+            if n==1:
+                result = [await self.one(v,0)]
+            else:
+                result = await asyncio.gather(*(self.one(v,i) for i in range(n)))
+            return "ok",result
+        except RequestTimeoutError as e:
+            must(self.mode=="timeout" and str(e)=="SNMP request timed out waiting for a response")
+            return "timeout",[]
+        except asyncio.CancelledError:
+            if self.mode!="cancel":
+                raise
+            return "cancel",[]
+    def verify(self,v,n,mode,answer):
+        status,results=answer
+        want=mode if mode in {"timeout","cancel"} else "ok"
+        must(status==want)
+        must(len(results)==(n if want=="ok" else 0))
+        if self.standalone:
+            disp=self.pool._session.dispatcher
+            must(not disp._issued_request_ids and not disp._pending and self.pool._session._client.is_open)
+        else:
+            must(self.pool.socket_count==1 and not self.pool._transport._issued_request_ids
+                 and not self.pool._transport._pending_v12)
+        attempts=2 if mode in {"retry","timeout"} else n
+        must(self.sends==len(self.history)==attempts)
+        proof=bytearray(status.encode())
+        ids={}
+        for k,(addr,request,field,reply) in enumerate(self.history):
+            i=k if n>1 else 0
+            route=0 if self.standalone else i
+            must(addr==(HOST,PORT+route))
+            number=int.from_bytes(field[2:],"big",signed=True)
+            must(field[:2]==bytes([2,len(field)-2]) and 0<number<2**31)
+            must(number==ids.setdefault(i,number))
+            val=bytes((2,1,route+1))
+            must(request==message(v-1,0xA0,field,b"\x05\x00") and reply==message(v-1,0xA2,field,val))
+            if want=="ok":
+                r=results[i]
+                must(r.request_id==number and r.error_status==r.error_index==0 and len(r.varbinds)==1)
+                b,=r.varbinds
+                must(b.oid==OID and type(b.value) is IntegerValue and b.value.value==route+1)
+            proof.extend(message(v-1,0xA0,FIXED,b"\x05\x00"))
+            if want=="ok" and (mode!="retry" or k==1):
+                proof.extend(message(v-1,0xA2,FIXED,val))
+        must(len(set(ids.values()))==n)
+        return bytes(proof)
+    def case(self,v,n,mode):
+        def action():
+            self.before(v,n,mode)
+            return self.loop.run_until_complete(self.act(v,n))
+        return f"ipv4_v{v}_{mode}_{n}",action,lambda answer:self.verify(v,n,mode,answer)
+def prepare():
+    stand1, stand2 = Fixture(1), Fixture(2)
+    for fx in (stand1, stand2):
+        atexit.register(fx.finish)
+    return {
+        f"stand_{mode}_v{v}": fx.case(v, 1, mode)
+        for v, fx in ((1, stand1), (2, stand2))
+        for mode in ("sync", "deferred")
+    }

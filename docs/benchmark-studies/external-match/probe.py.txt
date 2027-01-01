@@ -1,0 +1,158 @@
+"""Public, answer-gated external OidMatch display benchmark, with separate read census."""
+from __future__ import annotations
+
+import atexit
+import json
+import tempfile
+from collections.abc import Callable
+from dataclasses import asdict
+from pathlib import Path
+from typing import Any
+
+from trishul_snmp import __version__, load_bundle
+from trishul_snmp.types import OidMatch
+
+O = (1, 3, 6, 1, 4, 1, 32473, 15)
+I = (*O, 0)
+AUX = (*O[:-1], 16)
+KINDS = ("empty", "misc", "indexed")
+HISTORICAL = __version__ in ("0.7.2", "0.7.3")
+
+
+def oid(value: tuple[int, ...]) -> str:
+    return ".".join(map(str, value))
+
+
+def write(root: Path, kind: str) -> None:
+    names = ["Z-MIB", "A-MIB"] + ([] if kind == "empty" else ["OTHER-MIB"])
+    entries = []
+    hints = {}
+    for name in names:
+        scalar = {"class": "objecttype", "object_type": "OBJECT-TYPE",
+                  "syntax": "INTEGER", "nodetype": "scalar"}
+        if name == "OTHER-MIB":
+            objects = {"other": {"oid": oid(AUX), **scalar}}
+            hints[oid(AUX)] = {"module": name, "object": "other"}
+        else:
+            objects = {"stateInstance": {"oid": oid(I), "object_type": "OBJECT IDENTIFIER",
+                                         "class": "objectidentifier"}}
+            if kind != "indexed" or name == "A-MIB":
+                objects["state"] = {"oid": oid(O), **scalar}
+                if kind == "indexed":
+                    hints[oid(O)] = {"module": name, "object": "state"}
+        payload = {"module": name, "language": "SMIv2", "generated_by": "trishul-smi",
+                   "schema_version": "1.1", "objects": objects, "notifications": {},
+                   "types": {}, "imports": {}}
+        (root / (name + ".json")).write_text(json.dumps(payload))
+        entries.append({"module": name, "file": name + ".json"})
+    (root / "manifest.json").write_text(json.dumps({"modules": entries}))
+    (root / "oid_index.json").write_text(json.dumps({"oids": hints}))
+
+
+def proof(value: Any) -> bytes:
+    return json.dumps(asdict(value) if isinstance(value, OidMatch) else value,
+                      sort_keys=True, separators=(",", ":")).encode()
+
+
+def exact() -> OidMatch:
+    return OidMatch(O, "A-MIB", "state", O, (), "objecttype", "OBJECT-TYPE", "scalar")
+
+
+def display() -> OidMatch:
+    return OidMatch(I, "A-MIB", "state", O, (0,), "objecttype", "OBJECT-TYPE", "scalar")
+
+
+def foreign(root: Path) -> OidMatch:
+    m = load_bundle(root).lookup(I)
+    if m != OidMatch(I, "A-MIB", "stateInstance", I, (), "objectidentifier",
+                     "OBJECT IDENTIFIER", None):
+        raise ValueError("wrong raw external match")
+    return m
+
+
+def prep_case(root: Path, m: OidMatch, op: str, warm: bool, fixture: str) -> Any:
+    def operation(b: Any) -> Any:
+        if op == "lookup":
+            return b.lookup(O)
+        if op == "symbol":
+            return b.display_symbolic_from_match(m)
+        return b.display_match(m)
+
+    target = proof(exact() if op == "lookup" else display().symbolic if op == "symbol" else display())
+    b0 = load_bundle(root, lazy=True)
+    if warm:
+        tuple(b0.modules)  # already settled, independent of the API being measured
+    if proof(operation(b0)) != target:
+        return "unsupported"
+    held: list[Any] = []
+
+    def action() -> Any:
+        if warm:
+            return operation(b0)
+        held.append(load_bundle(root, lazy=True))
+        return operation(held[0])
+
+    def verify(answer: Any) -> bytes:
+        got = proof(answer)
+        if got != target:
+            raise ValueError("unexpected public result")
+        held.clear()
+        return got
+
+    return fixture, action, verify
+
+
+def prepare() -> dict[str, Any]:
+    tmp = tempfile.TemporaryDirectory()
+    atexit.register(tmp.cleanup)
+    cases = {}
+    for kind in KINDS:
+        root = Path(tmp.name, kind)
+        root.mkdir()
+        write(root, kind)
+        m = foreign(root)
+        # Historical releases eagerly open a valid empty index. Keep this
+        # contract separate, even though their end-to-end display is correct.
+        fixture = "cold-" + kind + ("-eager" if HISTORICAL and kind == "empty" else "-lazy")
+        for op in ("match", "symbol"):
+            cases[f"cold_{kind}_{op}"] = prep_case(root, m, op, False, fixture)
+        if kind == "indexed":
+            cases["cold_indexed_positive"] = prep_case(root, m, "lookup", False, fixture)
+        if kind == "misc":
+            for op in ("match", "symbol"):
+                cases[f"settled_{op}"] = prep_case(root, m, op, True, "settled-misc")
+    return cases
+
+
+def census() -> dict[str, Any]:
+    from unittest.mock import patch
+    from trishul_snmp.mib import loader
+
+    rows = {}
+    with tempfile.TemporaryDirectory() as tmp:
+        for kind in KINDS:
+            root = Path(tmp, kind)
+            root.mkdir()
+            write(root, kind)
+            m = foreign(root)
+            for op in ("display_match", "display_symbolic_from_match"):
+                for prime in ("cold", "preloaded"):
+                    with patch.object(loader, "_load_module_json", wraps=loader._load_module_json) as read:
+                        files: Callable[[], list[str]] = lambda: [c.args[0].stem for c in read.call_args_list]
+                        b = load_bundle(root, lazy=True)
+                        opening = files()
+                        if prime == "preloaded":
+                            b.resolve_node("Z-MIB", "stateInstance")
+                        prep = files()
+                        first = getattr(b, op)(m)
+                        first_files = files()
+                        repeat = getattr(b, op)(m)
+                        expected = display() if op == "display_match" else display().symbolic
+                        result = dict(open=opening, preload=prep[len(opening):],
+                                      first=first_files[len(prep):], repeat=files()[len(first_files):],
+                                      correct=proof(first) == proof(expected),
+                                      symbolic=first.symbolic if op == "display_match" else first)
+                        if proof(first) != proof(repeat):
+                            raise ValueError("unstable display")
+                        rows[f"{kind}-{prime}-{op}"] = result
+    return rows

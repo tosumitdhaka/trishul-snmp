@@ -257,6 +257,12 @@ def _append_base128(buf: bytearray, value: int) -> None:
 
 
 def _encode_oid(oid: tuple[int, ...]) -> bytes:
+    content = bytearray()
+    _append_oid_payload(content, oid)
+    return bytes(content)
+
+
+def _append_oid_payload(content: bytearray, oid: tuple[int, ...]) -> None:
     n = len(oid)
     if n < 2:
         raise ProtocolError("OBJECT IDENTIFIER requires at least two arcs")
@@ -277,7 +283,6 @@ def _encode_oid(oid: tuple[int, ...]) -> bytes:
     # For first arc 2 the combined value is 80 + second_arc and may span
     # multiple base-128 bytes (second arcs >= 40 are valid).
     combined = first * 40 + second
-    content = bytearray()
     append = content.append
     if combined < 0x80:
         append(combined)
@@ -294,7 +299,6 @@ def _encode_oid(oid: tuple[int, ...]) -> bytes:
             raise ProtocolError(f"OID arc {arc} exceeds maximum {_OID_ARC_MAX}")
         else:
             _append_base128(content, arc)
-    return bytes(content)
 
 
 def _decode_oid(content: bytes | memoryview) -> tuple[int, ...]:
@@ -316,6 +320,11 @@ def _decode_oid(content: bytes | memoryview) -> tuple[int, ...]:
         first_arc, second_arc = 2, first - 80
     if second_arc > _OID_ARC_MAX:
         raise ProtocolError(f"OID subidentifier {second_arc} exceeds maximum {_OID_ARC_MAX}")
+
+    # A seven-bit byte is a complete subidentifier. The general path retains
+    # range/count checks (and their error order) for all other encodings.
+    if type(content) is bytes and n < _MAX_OID_ARCS and content.isascii():
+        return (first_arc, second_arc, *content[1:])
 
     arcs = [first_arc, second_arc]
     append = arcs.append

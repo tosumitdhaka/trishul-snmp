@@ -332,8 +332,7 @@ async def test_walk_fast_path_skips_normalize_targets_per_step(
 # ── (C) Shared-Socket SnmpClientPool ────────────────────────────────────────
 
 
-def test_snmp_client_pool_exports_and_version() -> None:
-    assert trishul_snmp.__version__ == "0.7.3"
+def test_snmp_client_pool_exports() -> None:
     assert SnmpClientPool is ManagerSnmpClientPool
     assert "SnmpClientPool" in trishul_snmp.__all__
 
@@ -804,11 +803,11 @@ def test_lazy_bundle_demand_loads_only_hit_module_and_materializes_on_scan(
     # 0 module JSON files parsed during load_bundle(..., lazy=True)!
     assert loaded_files == []
 
-    # Exact + prefix lookup_oid hits only MOD-03-MIB
-    match = bundle.lookup("1.3.6.1.4.1.99999.4.1.0")
+    # An exact indexed numeric lookup hits only MOD-03-MIB.
+    match = bundle.lookup("1.3.6.1.4.1.99999.4.1")
     assert match.module == "MOD-03-MIB"
     assert match.symbol == "obj3"
-    assert match.suffix == (0,)
+    assert match.suffix == ()
     assert loaded_files == ["MOD-03-MIB.json"]
 
     # resolve_symbolic hits only MOD-07-MIB
@@ -832,7 +831,12 @@ def test_lazy_bundle_demand_loads_only_hit_module_and_materializes_on_scan(
     assert node.status is node3.status
     assert node.syntax is node3.syntax
 
-    # search() transparently materializes all remaining modules
+    # A proper prefix cannot exclude an omitted descendant. Read each remaining module once.
+    assert bundle.lookup("1.3.6.1.4.1.99999.4.1.0").suffix == (0,)
+    assert len(set(loaded_files)) == len(loaded_files) == 10
+    assert bundle.lookup("1.3.6.1.4.1.99999.4.1.0").suffix == (0,)
+    assert len(loaded_files) == 10
+
     found = bundle.search("Metric number 9")
     assert len(found) == 1
     assert found[0].module == "MOD-09-MIB"

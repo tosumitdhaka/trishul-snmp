@@ -22,6 +22,7 @@ from trishul_snmp.errors import (
     TransportError,
 )
 from trishul_snmp.security.usm import UsmModel
+from trishul_snmp.transport._timeout import _expire_request
 from trishul_snmp.transport.udp import (
     _IGNORED_UDP_ERRNOS,
     _SOCKET_CLS,
@@ -61,11 +62,7 @@ def _arm_timeout(
     timeout: float,
     message: str,
 ) -> asyncio.TimerHandle:
-    def _on_timeout() -> None:
-        if not future.done():
-            future.set_exception(RequestTimeoutError(message))
-
-    return loop.call_later(timeout, _on_timeout)
+    return loop.call_later(timeout, _expire_request, future, message)
 
 
 def _peek_snmp_version(data: bytes) -> int | None:
@@ -84,7 +81,6 @@ def _peek_snmp_version(data: bytes) -> int | None:
 
 @dataclass(slots=True)
 class _PendingCommunityRequest:
-    request_id: int
     peer_ip: str
     peer_port: int
     expected_version: int
@@ -96,9 +92,6 @@ class _PendingCommunityRequest:
 @dataclass(slots=True)
 class _PendingV3Request:
     request_id: int
-    msg_id: int
-    peer_ip: str
-    peer_port: int
     model: UsmModel
     family: int
     future: asyncio.Future[Pdu]
@@ -117,12 +110,14 @@ class _PoolDatagramProtocol(asyncio.DatagramProtocol):
         family: int,
         max_datagram_size: int,
         closed: asyncio.Future[None],
+        is_current: Callable[[_PoolDatagramProtocol], bool],
         on_datagram: Callable[[bytes, str, int], None],
         on_close: Callable[[int, Exception | None], None],
     ) -> None:
         self._family = family
         self._max_datagram_size = max_datagram_size
         self._closed = closed
+        self._is_current = is_current
         self._on_datagram = on_datagram
         self._on_close = on_close
         self.transport: asyncio.DatagramTransport | None = None
@@ -158,9 +153,12 @@ class _PoolDatagramProtocol(asyncio.DatagramProtocol):
             self._send_error = exc
 
     def connection_lost(self, exc: Exception | None) -> None:
-        self._on_close(self._family, exc)
-        if not self._closed.done():
-            self._closed.set_result(None)
+        try:
+            if self._is_current(self):
+                self._on_close(self._family, exc)
+        finally:
+            if not self._closed.done():
+                self._closed.set_result(None)
 
 
 class SharedUdpTransport:
@@ -249,13 +247,18 @@ class SharedUdpTransport:
 
         self._fail_all_pending(TransportError("Shared UDP pool transport is closed"))
 
-        for transport, closed in ((v4_transport, v4_closed), (v6_transport, v6_closed)):
-            if transport is None:
-                continue
-            transport.close()
+        # Start both closes before cancellation can interrupt a wait for either family.
+        for transport in (v4_transport, v6_transport):
+            if transport is not None:
+                transport.close()
+        for closed in (v4_closed, v6_closed):
             if closed is not None:
                 with contextlib.suppress(Exception):
-                    await closed
+                    await asyncio.shield(closed)
+
+    def _is_current_protocol(self, protocol: _PoolDatagramProtocol) -> bool:
+        # A retired endpoint can still receive callbacks after its family socket reopens.
+        return protocol is self._v4_protocol or protocol is self._v6_protocol
 
     async def _open_family_socket(
         self, family: int
@@ -278,6 +281,7 @@ class SharedUdpTransport:
                 family=family,
                 max_datagram_size=self._max_datagram_size,
                 closed=closed,
+                is_current=self._is_current_protocol,
                 on_datagram=self._handle_inbound_datagram,
                 on_close=self._handle_family_closed,
             )
@@ -429,24 +433,23 @@ class SharedUdpTransport:
         transport, protocol = await self._ensure_socket(family)
 
         request_id = self._new_request_id()
-        pdu = Pdu(
-            pdu_type=pdu_type,
-            request_id=request_id,
-            error_status=error_status,
-            error_index=error_index,
-            varbinds=varbinds,
-        )
-        encoded = encode_message(SnmpMessage(version=version, community=community, pdu=pdu))
-        community_bytes = community.encode("utf-8", errors="surrogateescape")
-
-        attempts = retries + 1
-        last_timeout: RequestTimeoutError | None = None
-        loop = asyncio.get_running_loop()
         try:
+            pdu = Pdu(
+                pdu_type=pdu_type,
+                request_id=request_id,
+                error_status=error_status,
+                error_index=error_index,
+                varbinds=varbinds,
+            )
+            encoded = encode_message(SnmpMessage(version=version, community=community, pdu=pdu))
+            community_bytes = community.encode("utf-8", errors="surrogateescape")
+
+            attempts = retries + 1
+            last_timeout: RequestTimeoutError | None = None
+            loop = asyncio.get_running_loop()
             for _ in range(attempts):
                 future: asyncio.Future[Pdu] = loop.create_future()
                 pending = _PendingCommunityRequest(
-                    request_id=request_id,
                     peer_ip=peer_ip,
                     peer_port=port,
                     expected_version=version,
@@ -566,9 +569,6 @@ class SharedUdpTransport:
                 future: asyncio.Future[Pdu] = loop.create_future()
                 pending = _PendingV3Request(
                     request_id=request_id,
-                    msg_id=msg_id,
-                    peer_ip=peer_ip,
-                    peer_port=port,
                     model=model,
                     family=family,
                     future=future,
@@ -608,6 +608,11 @@ class SharedUdpTransport:
             return
 
         normalized_ip = _normalize_peer_ip(source_ip)
+        # With no other protocol in flight, the community decoder validates the
+        # envelope/version itself; retain the version router for mixed workloads.
+        if self._pending_v12 and not self._pending_v3 and not self._pending_discovery:
+            self._dispatch_community_datagram(data, normalized_ip, source_port)
+            return
         version = _peek_snmp_version(data)
         if version in (0, 1):
             self._dispatch_community_datagram(data, normalized_ip, source_port)

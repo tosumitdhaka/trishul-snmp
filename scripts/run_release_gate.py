@@ -8,14 +8,17 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
+import sysconfig
 import tempfile
 import time
 import venv
 import zipfile
 from collections import Counter
 from dataclasses import asdict, dataclass, field
+from importlib import import_module, metadata
 from pathlib import Path
 from typing import Any
 
@@ -39,6 +42,7 @@ class ReleaseGateReport:
     tool_python: str
     project_version: str
     wheel_path: str | None = None
+    sdist_path: str | None = None
     wheel_test_venv: str | None = None
     steps: list[StepResult] = field(default_factory=list)
 
@@ -64,7 +68,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(
             "Run the local release gate: ruff, mypy, pytest, coverage, "
-            "wheel build, base-wheel smoke test, and temporary venv cleanup."
+            "wheel/sdist build, installed-artifact smoke tests, and temporary venv cleanup."
         )
     )
     parser.add_argument(
@@ -76,16 +80,22 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "--verify-installed-version",
+        metavar="VERSION",
+        help="Check an installed distribution with isolated venv Python outside the checkout",
+    )
+    parser.add_argument(
         "--dist-dir",
         type=Path,
         default=REPO_ROOT / "dist",
-        help="Directory containing built distributions (default: ./dist)",
+        help="Parent for each run's fresh distribution directory (default: ./dist)",
     )
     parser.add_argument(
         "--wheel-test-venv",
         type=Path,
         help=(
-            "Explicit venv path used for wheel smoke tests. "
+            "New or empty directory for the wheel smoke-test venv; "
+            "no symlinks, junctions, or '..' in the path. "
             "If omitted, a temporary venv is created and cleaned up automatically."
         ),
     )
@@ -123,16 +133,17 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.verify_installed_version is not None:
+        print(_verify_installed_version(args.verify_installed_version))
+        return 0
     if args.smoke_port <= 0:
         parser.error("--smoke-port must be > 0")
 
     settings = Settings(
         tool_python=_resolve_tool_python(args.python),
         project_version=_read_project_version(REPO_ROOT / "pyproject.toml"),
-        dist_dir=args.dist_dir.expanduser().resolve(),
-        wheel_test_venv=None
-        if args.wheel_test_venv is None
-        else args.wheel_test_venv.expanduser().resolve(),
+        dist_dir=args.dist_dir,
+        wheel_test_venv=args.wheel_test_venv,
         keep_wheel_test_venv=args.keep_wheel_test_venv,
         smoke_host=args.smoke_host,
         smoke_port=args.smoke_port,
@@ -189,6 +200,8 @@ def _run_release_gate(settings: Settings) -> ReleaseGateReport:
         "mypy",
         lambda: _run_checked([str(settings.tool_python), "-m", "mypy", "trishul_snmp", "scripts"]),
     )
+    # Also exercise the async/UDP deadline and cancellation tests without coverage
+    # instrumentation. The coverage pass checks a different execution mode plus the 95% floor.
     _record_step(
         report,
         "pytest",
@@ -219,6 +232,7 @@ def _run_release_gate(settings: Settings) -> ReleaseGateReport:
         "wheel duplicate check",
         lambda: _check_wheel_duplicates(report),
     )
+    _record_step(report, "sdist smoke test", lambda: _sdist_smoke_test(settings, report))
     _record_step(
         report,
         "wheel smoke test",
@@ -265,12 +279,19 @@ def _read_project_version(pyproject_path: Path) -> str:
 
 
 def _build_distributions(settings: Settings, report: ReleaseGateReport) -> str:
-    _run_checked([str(settings.tool_python), "-m", "hatch", "build"])
-    wheel_path = settings.dist_dir / f"trishul_snmp-{settings.project_version}-py3-none-any.whl"
-    if not wheel_path.exists():
-        raise ReleaseGateError(f"Built wheel was not found at {wheel_path}")
-    report.wheel_path = str(wheel_path)
-    return f"wheel={wheel_path.name}"
+    dist_dir = _checked_directory_path(settings.dist_dir)
+    dist_dir.mkdir(parents=True, exist_ok=True)
+    # Keep these outputs for inspection, without replacing or selecting any prior run's files.
+    stage = Path(tempfile.mkdtemp(prefix="release-", dir=dist_dir))
+    _run_checked([str(settings.tool_python), "-m", "hatch", "build", str(stage)])
+    basename = f"trishul_snmp-{settings.project_version}"
+    wheel = stage / f"{basename}-py3-none-any.whl"
+    sdist = stage / f"{basename}.tar.gz"
+    for artifact in (wheel, sdist):
+        if artifact.is_symlink() or not artifact.is_file():
+            raise ReleaseGateError(f"Fresh artifact was not found at {artifact}")
+    report.wheel_path, report.sdist_path = str(wheel), str(sdist)
+    return f"wheel={wheel}; sdist={sdist}"
 
 
 def _check_wheel_duplicates(report: ReleaseGateReport) -> str:
@@ -285,45 +306,19 @@ def _check_wheel_duplicates(report: ReleaseGateReport) -> str:
 def _wheel_smoke_test(settings: Settings, report: ReleaseGateReport) -> str:
     wheel_path = _require_wheel_path(report)
     wheel_test_venv, created_temp = _prepare_wheel_test_venv(settings.wheel_test_venv)
-    wheel_python = wheel_test_venv / _bin_dir_name() / _python_name()
-    wheel_tsnmp = wheel_test_venv / _bin_dir_name() / _executable_name("tsnmp")
-
     keep_venv = settings.keep_wheel_test_venv or not created_temp
     detail = ""
     try:
-        _create_venv(wheel_test_venv)
-        _run_checked([str(wheel_python), "-m", "pip", "install", str(wheel_path)])
+        wheel_test_venv = _create_venv(wheel_test_venv)
+        wheel_tsnmp = wheel_test_venv / _bin_dir_name() / _executable_name("tsnmp")
+        result = _install_and_check(wheel_test_venv, wheel_path, settings.project_version)
+        _run_checked([str(wheel_tsnmp), "get", "--help"], installed=True)
+        _run_checked([str(wheel_tsnmp), "get", "--snmp-version", "3", "--help"], installed=True)
+        _run_checked([str(wheel_tsnmp), "trap", "--snmp-version", "3", "--help"], installed=True)
 
-        version_result = _run_checked([str(wheel_tsnmp), "version"])
-        installed_version = version_result.stdout.strip()
-        if installed_version != settings.project_version:
-            raise ReleaseGateError(
-                f"Wheel smoke test version mismatch: expected {settings.project_version}, "
-                f"got {installed_version}"
-            )
-
-        import_result = _run_checked(
-            [
-                str(wheel_python),
-                "-c",
-                (
-                    "from trishul_snmp import "
-                    "UsmLocalEngine, V2cManager, V3Manager, V3Notifier, load_bundle; "
-                    "print('import ok')"
-                ),
-            ]
-        )
-        import_output = import_result.stdout.strip()
-        if import_output != "import ok":
-            raise ReleaseGateError(f"Unexpected import smoke output: {import_output!r}")
-
-        _run_checked([str(wheel_tsnmp), "get", "--help"])
-        _run_checked([str(wheel_tsnmp), "get", "--snmp-version", "3", "--help"])
-        _run_checked([str(wheel_tsnmp), "trap", "--snmp-version", "3", "--help"])
-
-        detail_parts = [f"tsnmp version={installed_version}", import_output, "cli help ok"]
+        detail_parts = [result, "cli help ok"]
         if settings.smoke_host is not None:
-            live_result = _run_checked(
+            _run_checked(
                 [
                     str(wheel_tsnmp),
                     "get",
@@ -334,9 +329,10 @@ def _wheel_smoke_test(settings: Settings, report: ReleaseGateReport) -> str:
                     "--community",
                     settings.smoke_community,
                     "1.3.6.1.2.1.1.3.0",
-                ]
+                ],
+                installed=True,
             )
-            detail_parts.append(f"live={live_result.stdout.strip()}")
+            detail_parts.append("live GET ok")
 
         report.wheel_test_venv = str(wheel_test_venv)
         detail = "; ".join(detail_parts)
@@ -347,16 +343,104 @@ def _wheel_smoke_test(settings: Settings, report: ReleaseGateReport) -> str:
             report.wheel_test_venv = None
 
 
+def _sdist_smoke_test(settings: Settings, report: ReleaseGateReport) -> str:
+    if report.sdist_path is None:
+        raise ReleaseGateError("Sdist path is not available; build step must succeed first")
+    with tempfile.TemporaryDirectory(prefix="tsnmp-sdist-smoke-") as tmp:
+        env = _create_venv(Path(tmp).resolve())
+        return _install_and_check(env, Path(report.sdist_path), settings.project_version)
+
+
+def _install_and_check(env: Path, artifact: Path, expected: str) -> str:
+    bin_dir = env / _bin_dir_name()
+    python = bin_dir / _python_name()
+    # Match the tag workflow. Some ensurepip versions (including pip 25.0.1)
+    # parse our "dev" extra as a version when evaluating the "v3" marker.
+    install = [str(python), "-I", "-m", "pip", "install", "--no-cache-dir"]
+    _run_checked([*install, "--upgrade", "pip"], installed=True)
+    _run_checked([*install, str(artifact)], installed=True)
+    result = _check_install(python, expected)
+    for name in ("tsnmp", "trishul-snmp"):
+        cli = bin_dir / _executable_name(name)
+        version = _run_checked([str(cli), "version"], installed=True).stdout.strip()
+        if version != expected:
+            raise ReleaseGateError(f"{name} version mismatch: expected {expected}, got {version}")
+    return f"{result}; both CLI versions={expected}"
+
+
+def _check_install(python: Path, expected: str) -> str:
+    command = [
+        str(python),
+        "-I",
+        str(Path(__file__).resolve()),
+        "--verify-installed-version",
+        expected,
+    ]
+    return _run_checked(command, installed=True).stdout.strip()
+
+
+def _verify_installed_version(expected: str) -> str:
+    if not sys.flags.isolated or sys.prefix == sys.base_prefix:
+        raise ReleaseGateError("Installed-artifact check requires an isolated (-I) virtualenv")
+    if Path.cwd().resolve().is_relative_to(REPO_ROOT):
+        raise ReleaseGateError("Run the installed-artifact check outside the checkout")
+    package = import_module("trishul_snmp")
+    dist = metadata.distribution("trishul-snmp")
+    origin = Path(package.__file__ or "").resolve()
+    site_dir = Path(str(dist.locate_file(""))).resolve()
+    sites = {Path(sysconfig.get_path(key)).resolve() for key in ("purelib", "platlib")}
+    init_file = "trishul_snmp/__init__.py"
+    if (
+        site_dir not in sites
+        or not site_dir.is_relative_to(Path(sys.prefix).resolve())
+        or origin != site_dir / init_file
+        or not any(entry.as_posix() == init_file for entry in (dist.files or []))
+    ):
+        raise ReleaseGateError(f"Module {origin} does not belong to the installed distribution")
+    if package.__version__ != expected or dist.version != expected:
+        raise ReleaseGateError(
+            f"Expected {expected}; module={package.__version__}, distribution={dist.version}"
+        )
+    for name in ("UsmLocalEngine", "V2cManager", "V3Manager", "V3Notifier", "load_bundle"):
+        getattr(package, name)
+    return f"import ok: {origin} ({dist.version})"
+
+
 def _prepare_wheel_test_venv(requested: Path | None) -> tuple[Path, bool]:
     if requested is not None:
-        return _abspath_no_resolve(requested), False
-    return _abspath_no_resolve(Path(tempfile.mkdtemp(prefix="tsnmp-release-gate-"))), True
+        return requested, False
+    # The system temp directory can legitimately have symlinked components.
+    return Path(tempfile.mkdtemp(prefix="tsnmp-release-gate-")).resolve(), True
 
 
-def _create_venv(venv_dir: Path) -> None:
-    if venv_dir.exists():
-        shutil.rmtree(venv_dir)
+def _create_venv(venv_dir: Path) -> Path:
+    venv_dir = _checked_directory_path(venv_dir)
+    if venv_dir.exists() and (not venv_dir.is_dir() or any(venv_dir.iterdir())):
+        raise ReleaseGateError(f"Venv destination must be a new or empty directory: {venv_dir}")
     venv.EnvBuilder(with_pip=True).create(venv_dir)
+    return venv_dir
+
+
+def _checked_directory_path(path: Path) -> Path:
+    path = path.expanduser()
+    if ".." in path.parts:
+        raise ReleaseGateError(f"Directory path must not contain '..': {path}")
+    # Use the same absolute path for validation and for EnvBuilder.
+    path = Path(os.path.abspath(path))
+    for component in (*reversed(path.parents), path):
+        try:
+            info = component.lstat()
+        except FileNotFoundError:
+            break
+        # Windows junctions can redirect directory writes just like symlinks.
+        if (
+            stat.S_ISLNK(info.st_mode)
+            or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+        ):
+            raise ReleaseGateError(
+                f"Directory path must not contain symlinks or junctions: {component}"
+            )
+    return path
 
 
 def _require_wheel_path(report: ReleaseGateReport) -> Path:
@@ -365,21 +449,23 @@ def _require_wheel_path(report: ReleaseGateReport) -> Path:
     return Path(report.wheel_path)
 
 
-def _run_checked(command: list[str]) -> subprocess.CompletedProcess[str]:
+def _run_checked(
+    command: list[str], *, installed: bool = False
+) -> subprocess.CompletedProcess[str]:
+    env = os.environ.copy()
+    env.setdefault("PYTHONUNBUFFERED", "1")
+    if installed:
+        # Console-script launchers cannot pass -I to their interpreter.
+        env.pop("PYTHONPATH", None)
+        env.pop("PYTHONHOME", None)
     return subprocess.run(
         command,
-        cwd=REPO_ROOT,
+        cwd=REPO_ROOT.parent if installed else REPO_ROOT,
         text=True,
         capture_output=True,
         check=True,
-        env=_subprocess_env(),
+        env=env,
     )
-
-
-def _subprocess_env() -> dict[str, str]:
-    env = os.environ.copy()
-    env.setdefault("PYTHONUNBUFFERED", "1")
-    return env
 
 
 def _render_report(report: ReleaseGateReport) -> str:
@@ -390,6 +476,8 @@ def _render_report(report: ReleaseGateReport) -> str:
     ]
     if report.wheel_path is not None:
         lines.append(f"wheel_path: {report.wheel_path}")
+    if report.sdist_path is not None:
+        lines.append(f"sdist_path: {report.sdist_path}")
     if report.wheel_test_venv is not None:
         lines.append(f"wheel_test_venv: {report.wheel_test_venv}")
     lines.append("")
@@ -407,6 +495,9 @@ def _format_exception(exc: Exception) -> str:
 
 
 def _format_command_failure(exc: subprocess.CalledProcessError) -> str:
+    if "--community" in exc.cmd:
+        # A CLI can repeat or reformat the value in either captured stream.
+        return f"command failed with exit code {exc.returncode}: tsnmp get (details withheld)"
     stdout = exc.stdout.strip() if isinstance(exc.stdout, str) else ""
     stderr = exc.stderr.strip() if isinstance(exc.stderr, str) else ""
     detail = f"command failed with exit code {exc.returncode}: {' '.join(exc.cmd)}"

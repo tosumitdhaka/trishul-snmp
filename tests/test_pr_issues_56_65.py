@@ -49,7 +49,6 @@ def test_shared_udp_transport_rejects_cross_host_community_response() -> None:
         loop = asyncio.get_running_loop()
         future: asyncio.Future[Pdu] = loop.create_future()
         transport._pending_v12[101] = _PendingCommunityRequest(
-            request_id=101,
             peer_ip="192.0.2.10",
             peer_port=161,
             expected_version=1,
@@ -101,9 +100,6 @@ def test_shared_udp_transport_rejects_cross_host_v3_and_discovery() -> None:
         v3_fut: asyncio.Future[Pdu] = loop.create_future()
         transport._pending_v3[("198.51.100.1", 161, 88)] = _PendingV3Request(
             request_id=1,
-            msg_id=88,
-            peer_ip="198.51.100.1",
-            peer_port=161,
             model=model,
             family=socket.AF_INET,
             future=v3_fut,
@@ -204,7 +200,6 @@ def test_shared_udp_transport_family_close_fails_discovery_futures() -> None:
         )
         transport._pending_discovery[("::1", 161, 2)] = _PendingDiscovery(socket.AF_INET6, v6_disc)
         transport._pending_v12[1] = _PendingCommunityRequest(
-            request_id=1,
             peer_ip="192.0.2.1",
             peer_port=161,
             expected_version=1,
@@ -214,9 +209,6 @@ def test_shared_udp_transport_family_close_fails_discovery_futures() -> None:
         )
         transport._pending_v3[("192.0.2.1", 161, 3)] = _PendingV3Request(
             request_id=2,
-            msg_id=3,
-            peer_ip="192.0.2.1",
-            peer_port=161,
             model=UsmModel(user=UsmUser(username="ops")),
             family=socket.AF_INET,
             future=v4_v3,

@@ -54,8 +54,9 @@ class SnmpSession:
 
     async def open(self, *, skip_prepare: bool = False) -> None:
         async with self._lock:
-            if self._opened:
+            if self._opened and self._client.is_open:
                 return
+            self._opened = False
             await self._client.open()
             try:
                 if not skip_prepare and hasattr(self._security, "prepare"):

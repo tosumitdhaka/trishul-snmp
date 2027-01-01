@@ -15,7 +15,7 @@
 <br>
 [![XERJ Corpus Hub contributor](https://hub.xerj.org/contributors/tosumitdhaka/badge.svg)](https://hub.xerj.org/contributors/tosumitdhaka)
 
-**4.4×–6.3× faster** hot SNMPv2c API than `pysnmp` · **1.3×–4.9× faster** than pre-sprint `v0.6.2` · **18.9 ms** lazy import (0.66 MiB heap) · **0** core dependencies
+[Historical v0.7.2 benchmarks](#performance--benchmarks): **4.4×–6.3× faster** hot SNMPv2c API than `pysnmp` · **1.3×–4.9× faster** than pre-sprint `v0.6.2` · **18.9 ms** lazy import (0.66 MiB heap) · **0** core dependencies
 
 [Why trishul-snmp](#why-trishul-snmp) · [Quick Start](#quick-start) · [Benchmarks](#performance--benchmarks) · [Capabilities](#capabilities-at-a-glance) · [Rust / PyO3 Alternative](#need-gil-releasing-pyo3-or-native-rust-trishul-snmp-rust) · [Docs](#documentation)
 
@@ -36,11 +36,14 @@
 Use `trishul-snmp` to poll devices asynchronously or handle traps and informs. In a Python 3.10+ virtual environment:
 
 ```sh
-python -m pip install trishul-snmp==0.7.2
+python -m pip install --upgrade pip
+python -m pip install trishul-snmp==0.7.3
 trishul-snmp version
 ```
 
-Expected: `0.7.2`. Then [try a localhost GET](#quick-start) with the read-only SNMPv2c simulator. No device or MIB file is needed.
+Expected for this published version: `0.7.3`. To test the [unreleased 0.7.4 changes](docs/CHANGELOG.md) instead, run `python -m pip install .` from this checkout and confirm `trishul-snmp version` prints `0.7.4`.
+
+Then [try a localhost GET](#quick-start) with the read-only SNMPv2c simulator. No device or MIB file is needed.
 
 Numeric OIDs work without a MIB. For named OIDs, [compile a raw MIB to JSON with `trishul-smi`](https://github.com/tosumitdhaka/trishul-smi/blob/v0.6.1/docs/python-api.md#basic-usage).
 
@@ -53,14 +56,14 @@ Numeric OIDs work without a MIB. For named OIDs, [compile a raw MIB to JSON with
 
 Most Python SNMP stacks force a trade-off between slow, heavy pure-Python abstractions (`pysnmp` + `pyasn1` + runtime MIB compilation) or brittle C bindings (`easysnmp` / Net-SNMP system libraries). `trishul-snmp` delivers an in-tree BER/ASN.1 + SNMPv1/v2c/v3 `asyncio` runtime with zero core dependencies, a shared-socket fleet poller (`SnmpClientPool`), outbound/inbound notifications, a built-in read-only SNMPv2c simulator (`V2cResponder`), and optional compiled-JSON MIB enrichment.
 
-The async managers support read operations (`get`, `get_next`, `get_bulk`, `walk`/`iter_walk`, `bulkwalk`/`iter_bulkwalk`) and `set()`. The built-in simulator is **read-only and SNMPv2c only**.
+The standalone Python managers and `SnmpClientPool` support reads and `set()` for SNMPv1, v2c and v3. The CLI has no SET command. The built-in simulator is **read-only and SNMPv2c only**.
 
 | Capability | `trishul-snmp` (`v0.7.2`) | `pysnmp` (`7.1.32`) | C Bindings (`easysnmp` / Net-SNMP) |
 | :--- | :--- | :--- | :--- |
 | **Core dependencies** | **None** (optional `cryptography>=40` for v3 `authPriv`) | `pyasn1`, `pysmi`, `cryptography` | System `libsnmp` + C compiler |
-| **Async fleet polling** | **1 shared UDP socket** (`SnmpClientPool`, `O(1)` FDs) | Shared `SnmpEngine` (`pyasn1` overhead) | Sync / thread-pool only |
+| **Async fleet polling** | **1 shared IPv4 socket**, plus 1 for IPv6 if needed (`SnmpClientPool`) | Shared `SnmpEngine` (`pyasn1` overhead) | Sync / thread-pool only |
 | **Hot v2c `GET` / `bulkwalk` (200 OIDs)** | **0.14 ms** / **2.81 ms** | 0.60 ms / 17.6 ms | Fast, but blocking |
-| **16 loopback endpoints (concurrent)** | **8,144 req/s** (**4.6× faster**) | 1,783 req/s | Requires threading |
+| **16 loopback endpoints ([historical](docs/benchmarks.md#historical-fleet-comparisons))** | **8,144 req/s** (**4.6× faster**) | 1,783 req/s | Requires threading |
 | **Cold `import` / heap** | **18.9 ms** (0.66 MiB, PEP 562 lazy) | 191.2 ms (18.3 MiB) | Fast, platform-specific wheels |
 | **Typing & static analysis** | **PEP 561 [`py.typed`](trishul_snmp/py.typed)**, `mypy --strict` clean | Partial | Minimal |
 | **MIB enrichment** | Optional pre-compiled JSON (`trishul-smi`), lazy load | Runtime SMI compiler | System Net-SNMP MIB dirs |
@@ -112,9 +115,9 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-### 2. Fleet-Scale Polling Over One Socket (`SnmpClientPool`)
+### 2. Fleet Polling with Shared Sockets (`SnmpClientPool`)
 
-Multiplex concurrent requests across many devices using a single shared UDP socket (`O(1)` file descriptors):
+The pool opens one IPv4 UDP socket and adds one IPv6 socket on the first IPv6 target. Devices share the socket for their address family; adding devices does not add sockets:
 
 ```python
 import asyncio
@@ -208,22 +211,32 @@ trishul-snmp listen --port 1162 --community-env SNMP_COMM --json
 
 ## Performance & Benchmarks
 
-Apples-to-apples Python comparison across **pre-sprint `trishul-snmp v0.6.2`** (`2026-09-29`), **current `trishul-snmp v0.7.2`**, and **`pysnmp 7.1.32`** on the same host (`CPython 3.11.2`, `Linux 6.12.105+` `x86_64`, Intel Xeon 6985P-C 2 vCPUs). Each implementation ran in an isolated subprocess against the same separate-process 16-port UDP loopback responder (`127.0.0.1`, 1,000 OIDs), verifying exact OID/value equivalence before timing (`lookupMib=False` and reused `SnmpEngine` for `pysnmp`). The 16-endpoint pool test uses **16 loopback ports** to isolate client/codec overhead rather than network latency.
+The [corrected 0.7.4 comparison](docs/benchmarks-0.7.4-corrected.md) used installed wheels for 0.7.2, 0.7.3 and the unreleased candidate. On the same host, with client and responder CPUs swapped between runs:
 
-| Workload | v0.6.2 (Pre-Sprint) | v0.7.2 (Current) | pysnmp 7.1.32 | vs v0.6.2 | vs pysnmp |
+- Building the same 476-byte capped GETBULK reply took **59% less median wall time than 0.7.3** in both runs. Replies that already fit showed no consistent improvement.
+- A warm pool polling 64 loopback endpoints took **30–36% longer per batch than 0.7.2** (paired median), but 2–4% less time than 0.7.3. These timings do not predict latency on a device fleet.
+- A filtered MIB hit read one of ten files. To verify a qualified miss or an unindexed scalar instance, the candidate read all ten; repeating the lookup read no more files.
+
+### Historical cross-library comparison
+
+Apples-to-apples Python comparison across **pre-sprint `trishul-snmp v0.6.2`** (`2026-09-29`), **`trishul-snmp v0.7.2`**, and **`pysnmp 7.1.32`** on the same host (`CPython 3.11.2`, `Linux 6.12.105+` `x86_64`, Intel Xeon 6985P-C 2 vCPUs). Each implementation ran in an isolated subprocess against the same separate-process 16-port UDP loopback responder (`127.0.0.1`, 1,000 OIDs), verifying exact OID/value equivalence before timing (`lookupMib=False` and reused `SnmpEngine` for `pysnmp`). The 16-endpoint pool test uses **16 loopback ports** to isolate client/codec overhead rather than network latency.
+
+| Workload | v0.6.2 (Pre-Sprint) | v0.7.2 (measured) | pysnmp 7.1.32 | vs v0.6.2 | vs pysnmp |
 | :--- | ---: | ---: | ---: | ---: | ---: |
 | Cold `import` (median latency) | 86.8 ms | **18.9 ms** | 191.2 ms | **4.6×** | **10.1×** |
 | SNMPv2c GET (1 OID, hot) | 0.18 ms | **0.14 ms** | 0.60 ms | **1.3×** | **4.4×** |
 | SNMPv2c GET (10 OIDs / PDU, hot) | 0.39 ms | **0.24 ms** | 1.24 ms | **1.6×** | **5.1×** |
 | SNMPv2c GET (16 concurrent) | 6.65 ms | **2.00 ms** | 8.73 ms | **3.3×** | **4.4×** |
-| 16-Endpoint Pool (`SnmpClientPool`, 1 socket) | — | **1.97 ms** | 8.98 ms | New | **4.6×** |
+| Historical 16-endpoint pool (`SnmpClientPool`, 1 socket) | — | **1.97 ms** | 8.98 ms | New | **4.6×** |
 | SNMPv2c `bulkwalk` (200 OIDs, hot) | 8.48 ms | **2.81 ms** | 17.6 ms | **3.0×** | **6.3×** |
 
-*Notes:* Peak `tracemalloc` heap on cold import is **0.66 MiB** in `v0.7.2` vs 7.57 MiB in `v0.6.2` (11.5× lower) and 18.31 MiB in `pysnmp` (27.7× lower). Current `v0.7.2` throughputs: 7,282 ops/s (1-OID GET), 4,145 ops/s (10-OID GET), 7,987 req/s (16 concurrent `asyncio.gather`), 8,144 req/s (16-endpoint `SnmpClientPool`), and 356 walks/s (`bulkwalk`, `max_rep=25`).
+The **4.6× fleet speedup** in this table and the **9.19×** in [Benchmarks](docs/benchmarks.md#historical-fleet-comparisons) come from separate historical runs. The checked-in scripts do not reproduce either paired 16-host comparison.
 
-**In-tree BER wire codec hot paths (`v0.6.2` pre-sprint vs `v0.7.2` current, CPython `3.11.2`, Intel Xeon 6985P-C):**
+*Notes:* Peak `tracemalloc` heap on cold import is **0.66 MiB** in `v0.7.2` vs 7.57 MiB in `v0.6.2` (11.5× lower) and 18.31 MiB in `pysnmp` (27.7× lower). Measured `v0.7.2` throughputs: 7,282 ops/s (1-OID GET), 4,145 ops/s (10-OID GET), 7,987 req/s (16 concurrent `asyncio.gather`), 8,144 req/s (16-endpoint `SnmpClientPool`), and 356 walks/s (`bulkwalk`, `max_rep=25`).
 
-| Wire Codec Hot Path | v0.6.2 (Pre-Sprint) | v0.7.2 (Current) | v0.7.2 Throughput | Speedup |
+**In-tree BER wire codec hot paths (`v0.6.2` pre-sprint vs `v0.7.2`, CPython `3.11.2`, Intel Xeon 6985P-C):**
+
+| Wire Codec Hot Path | v0.6.2 (Pre-Sprint) | v0.7.2 (measured) | v0.7.2 Throughput | Speedup |
 | :--- | ---: | ---: | ---: | ---: |
 | SNMPv2c BER encode (1 varbind) | 11.0 µs | **2.66 µs** | 375.6k ops/s | **4.1×** |
 | SNMPv2c BER decode (1 varbind) | 9.13 µs | **5.30 µs** | 188.8k ops/s | **1.7×** |
@@ -283,7 +296,7 @@ For the canonical `tsnmp`/`tsmi` split, tested version pairing, and bundle contr
 <details>
 <summary><strong>Scope & Deliberately Deferred Features</strong></summary>
 
-**Current `v0.7.2` baseline:**
+**Supported scope:**
 - Manager read + `set()` operations, notification send/listen/decode, and narrow read-only SNMPv2c responder/simulator support.
 - SNMPv1 (community), SNMPv2c, and SNMPv3 USM (`noAuthNoPriv`, `authNoPriv` HMAC-MD5/SHA-1/SHA-2, `authPriv` AES-128/192/256 & 3DES-EDE).
 - Async-first Python API first, thin CLI second (`tsnmp` / `trishul-snmp`), PEP 561 typed (`py.typed`).
