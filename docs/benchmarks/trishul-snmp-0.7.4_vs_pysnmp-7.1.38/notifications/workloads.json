@@ -1,0 +1,520 @@
+{
+  "contract": "trishul-benchmark-v1",
+  "profile": "community-notification-integration",
+  "arms": {
+    "T": "trishul-snmp 0.7.4",
+    "D": "PySNMP 7.1.38 v1arch asyncio dispatcher sender",
+    "E": "PySNMP 7.1.38 v3arch asyncio engine and NotificationReceiver"
+  },
+  "resources": {
+    "client_logical_cpus": 1,
+    "peer_logical_cpus": 1,
+    "controller_logical_cpus": 1,
+    "per_process_RLIMIT_AS_bytes": 1073741824,
+    "guest_cpu_swaps": true,
+    "serial_competitors": true
+  },
+  "profiles": {
+    "sender": {
+      "arms": [
+        "T",
+        "D",
+        "E"
+      ],
+      "cases": [
+        {
+          "id": "trap_small_serial",
+          "protocol": "SNMPv2c",
+          "operation": "TRAP",
+          "fixture_parameters": {
+            "host": "IPv4 loopback",
+            "community": "synthetic benchmark",
+            "required_bindings": [
+              "sysUpTime.0",
+              "snmpTrapOID.0"
+            ],
+            "typed_bindings": 3,
+            "retries": 0,
+            "timeout_seconds": 2,
+            "drain_ms": 8
+          },
+          "offered_work": {
+            "warmup_events": 1,
+            "batch_count": 32,
+            "events_per_batch": 1,
+            "events": 32
+          },
+          "expected_result": {
+            "receipts": 32,
+            "acks": 0,
+            "gaps": 0,
+            "duplicates": 0,
+            "reordered": 0
+          },
+          "measurement_units": [
+            "wall_ns_per_batched_receipt",
+            "wall_ns_per_event_receipt",
+            "wall_ns_per_public_call",
+            "cpu_ns_per_public_call",
+            "wall_ns_per_API_batch",
+            "peak_RSS_KiB"
+          ]
+        },
+        {
+          "id": "trap_large_serial",
+          "protocol": "SNMPv2c",
+          "operation": "TRAP",
+          "fixture_parameters": {
+            "host": "IPv4 loopback",
+            "community": "synthetic benchmark",
+            "required_bindings": [
+              "sysUpTime.0",
+              "snmpTrapOID.0"
+            ],
+            "typed_bindings": 26,
+            "retries": 0,
+            "timeout_seconds": 2,
+            "drain_ms": 8
+          },
+          "offered_work": {
+            "warmup_events": 1,
+            "batch_count": 32,
+            "events_per_batch": 1,
+            "events": 32
+          },
+          "expected_result": {
+            "receipts": 32,
+            "acks": 0,
+            "gaps": 0,
+            "duplicates": 0,
+            "reordered": 0
+          },
+          "measurement_units": [
+            "wall_ns_per_batched_receipt",
+            "wall_ns_per_event_receipt",
+            "wall_ns_per_public_call",
+            "cpu_ns_per_public_call",
+            "wall_ns_per_API_batch",
+            "peak_RSS_KiB"
+          ]
+        },
+        {
+          "id": "trap_small_burst",
+          "protocol": "SNMPv2c",
+          "operation": "TRAP",
+          "fixture_parameters": {
+            "host": "IPv4 loopback",
+            "community": "synthetic benchmark",
+            "required_bindings": [
+              "sysUpTime.0",
+              "snmpTrapOID.0"
+            ],
+            "typed_bindings": 3,
+            "retries": 0,
+            "timeout_seconds": 2,
+            "drain_ms": 8
+          },
+          "offered_work": {
+            "warmup_events": 1,
+            "batch_count": 20,
+            "events_per_batch": 16,
+            "events": 320
+          },
+          "expected_result": {
+            "receipts": 320,
+            "acks": 0,
+            "gaps": 0,
+            "duplicates": 0,
+            "reordered": 0
+          },
+          "measurement_units": [
+            "wall_ns_per_batched_receipt",
+            "wall_ns_per_event_receipt",
+            "wall_ns_per_public_call",
+            "cpu_ns_per_public_call",
+            "wall_ns_per_API_batch",
+            "peak_RSS_KiB"
+          ]
+        },
+        {
+          "id": "trap_large_burst",
+          "protocol": "SNMPv2c",
+          "operation": "TRAP",
+          "fixture_parameters": {
+            "host": "IPv4 loopback",
+            "community": "synthetic benchmark",
+            "required_bindings": [
+              "sysUpTime.0",
+              "snmpTrapOID.0"
+            ],
+            "typed_bindings": 26,
+            "retries": 0,
+            "timeout_seconds": 2,
+            "drain_ms": 8
+          },
+          "offered_work": {
+            "warmup_events": 1,
+            "batch_count": 20,
+            "events_per_batch": 16,
+            "events": 320
+          },
+          "expected_result": {
+            "receipts": 320,
+            "acks": 0,
+            "gaps": 0,
+            "duplicates": 0,
+            "reordered": 0
+          },
+          "measurement_units": [
+            "wall_ns_per_batched_receipt",
+            "wall_ns_per_event_receipt",
+            "wall_ns_per_public_call",
+            "cpu_ns_per_public_call",
+            "wall_ns_per_API_batch",
+            "peak_RSS_KiB"
+          ]
+        },
+        {
+          "id": "inform_small",
+          "protocol": "SNMPv2c",
+          "operation": "INFORM",
+          "fixture_parameters": {
+            "host": "IPv4 loopback",
+            "community": "synthetic benchmark",
+            "required_bindings": [
+              "sysUpTime.0",
+              "snmpTrapOID.0"
+            ],
+            "typed_bindings": 3,
+            "retries": 0,
+            "timeout_seconds": 2,
+            "drain_ms": 8
+          },
+          "offered_work": {
+            "warmup_events": 1,
+            "batch_count": 32,
+            "events_per_batch": 1,
+            "events": 32
+          },
+          "expected_result": {
+            "receipts": 32,
+            "acks": 32,
+            "gaps": 0,
+            "duplicates": 0,
+            "reordered": 0
+          },
+          "measurement_units": [
+            "wall_ns_per_batched_receipt",
+            "wall_ns_per_event_receipt",
+            "wall_ns_per_public_call",
+            "cpu_ns_per_public_call",
+            "wall_ns_per_API_batch",
+            "peak_RSS_KiB"
+          ]
+        },
+        {
+          "id": "inform_large",
+          "protocol": "SNMPv2c",
+          "operation": "INFORM",
+          "fixture_parameters": {
+            "host": "IPv4 loopback",
+            "community": "synthetic benchmark",
+            "required_bindings": [
+              "sysUpTime.0",
+              "snmpTrapOID.0"
+            ],
+            "typed_bindings": 26,
+            "retries": 0,
+            "timeout_seconds": 2,
+            "drain_ms": 8
+          },
+          "offered_work": {
+            "warmup_events": 1,
+            "batch_count": 32,
+            "events_per_batch": 1,
+            "events": 32
+          },
+          "expected_result": {
+            "receipts": 32,
+            "acks": 32,
+            "gaps": 0,
+            "duplicates": 0,
+            "reordered": 0
+          },
+          "measurement_units": [
+            "wall_ns_per_batched_receipt",
+            "wall_ns_per_event_receipt",
+            "wall_ns_per_public_call",
+            "cpu_ns_per_public_call",
+            "wall_ns_per_API_batch",
+            "peak_RSS_KiB"
+          ]
+        }
+      ],
+      "schedule": [
+        [
+          "TT",
+          "TDE",
+          "DD",
+          "DET",
+          "EE",
+          "ETD"
+        ],
+        [
+          "EE",
+          "TED",
+          "TT",
+          "EDT",
+          "DD",
+          "DTE"
+        ]
+      ]
+    },
+    "listener": {
+      "arms": [
+        "T",
+        "E"
+      ],
+      "cases": [
+        {
+          "id": "trap_small_serial",
+          "protocol": "SNMPv2c",
+          "operation": "TRAP",
+          "fixture_parameters": {
+            "host": "IPv4 loopback",
+            "community": "synthetic benchmark",
+            "required_bindings": [
+              "sysUpTime.0",
+              "snmpTrapOID.0"
+            ],
+            "typed_bindings": 3,
+            "retries": 0,
+            "timeout_seconds": 2,
+            "drain_ms": 8
+          },
+          "offered_work": {
+            "warmup_events": 1,
+            "batch_count": 32,
+            "events_per_batch": 1,
+            "events": 32
+          },
+          "expected_result": {
+            "receipts": 32,
+            "acks": 0,
+            "gaps": 0,
+            "duplicates": 0,
+            "reordered": 0
+          },
+          "measurement_units": [
+            "wall_ns_per_batched_receipt",
+            "wall_ns_per_event_receipt",
+            "peak_RSS_KiB"
+          ]
+        },
+        {
+          "id": "trap_large_serial",
+          "protocol": "SNMPv2c",
+          "operation": "TRAP",
+          "fixture_parameters": {
+            "host": "IPv4 loopback",
+            "community": "synthetic benchmark",
+            "required_bindings": [
+              "sysUpTime.0",
+              "snmpTrapOID.0"
+            ],
+            "typed_bindings": 26,
+            "retries": 0,
+            "timeout_seconds": 2,
+            "drain_ms": 8
+          },
+          "offered_work": {
+            "warmup_events": 1,
+            "batch_count": 32,
+            "events_per_batch": 1,
+            "events": 32
+          },
+          "expected_result": {
+            "receipts": 32,
+            "acks": 0,
+            "gaps": 0,
+            "duplicates": 0,
+            "reordered": 0
+          },
+          "measurement_units": [
+            "wall_ns_per_batched_receipt",
+            "wall_ns_per_event_receipt",
+            "peak_RSS_KiB"
+          ]
+        },
+        {
+          "id": "trap_small_burst",
+          "protocol": "SNMPv2c",
+          "operation": "TRAP",
+          "fixture_parameters": {
+            "host": "IPv4 loopback",
+            "community": "synthetic benchmark",
+            "required_bindings": [
+              "sysUpTime.0",
+              "snmpTrapOID.0"
+            ],
+            "typed_bindings": 3,
+            "retries": 0,
+            "timeout_seconds": 2,
+            "drain_ms": 8
+          },
+          "offered_work": {
+            "warmup_events": 1,
+            "batch_count": 20,
+            "events_per_batch": 16,
+            "events": 320
+          },
+          "expected_result": {
+            "receipts": 320,
+            "acks": 0,
+            "gaps": 0,
+            "duplicates": 0,
+            "reordered": 0
+          },
+          "measurement_units": [
+            "wall_ns_per_batched_receipt",
+            "wall_ns_per_event_receipt",
+            "peak_RSS_KiB"
+          ]
+        },
+        {
+          "id": "trap_large_burst",
+          "protocol": "SNMPv2c",
+          "operation": "TRAP",
+          "fixture_parameters": {
+            "host": "IPv4 loopback",
+            "community": "synthetic benchmark",
+            "required_bindings": [
+              "sysUpTime.0",
+              "snmpTrapOID.0"
+            ],
+            "typed_bindings": 26,
+            "retries": 0,
+            "timeout_seconds": 2,
+            "drain_ms": 8
+          },
+          "offered_work": {
+            "warmup_events": 1,
+            "batch_count": 20,
+            "events_per_batch": 16,
+            "events": 320
+          },
+          "expected_result": {
+            "receipts": 320,
+            "acks": 0,
+            "gaps": 0,
+            "duplicates": 0,
+            "reordered": 0
+          },
+          "measurement_units": [
+            "wall_ns_per_batched_receipt",
+            "wall_ns_per_event_receipt",
+            "peak_RSS_KiB"
+          ]
+        },
+        {
+          "id": "inform_small",
+          "protocol": "SNMPv2c",
+          "operation": "INFORM",
+          "fixture_parameters": {
+            "host": "IPv4 loopback",
+            "community": "synthetic benchmark",
+            "required_bindings": [
+              "sysUpTime.0",
+              "snmpTrapOID.0"
+            ],
+            "typed_bindings": 3,
+            "retries": 0,
+            "timeout_seconds": 2,
+            "drain_ms": 8
+          },
+          "offered_work": {
+            "warmup_events": 1,
+            "batch_count": 32,
+            "events_per_batch": 1,
+            "events": 32
+          },
+          "expected_result": {
+            "receipts": 32,
+            "acks": 32,
+            "gaps": 0,
+            "duplicates": 0,
+            "reordered": 0
+          },
+          "measurement_units": [
+            "wall_ns_per_batched_receipt",
+            "wall_ns_per_event_receipt",
+            "wall_ns_per_ACK_round_trip",
+            "peak_RSS_KiB"
+          ]
+        },
+        {
+          "id": "inform_large",
+          "protocol": "SNMPv2c",
+          "operation": "INFORM",
+          "fixture_parameters": {
+            "host": "IPv4 loopback",
+            "community": "synthetic benchmark",
+            "required_bindings": [
+              "sysUpTime.0",
+              "snmpTrapOID.0"
+            ],
+            "typed_bindings": 26,
+            "retries": 0,
+            "timeout_seconds": 2,
+            "drain_ms": 8
+          },
+          "offered_work": {
+            "warmup_events": 1,
+            "batch_count": 32,
+            "events_per_batch": 1,
+            "events": 32
+          },
+          "expected_result": {
+            "receipts": 32,
+            "acks": 32,
+            "gaps": 0,
+            "duplicates": 0,
+            "reordered": 0
+          },
+          "measurement_units": [
+            "wall_ns_per_batched_receipt",
+            "wall_ns_per_event_receipt",
+            "wall_ns_per_ACK_round_trip",
+            "peak_RSS_KiB"
+          ]
+        }
+      ],
+      "schedule": [
+        [
+          "TT",
+          "TE",
+          "ET",
+          "EE",
+          "TE",
+          "ET"
+        ],
+        [
+          "EE",
+          "ET",
+          "TE",
+          "TT",
+          "ET",
+          "TE"
+        ]
+      ]
+    }
+  },
+  "validations": [
+    "all numeric typed ordered bindings exact",
+    "unique sequence receipts and no extras/reorders",
+    "INFORM verified matching response request ID/error and echoed payload",
+    "same reused source socket",
+    "caps verified before exec and at ending",
+    "quiet drain after receipt/ACK"
+  ]
+}

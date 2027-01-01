@@ -1,0 +1,24 @@
+{
+  "schema": 1,
+  "mode": "sender",
+  "arm": "D",
+  "package": "pysnmp 7.1.38",
+  "operational_status": "failed_background_exception",
+  "delivery_status": "verified_all_expected_receipts_and_inform_acks",
+  "minimum_visible_occurrences": 7,
+  "exact_total": null,
+  "exact_per_worker_or_phase": null,
+  "message": "AttributeError: 'NoneType' object has no attribute 'getComponentByPosition'",
+  "provenance": "visible command-session stderr excerpts during full frozen sender run; complete stderr not retained, no exact total inferred",
+  "observed_stack": [
+    "pysnmp.hlapi.v1arch.asyncio send_notification internal callback",
+    "pysnmp.proto.api.v1 PDUAPI.get_error_status"
+  ],
+  "installed_source_findings": [
+    "AbstractSnmpDispatcher.send_pdu inserts an SNMPv2TrapPDU into pending requests before its trap-specific return",
+    "AbstractSnmpDispatcher._timer_callback expires pending entries and invokes callback with requestTimedOut and response PDU None for zero retries",
+    "send_notification callback checks cancelled future, then calls get_error_status on response PDU without guarding None"
+  ],
+  "conclusion": "consistent with fire-and-forget trap timeout bookkeeping in supported public sender; observed while worker remained open, not a process-teardown error. No dependency patch, rerun, hidden retry or filtering. D descriptive receipt/latency retained; not a clean operational arm.",
+  "unaffected": "T/E explicit delivery and ACK gates completed. No identical visible exception in listener profile."
+}

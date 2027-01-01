@@ -1,0 +1,478 @@
+{
+  "profiles": {
+    "listener": {
+      "metadata": {
+        "base": "fedcf83afed976cf80379afeb160986eb4b8f92f",
+        "begin": "2027-01-01T10:47:13+00:00",
+        "controller": {
+          "guard": {
+            "as_bytes": [
+              1073741824,
+              1073741824
+            ],
+            "cpu": 2,
+            "threads": 1
+          },
+          "guard_end": {
+            "as_bytes": [
+              1073741824,
+              1073741824
+            ],
+            "cpu": 2,
+            "threads": 1
+          },
+          "negative_cap": "ENOMEM",
+          "usage": [
+            3127521,
+            28288
+          ]
+        },
+        "end": "2027-01-01T10:48:38+00:00",
+        "files": {
+          "../protocol.py": "a5094450fb596f518c347b81a24fb199644e4161d84aacc7bf96870b5f495c83",
+          "../wheels.lock": "1cc36a152792da3a88a02a69bd609246e3013eb9a026eb1d2038b8a33b018124",
+          "peer.py": "fd751536aa10f52a4c7413d2736ddd8d72c10908bd791863eb44bb6105fb0c45",
+          "run.py": "8c93dbc05e77cbe09150ea0d2968656add8f32299528d4a2e41a03faa64b0a02",
+          "spec.py": "c94ff727845c2cca69558ac1a56d65efa88a6686f876b9809c55ee8e8ef0e921",
+          "typed.py": "92715c8090fb340d5dc4f956e294e64a484113cd4f5d3d5d0163fcf561662520",
+          "worker.py": "5d3eb177f9cbd51fca28a81801e5580b2803b132afa6fa9594f1884644040f75"
+        },
+        "host": {
+          "allowed_cpus": 9,
+          "cgroup_mounted": false,
+          "cpu_model": "AMD EPYC 7763 64-Core Processor",
+          "kernel": "6.18.64",
+          "machine": "x86_64",
+          "python": "3.12.16",
+          "system": "Linux",
+          "tick_hz": 100
+        },
+        "mode": "listener",
+        "placements": [
+          {
+            "blocks": [
+              {
+                "order": "TT",
+                "parts": [
+                  "raw/listener-p1-b1-part1.json"
+                ]
+              },
+              {
+                "order": "TE",
+                "parts": [
+                  "raw/listener-p1-b2-part1.json"
+                ]
+              },
+              {
+                "order": "ET",
+                "parts": [
+                  "raw/listener-p1-b3-part1.json"
+                ]
+              },
+              {
+                "order": "EE",
+                "parts": [
+                  "raw/listener-p1-b4-part1.json"
+                ]
+              },
+              {
+                "order": "TE",
+                "parts": [
+                  "raw/listener-p1-b5-part1.json"
+                ]
+              },
+              {
+                "order": "ET",
+                "parts": [
+                  "raw/listener-p1-b6-part1.json"
+                ]
+              }
+            ],
+            "cpus": [
+              0,
+              1
+            ],
+            "peer": {
+              "guard": {
+                "as_bytes": [
+                  1073741824,
+                  1073741824
+                ],
+                "cpu": 1,
+                "threads": 1
+              },
+              "negative_cap": "ENOMEM",
+              "packages": {
+                "trishul-snmp": [
+                  "0.7.4",
+                  53,
+                  "d6b03f0e72288358d7ef2a9662ac634d946ec09d893a27db4bb710d0f24d76bf"
+                ]
+              },
+              "usage": [
+                137751,
+                21108
+              ]
+            },
+            "peer_end": {
+              "guard": {
+                "as_bytes": [
+                  1073741824,
+                  1073741824
+                ],
+                "cpu": 1,
+                "threads": 1
+              },
+              "late": [],
+              "usage": [
+                5613120,
+                21748
+              ],
+              "worker_sources": 0
+            }
+          },
+          {
+            "blocks": [
+              {
+                "order": "EE",
+                "parts": [
+                  "raw/listener-p2-b1-part1.json"
+                ]
+              },
+              {
+                "order": "ET",
+                "parts": [
+                  "raw/listener-p2-b2-part1.json"
+                ]
+              },
+              {
+                "order": "TE",
+                "parts": [
+                  "raw/listener-p2-b3-part1.json"
+                ]
+              },
+              {
+                "order": "TT",
+                "parts": [
+                  "raw/listener-p2-b4-part1.json"
+                ]
+              },
+              {
+                "order": "ET",
+                "parts": [
+                  "raw/listener-p2-b5-part1.json"
+                ]
+              },
+              {
+                "order": "TE",
+                "parts": [
+                  "raw/listener-p2-b6-part1.json"
+                ]
+              }
+            ],
+            "cpus": [
+              1,
+              0
+            ],
+            "peer": {
+              "guard": {
+                "as_bytes": [
+                  1073741824,
+                  1073741824
+                ],
+                "cpu": 0,
+                "threads": 1
+              },
+              "negative_cap": "ENOMEM",
+              "packages": {
+                "trishul-snmp": [
+                  "0.7.4",
+                  53,
+                  "d6b03f0e72288358d7ef2a9662ac634d946ec09d893a27db4bb710d0f24d76bf"
+                ]
+              },
+              "usage": [
+                167208,
+                21108
+              ]
+            },
+            "peer_end": {
+              "guard": {
+                "as_bytes": [
+                  1073741824,
+                  1073741824
+                ],
+                "cpu": 0,
+                "threads": 1
+              },
+              "late": [],
+              "usage": [
+                4694373,
+                21748
+              ],
+              "worker_sources": 0
+            }
+          }
+        ],
+        "schema": 1,
+        "smoke": false,
+        "tree": "80de7d9cfd0201d1d54023d5801355dc28b02d8e",
+        "wheels": {
+          "hatchling-1.33.0-py3-none-any.whl": "415290b84f464d2884303fca8974d38e7b85579069fab02a15db0828fbb1446d",
+          "packaging-26.4-py3-none-any.whl": "81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2",
+          "pathspec-1.1.1-py3-none-any.whl": "a00ce642f577bf7f473932318056212bc4f8bfdf53128c78bbd5af0b9b20b189",
+          "pip-26.3-py3-none-any.whl": "f3b60b20ffaadd4415ed7957212a38ac63fa4c5fa375bd0f4a797777940fad13",
+          "pluggy-1.7.0-py3-none-any.whl": "7dd7b0d8832ba3cb632c306926ded123429211b83641b35dc5c41ad2d34f9bec",
+          "pyasn1-0.6.5-py3-none-any.whl": "4017b0fce125096b8573b39c989fdb1a4b19cf761e683398184550fea0e66587",
+          "pysnmp-7.1.38-py3-none-any.whl": "215a8351169ece2b45f26f9d46e6c91f54bcc3ff4b498e9e11c745d95e0b0d5e",
+          "tomlkit-0.15.3-py3-none-any.whl": "a83ce6de3b648e68dd9b50aabadad749ba823eb58b1d026f3c0a283c4767a9c1",
+          "trishul_snmp-0.7.4-py3-none-any.whl": "638ff1e4ff9f5c66a356b471ec4b3cc962b0d975fce59fea6fc867dfdbe1888b",
+          "trove_classifiers-2026.9.21.13-py3-none-any.whl": "8b1ff4f9c191b1040b71c37f1e445ab99732911e3cd91de52838453a854d7a17"
+        }
+      },
+      "raw_bytes": 1565835,
+      "raw_sha256": "3d0ab849b64b27cb7a0e142716aeed3ae5994b5473710b04a0a206f613b3e34f"
+    },
+    "sender": {
+      "metadata": {
+        "base": "fedcf83afed976cf80379afeb160986eb4b8f92f",
+        "begin": "2027-01-01T10:44:34+00:00",
+        "controller": {
+          "guard": {
+            "as_bytes": [
+              1073741824,
+              1073741824
+            ],
+            "cpu": 2,
+            "threads": 1
+          },
+          "guard_end": {
+            "as_bytes": [
+              1073741824,
+              1073741824
+            ],
+            "cpu": 2,
+            "threads": 1
+          },
+          "negative_cap": "ENOMEM",
+          "usage": [
+            5173547,
+            35072
+          ]
+        },
+        "end": "2027-01-01T10:47:13+00:00",
+        "files": {
+          "../protocol.py": "a5094450fb596f518c347b81a24fb199644e4161d84aacc7bf96870b5f495c83",
+          "../wheels.lock": "1cc36a152792da3a88a02a69bd609246e3013eb9a026eb1d2038b8a33b018124",
+          "peer.py": "fd751536aa10f52a4c7413d2736ddd8d72c10908bd791863eb44bb6105fb0c45",
+          "run.py": "8c93dbc05e77cbe09150ea0d2968656add8f32299528d4a2e41a03faa64b0a02",
+          "spec.py": "c94ff727845c2cca69558ac1a56d65efa88a6686f876b9809c55ee8e8ef0e921",
+          "typed.py": "92715c8090fb340d5dc4f956e294e64a484113cd4f5d3d5d0163fcf561662520",
+          "worker.py": "5d3eb177f9cbd51fca28a81801e5580b2803b132afa6fa9594f1884644040f75"
+        },
+        "host": {
+          "allowed_cpus": 9,
+          "cgroup_mounted": false,
+          "cpu_model": "AMD EPYC 7763 64-Core Processor",
+          "kernel": "6.18.64",
+          "machine": "x86_64",
+          "python": "3.12.16",
+          "system": "Linux",
+          "tick_hz": 100
+        },
+        "mode": "sender",
+        "placements": [
+          {
+            "blocks": [
+              {
+                "order": "TT",
+                "parts": [
+                  "raw/sender-p1-b1-part1.json"
+                ]
+              },
+              {
+                "order": "TDE",
+                "parts": [
+                  "raw/sender-p1-b2-part1.json",
+                  "raw/sender-p1-b2-part2.json"
+                ]
+              },
+              {
+                "order": "DD",
+                "parts": [
+                  "raw/sender-p1-b3-part1.json"
+                ]
+              },
+              {
+                "order": "DET",
+                "parts": [
+                  "raw/sender-p1-b4-part1.json",
+                  "raw/sender-p1-b4-part2.json"
+                ]
+              },
+              {
+                "order": "EE",
+                "parts": [
+                  "raw/sender-p1-b5-part1.json"
+                ]
+              },
+              {
+                "order": "ETD",
+                "parts": [
+                  "raw/sender-p1-b6-part1.json",
+                  "raw/sender-p1-b6-part2.json"
+                ]
+              }
+            ],
+            "cpus": [
+              0,
+              1
+            ],
+            "peer": {
+              "guard": {
+                "as_bytes": [
+                  1073741824,
+                  1073741824
+                ],
+                "cpu": 1,
+                "threads": 1
+              },
+              "negative_cap": "ENOMEM",
+              "packages": {
+                "trishul-snmp": [
+                  "0.7.4",
+                  53,
+                  "d6b03f0e72288358d7ef2a9662ac634d946ec09d893a27db4bb710d0f24d76bf"
+                ]
+              },
+              "usage": [
+                267798,
+                21108
+              ]
+            },
+            "peer_end": {
+              "guard": {
+                "as_bytes": [
+                  1073741824,
+                  1073741824
+                ],
+                "cpu": 1,
+                "threads": 1
+              },
+              "late": [],
+              "usage": [
+                7974125,
+                21620
+              ],
+              "worker_sources": 0
+            }
+          },
+          {
+            "blocks": [
+              {
+                "order": "EE",
+                "parts": [
+                  "raw/sender-p2-b1-part1.json"
+                ]
+              },
+              {
+                "order": "TED",
+                "parts": [
+                  "raw/sender-p2-b2-part1.json",
+                  "raw/sender-p2-b2-part2.json"
+                ]
+              },
+              {
+                "order": "TT",
+                "parts": [
+                  "raw/sender-p2-b3-part1.json"
+                ]
+              },
+              {
+                "order": "EDT",
+                "parts": [
+                  "raw/sender-p2-b4-part1.json",
+                  "raw/sender-p2-b4-part2.json"
+                ]
+              },
+              {
+                "order": "DD",
+                "parts": [
+                  "raw/sender-p2-b5-part1.json"
+                ]
+              },
+              {
+                "order": "DTE",
+                "parts": [
+                  "raw/sender-p2-b6-part1.json",
+                  "raw/sender-p2-b6-part2.json"
+                ]
+              }
+            ],
+            "cpus": [
+              1,
+              0
+            ],
+            "peer": {
+              "guard": {
+                "as_bytes": [
+                  1073741824,
+                  1073741824
+                ],
+                "cpu": 0,
+                "threads": 1
+              },
+              "negative_cap": "ENOMEM",
+              "packages": {
+                "trishul-snmp": [
+                  "0.7.4",
+                  53,
+                  "d6b03f0e72288358d7ef2a9662ac634d946ec09d893a27db4bb710d0f24d76bf"
+                ]
+              },
+              "usage": [
+                170097,
+                22104
+              ]
+            },
+            "peer_end": {
+              "guard": {
+                "as_bytes": [
+                  1073741824,
+                  1073741824
+                ],
+                "cpu": 0,
+                "threads": 1
+              },
+              "late": [],
+              "usage": [
+                8259742,
+                22104
+              ],
+              "worker_sources": 0
+            }
+          }
+        ],
+        "schema": 1,
+        "smoke": false,
+        "tree": "80de7d9cfd0201d1d54023d5801355dc28b02d8e",
+        "wheels": {
+          "hatchling-1.33.0-py3-none-any.whl": "415290b84f464d2884303fca8974d38e7b85579069fab02a15db0828fbb1446d",
+          "packaging-26.4-py3-none-any.whl": "81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2",
+          "pathspec-1.1.1-py3-none-any.whl": "a00ce642f577bf7f473932318056212bc4f8bfdf53128c78bbd5af0b9b20b189",
+          "pip-26.3-py3-none-any.whl": "f3b60b20ffaadd4415ed7957212a38ac63fa4c5fa375bd0f4a797777940fad13",
+          "pluggy-1.7.0-py3-none-any.whl": "7dd7b0d8832ba3cb632c306926ded123429211b83641b35dc5c41ad2d34f9bec",
+          "pyasn1-0.6.5-py3-none-any.whl": "4017b0fce125096b8573b39c989fdb1a4b19cf761e683398184550fea0e66587",
+          "pysnmp-7.1.38-py3-none-any.whl": "215a8351169ece2b45f26f9d46e6c91f54bcc3ff4b498e9e11c745d95e0b0d5e",
+          "tomlkit-0.15.3-py3-none-any.whl": "a83ce6de3b648e68dd9b50aabadad749ba823eb58b1d026f3c0a283c4767a9c1",
+          "trishul_snmp-0.7.4-py3-none-any.whl": "638ff1e4ff9f5c66a356b471ec4b3cc962b0d975fce59fea6fc867dfdbe1888b",
+          "trove_classifiers-2026.9.21.13-py3-none-any.whl": "8b1ff4f9c191b1040b71c37f1e445ab99732911e3cd91de52838453a854d7a17"
+        }
+      },
+      "raw_bytes": 2841339,
+      "raw_sha256": "de9195aac4bd9dc69249cb80e37a9782ce309ee4216170a04fc0e247d580ee35"
+    }
+  },
+  "schema": 1,
+  "serialization": "canonical sorted compact JSON; newline before arm object; final newline"
+}
