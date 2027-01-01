@@ -1,41 +1,32 @@
 # Ecosystem and Compatibility
 
-`tsnmp` is the runtime package in the Trishul SNMP split.
-`tsmi` is the optional compiler/enrichment producer.
-
-This page is the canonical summary of how those two packages fit together,
-what compatibility is expected today, and what the current producer/runtime
-contract looks like.
-
----
+This guide identifies the producer/runtime boundary and the **tested version
+pairings**. For accepted artifacts, schema and loader behavior, see the
+[Bundle Contract](bundles.md).
 
 ## Roles
 
-The intended split is deliberate:
+- [`trishul-snmp`](https://github.com/tosumitdhaka/trishul-snmp) (`tsnmp`): Python SNMP runtime; polling, notifications, simulator and thin CLI.
+- [`trishul-smi`](https://github.com/tosumitdhaka/trishul-smi) (`tsmi`): standalone MIB parser/compiler producing JSON for optional symbolic enrichment.
 
-- `tsnmp`
-  Protocol runtime, transport, manager API, thin CLI, optional enrichment consumer
-- `tsmi`
-  MIB parser/compiler that produces compiled JSON artifacts
-
-`tsnmp` is designed to work without importing `trishul-smi` at runtime.
-Core manager operations must still work when no bundle is loaded and when only
-numeric OIDs are used.
-
----
+Numeric runtime use has no compiler dependency. Compile raw MIBs separately
+when you need named targets or rendered metadata. For compiler-specific usage,
+see the [producer’s Python guide](https://github.com/tosumitdhaka/trishul-smi/blob/v0.6.1/docs/python-api.md#basic-usage).
 
 ## Recorded end-to-end pairing
 
-The documented end-to-end run tested these two published Python packages:
+Historical release notes record these validations:
 
-| Package | Version |
-|---|---|
-| `trishul-snmp` | `0.6.1` |
-| `trishul-smi` | `0.5.2` |
+| Runtime | Compiler | Recorded evidence |
+|---|---|---|
+| [0.6.2](CHANGELOG.md#062--2026-09-29) | 0.5.2 | Ecosystem validated; live-agent matrix reported green |
+| [0.6.1](CHANGELOG.md#061--2026-09-28) | 0.5.2 | 13/13 validation steps passed |
+| [0.5.2](CHANGELOG.md#052--2026-09-28) | 0.5.2 | 13/13 validation steps passed |
+| [0.4.3](CHANGELOG.md#043--2026-09-24) | 0.5.0 | End-to-end ecosystem validation passed |
 
-This is historical evidence for that pair, not a claim that a newer compiler and the 0.7.4 checkout have passed the same full suite. The merged runtime still accepts the [compiled JSON contract](bundles.md) independently of the compiler package.
+These are records for the named releases, not a claim that a newer compiler and the 0.7.4 checkout have passed the same full suite. The merged runtime still accepts the [compiled JSON contract](bundles.md) independently of the compiler package.
 
-What that run established:
+What the recorded 0.6.1 / 0.5.2 pairing established:
 
 - the full ecosystem validation suite (`scripts/validate_ecosystem.py`:
   compile, bundle contract, runtime load, CLI translate, live agent,
@@ -47,110 +38,34 @@ What that run established:
 - `trishul-smi 0.5.0` removed the pysnmp `.py` output format; `tsnmp` never
   consumed that format, so the removal has no runtime impact
 
-What remains true of the consumer:
-
-- `tsnmp` runtime operations work with no `tsmi` package present
-- compiled JSON enrichment works when you explicitly load artifacts with `load_bundle(...)`
-- a single compiled module JSON file is valid runtime input
-- directory sidecars are optional for correctness
-- in the recorded pair, both producer entry points could emit optional bundle sidecars
-
-This is a compatibility window, not a forever-implicit promise for every future
-JSON shape. Future JSON IR versioning is now handled through the explicit
-`schema_version` load-time gate described above rather than by guesswork.
-
----
+The recorded compiler CLI and Python API could both emit standalone module JSON and optional sidecars. The runtime's schema gate is described by the [bundle contract](bundles.md#current-compatibility-window), not by a promise that every compiler version has been tested.
 
 ## Supported runtime inputs
 
-Today `tsnmp` accepts:
-
-- a single compiled module JSON file such as `IF-MIB.json`
-- a directory of compiled module JSON files
-- a directory of compiled module JSON files plus `manifest.json`
-- a directory of compiled module JSON files plus `manifest.json` and `oid_index.json`
-
-Important rule:
-
-- module JSON is the atomic usable artifact
-- `manifest.json` is optional bundle metadata
-- `oid_index.json` is optional reverse-lookup acceleration
-
-That means this is a valid and supported runtime flow:
-
-```python
-from trishul_snmp import load_bundle
-
-bundle = load_bundle("./IF-MIB.json")
-```
-
-and so is this:
-
-```python
-from trishul_snmp import load_bundle
-
-bundle = load_bundle("./compiled-mibs")
-```
-
-If dependency modules are missing, the expected failure mode is reduced
-enrichment fidelity, not runtime breakage of core manager operations.
-
----
+The [bundle contract](bundles.md#supported-inputs) owns the exact file/directory
+formats; see its [atomic artifact rules](bundles.md#atomic-contract) and
+[missing dependency behavior](bundles.md#missing-dependency-modules).
 
 ## Recommended user flows
 
 ### 1. Numeric-only runtime
 
-Use `tsnmp` alone.
-
-- no compiler required
-- no bundle required
-- numeric OIDs only
-
-This is the lightest path and the default operational baseline.
+Install just the runtime and follow the [first numeric GET](getting-started.md#first-numeric-get).
 
 ### 2. Single-module enrichment
 
-Compile one module and pass the resulting JSON file directly to `tsnmp`.
-
-This is appropriate when you only care about a narrow subtree such as
-`IF-MIB::ifTable`.
-
-Example:
-
-```python
-from trishul_snmp import V2cManager, load_bundle
-
-bundle = load_bundle("./IF-MIB.json")
-```
+Compile a module using the external compiler, then use the
+[first symbolic GET](getting-started.md#first-symbolic-get).
 
 ### 3. Directory bundle enrichment
 
-Compile a broader module set and load the directory.
-
-This is the better fit when you want:
-
-- broader symbolic translation coverage
-- better cross-module display names
-- better reverse OID lookup behavior at runtime
-
----
+For broader cross-module names, lookup and rendering metadata, use the
+[directory bundle examples](bundles.md#examples).
 
 ## What `tsnmp` does not do
 
-To keep the boundary clear, `tsnmp` currently does not do any of the following:
-
-- ingest raw MIB files directly
-- ingest raw MIB directories directly
-- import `trishul-smi` at runtime
-- run compiler workflows internally
-- promise broad best-effort support for arbitrary third-party JSON schemas
-
-If non-`tsmi` JSON support becomes important later, it should land as an
-explicit adapter contract or normalization layer, not as undocumented
-best-effort ingestion.
-
----
+Compiler workflows, raw MIB ingestion and arbitrary third-party schemas are
+outside the consumer contract. See [scope limits](bundles.md#current-compatibility-window).
 
 ## Checking another pairing
 

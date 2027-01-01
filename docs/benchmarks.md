@@ -14,6 +14,24 @@ the [64-endpoint release study](#extended-64-endpoint-release-study), the
 [paired responder measurements](#paired-073-and-074-candidate-results).
 The comparisons with `pysnmp 7.1.32` and Net-SNMP `5.9.3` used 0.7.2.
 
+## Component study and replay navigation
+
+The [quartet replay guide](benchmark-quartet.md) describes matched before/after
+studies separately from the [three-wheel full comparison](benchmark-release-replay.md).
+For exact fixture assumptions, rejected alternatives and compatibility corrections,
+follow the original study paths:
+
+| Area | Study reports |
+|---|---|
+| Transport and requests | [Pool fan-out](benchmark-studies/pool-fanout.md), [standalone lifecycle](benchmark-studies/standalone-lifecycle.md), [dispatch expiry](benchmark-studies/dispatch-expiry.md) |
+| Wire codec | [Community encode](benchmark-studies/community-encode.md), [community decode](benchmark-studies/community-decode.md), [tuple-subclass compatibility](benchmark-studies/varbind-tuple-compatibility.md) |
+| Bundle lookups and walks | [Lazy MIB trie](benchmark-studies/lazy-mib-trie.md), [external match display](benchmark-studies/external-match-display.md), [walk bounds and rollback](benchmark-studies/walk-bounds.md) |
+| Responder and notifications | [Responder work](benchmark-studies/responder-work.md), [responder table](benchmark-studies/responder-table.md), [notification work](benchmark-studies/notification-work.md) |
+
+Each report keeps its own measured identities, assumptions and decisions; frozen
+probes and experimental patches remain in their original locations. Use a report's
+own reproduction instructions, not a different study's input or runner.
+
 ---
 
 ## Three-release benchmark

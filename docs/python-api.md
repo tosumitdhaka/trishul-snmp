@@ -1,7 +1,7 @@
 # Python API
 
 Import `trishul_snmp` directly for runtime use. The CLI is a thin wrapper over the
-same package surface.
+same package surface. This reference describes the merged source checkout; see the [changelog](CHANGELOG.md) for version-specific changes and [configuration](configuration.md) for defaults and validation.
 
 ---
 
@@ -107,25 +107,13 @@ from trishul_snmp import V2cManager
 manager = V2cManager(
     host="10.0.0.10",
     community="public",
-    port=161,
-    timeout=2.0,
-    retries=1,
-    bundle=None,
-    max_datagram_size=65535,
 )
 ```
 
 ### Constructor fields
 
-| Field | Type | Default | Description |
-|---|---|---|---|
-| `host` | `str` | required | Target hostname or IP address |
-| `community` | `str` | required | SNMPv2c community string |
-| `port` | `int` | `161` | Target UDP port |
-| `timeout` | `float` | `2.0` | Per-request timeout in seconds |
-| `retries` | `int` | `1` | Retry count after the first attempt |
-| `bundle` | `MibBundle \| None` | `None` | Optional bundle for symbolic resolution and enrichment |
-| `max_datagram_size` | `int` | `65535` | Maximum datagram size for UDP receive |
+`V2cManager` takes keyword-only `host`, `community`, and optional transport or
+bundle settings. See [manager defaults and validation](configuration.md#v2cmanager-fields).
 
 ### Lifecycle
 
@@ -157,16 +145,10 @@ from trishul_snmp import V1Manager
 manager = V1Manager(
     host="10.0.0.10",
     community="public",
-    port=161,
-    timeout=2.0,
-    retries=1,
-    bundle=None,
-    max_datagram_size=65535,
 )
 ```
 
-Constructor fields and lifecycle are identical to `V2cManager` (`host`,
-`community`, `port`, `timeout`, `retries`, `bundle`, `max_datagram_size`).
+Constructor and lifecycle match `V2cManager`; see [manager settings](configuration.md#v1manager-fields).
 
 SNMPv1 has no GETBULK PDU (RFC 1157), so the bulk operations downgrade
 transparently to GETNEXT loops:
@@ -211,40 +193,16 @@ async with V3Manager(host="10.0.0.10", user=user) as manager:
 
 ### Constructor fields
 
-| Field | Type | Default | Description |
-|---|---|---|---|
-| `host` | `str` | required | Target hostname or IP address |
-| `user` | `UsmUser` | required | USM credentials |
-| `port` | `int` | `161` | Target UDP port |
-| `timeout` | `float` | `2.0` | Per-request timeout in seconds |
-| `retries` | `int` | `1` | Retry count after the first attempt |
-| `bundle` | `MibBundle \| None` | `None` | Optional bundle for symbolic resolution and enrichment |
-| `max_datagram_size` | `int` | `65535` | Maximum datagram size for UDP receive |
-| `context_name` | `bytes` | `b""` | SNMPv3 context name |
+`V3Manager` takes keyword-only `host`, `user`, optional `context_name`, and the
+common transport and bundle settings. See [v3 manager defaults](configuration.md#v3manager-fields).
 
 `V3Manager.open()` runs RFC 3414 engine discovery automatically before the first request.
-All manager operations (`get`, `get_next`, `get_bulk`, `set`, `walk`, `bulkwalk`) are identical
-to `V2cManager`.
+All manager operations are identical to `V2cManager`.
 
 ### `UsmUser` fields
 
-| Field | Type | Default | Description |
-|---|---|---|---|
-| `username` | `str` | required | USM security name |
-| `auth_protocol` | `AuthProtocol` | `AuthProtocol.NONE` | HMAC algorithm |
-| `auth_key` | `bytes` | `b""` | Auth passphrase (or pre-localized key if `auth_key_localized=True`) |
-| `auth_key_localized` | `bool` | `False` | Skip RFC 3414 key derivation and use `auth_key` bytes directly |
-| `priv_protocol` | `PrivProtocol` | `PrivProtocol.NONE` | Privacy algorithm |
-| `priv_key` | `bytes` | `b""` | Priv passphrase |
-
-Validation notes:
-
-- a non-`NONE` `auth_protocol` or `priv_protocol` with empty/missing key material raises `ProtocolError` at `UsmUser` construction
-- a localized auth key (`auth_key_localized=True`) must be exactly the protocol's digest length: MD5 16, SHA-1 20, SHA-224 28, SHA-256 32, SHA-384 48, SHA-512 64 octets
-
-`AuthProtocol` values: `NONE`, `MD5`, `SHA1`, `SHA224`, `SHA256`, `SHA384`, `SHA512` (RFC 7860 SHA-2 family)
-
-`PrivProtocol` values: `NONE`, `DES`, `AES128`, `AES192`, `AES256`, `THREEDES_EDE` (`DES` raises `ProtocolError` at runtime; the enum value is retained for wire identification)
+Construct the credentials object once and pass it to the v3 manager, notifier,
+listener or pool. See [credential fields, algorithms and validation](configuration.md#usmuser-fields).
 
 ---
 
@@ -415,15 +373,10 @@ from trishul_snmp import V2cNotifier
 notifier = V2cNotifier(
     host="10.0.0.20",
     community="public",
-    port=162,
-    timeout=2.0,
-    retries=1,
-    bundle=None,
-    max_datagram_size=65535,
 )
 ```
 
-Use it as an async context manager just like `V2cManager`.
+Use it as an async context manager just like `V2cManager`. See [notifier fields](configuration.md#v2cnotifier-fields).
 
 Available methods:
 
@@ -463,15 +416,10 @@ from trishul_snmp import V1Notifier
 notifier = V1Notifier(
     host="10.0.0.20",
     community="public",
-    port=162,
-    timeout=2.0,
-    retries=1,
-    bundle=None,
-    max_datagram_size=65535,
 )
 ```
 
-Constructor fields are identical to `V2cNotifier`.
+Constructor fields are identical to `V2cNotifier`; see [notifier settings](configuration.md#v1notifier-fields).
 
 SNMPv1 traps identify themselves through the Trap-PDU's enterprise, agent
 address, generic-trap, specific-trap, and timestamp fields rather than a
@@ -500,12 +448,13 @@ payload varbind and does not change the header timestamp or returned value.
 Base install covers `noAuthNoPriv` and `authNoPriv`. Add
 `pip install "trishul-snmp[v3]"` for SNMPv3 privacy (authPriv).
 
-Constructor fields are identical to `V2cNotifier` except `community` is replaced by
-`user: UsmUser`, and SNMPv3 adds `context_name: bytes = b""` plus
-`local_engine: UsmLocalEngine | None = None`.
+See [v3 notifier construction](configuration.md#v3notifier-fields) for user, context and local-engine settings.
 
 `send_inform()` is fully supported. Informs are confirmed-class PDUs that require the
-receiver's engine parameters; `V3Notifier` discovers those lazily on first use.
+receiver's engine parameters. Without configured `local_engine`, `open()` performs peer
+discovery. With `local_engine` (trap-capable), opening skips peer discovery, and
+`send_inform()` discovers the peer if needed. A local test listener must be receiving
+datagrams before the discovery exchange; opening its socket alone is not enough.
 
 `send_trap()` is also supported, but only when `local_engine` is configured. SNMPv3 traps are
 unconfirmed PDUs that must carry the sender's own authoritative engine state (RFC 3412 §7.1.9),
@@ -513,11 +462,8 @@ so the caller must supply it explicitly.
 
 ### `UsmLocalEngine` fields
 
-| Field | Type | Description |
-|---|---|---|
-| `engine_id` | `bytes` | Sender authoritative engine-id |
-| `engine_boots` | `int` | Sender authoritative `engineBoots` |
-| `engine_time` | `int` | Sender authoritative `engineTime` |
+Pass the local engine ID, boots and time in a `UsmLocalEngine` for an outbound
+trap or inbound v3 listener. See [required fields and valid ranges](configuration.md#usmlocalengine-fields).
 
 Example:
 
@@ -551,7 +497,7 @@ listener = V2cNotificationListener(
 ```
 
 Use it as an async context manager, then either call `receive()` directly or
-iterate over it asynchronously.
+iterate over it asynchronously. See [listener allowlists and settings](configuration.md#v2cnotificationlistener-fields).
 
 Available methods and properties:
 
@@ -700,8 +646,7 @@ but handles one configured USM user, replies to
 discovery probes for `V3Notifier.send_inform()`, and automatically acknowledges
 inbound informs with matching v3 RESPONSE messages.
 
-Base install covers `noAuthNoPriv` and `authNoPriv` listeners. Add
-`pip install "trishul-snmp[v3]"` for SNMPv3 privacy (authPriv) listeners.
+See [v3 listener fields](configuration.md#v3notificationlistener-fields) for required local engine state and privacy setup.
 
 ---
 
@@ -755,19 +700,7 @@ responder = V2cResponder(
 simulator-style use. It handles `GET`, `GET_NEXT`, and `GET_BULK`. Its Python
 `set_object()` seeds the local simulator; it does not enable writes over SNMP.
 
-Constructor fields:
-
-| Field | Type | Default | Description |
-|---|---|---|---|
-| `host` | `str` | `0.0.0.0` | Listener bind hostname or IP address |
-| `port` | `int` | `161` | Listener UDP port |
-| `communities` | `Sequence[str] \| None` | `None` | Optional SNMPv2c community allowlist |
-| `source` | `ResponderSource \| None` | `None` | Optional custom data source |
-| `objects` | iterable | empty | Initial object seed when using the default in-memory source |
-| `bundle` | `MibBundle \| None` | `None` | Optional bundle for symbolic object registration in the default in-memory source |
-| `max_bulk_repetitions` | `int` | `1000` | Maximum repeater rows assembled per GETBULK request |
-| `max_bulk_varbinds` | `int` | `256` | Maximum total varbinds assembled, including non-repeaters |
-| `max_response_bytes` | `int` | `4096` | Maximum encoded response size in bytes (`484` to `65507` inclusive) |
+See [responder constructor fields and limits](configuration.md#v2cresponder-fields). Use an async context manager (or explicit `open()` / `close()`) and drive the serve loop to handle requests.
 
 Available methods and properties:
 
@@ -791,6 +724,7 @@ Behavior:
   for assembled rows that will be discarded. See
   [responder limits](configuration.md#v2cresponder-fields).
 - `GET_NEXT` and `GET_BULK` return `endOfMibView` at the end of the object set
+- Oversized GET, GETNEXT and SET replies use an empty `tooBig` response. If even an empty reply does not fit, nothing is sent.
 - `SET` requests are rejected as `notWritable`
 - unsupported inbound PDU types are ignored
 
