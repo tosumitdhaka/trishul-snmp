@@ -246,8 +246,15 @@ come from the corrected study only. Full three-release replay uses C=G and
 quartet replay uses Y=G, X=G0. The measured corrected local G was
 e16cd7e4ee9a64efc2bf028bb813e051fef13dd6, whole source tree
 b1b456bc1896355426cb3059143fbfbd7ed32d2f and package tree
-80de7d9cfd0201d1d54023d5801355dc28b02d8e. No source version or README/package
-metadata changes were made after this freeze. Integration verified the identical full tree at hosted commit 80269005c0add48d8c739b561d33c900a590ae99. This is the corresponding hosted source, not the commit actually measured. The prior measured local G1 was 0070d0255c078f98436dff7b3dc4dfdda35d8b19, wheel SHA-256 aa7e1fe0d1a0ab839ba0b4c7a00daa03867f791fcf416eccf3d280599db58b95.
+80de7d9cfd0201d1d54023d5801355dc28b02d8e. Hosted commit
+80269005c0add48d8c739b561d33c900a590ae99 has the identical full tree; it
+is the corresponding hosted source, not the commit actually measured. Through
+#119, the version and README used to build the measured wheel were unchanged.
+The later README correction changes the package description and distribution
+hashes, not the 53 files under `trishul_snmp/` or the 0.7.4 version. The wheel
+hashes below identify the timed builds, not the later documentation rebuild.
+
+The prior measured local G1 was 0070d0255c078f98436dff7b3dc4dfdda35d8b19, wheel SHA-256 aa7e1fe0d1a0ab839ba0b4c7a00daa03867f791fcf416eccf3d280599db58b95.
 
 | Arm | Exact measured commit | Wheel SHA-256 | Installed package SHA-256 |
 |---|---|---|---|

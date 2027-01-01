@@ -211,7 +211,11 @@ trishul-snmp listen --port 1162 --community-env SNMP_COMM --json
 
 ## Performance & Benchmarks
 
-The [0.7.4 candidate comparison](docs/benchmarks-0.7.4.md) uses installed wheels for 0.7.2, 0.7.3 and 0.7.4. For the same 476-byte capped GETBULK reply, the 0.7.4 builder took about **58% less time** than 0.7.3 in both runs. A filtered MIB hit read one of ten files. Verifying a missing module or a scalar instance could read all ten. Loopback pool timings varied with the workload and host.
+The [corrected 0.7.4 comparison](docs/benchmarks-0.7.4-corrected.md) used installed wheels for 0.7.2, 0.7.3 and the unreleased candidate. On the same host, with client and responder CPUs swapped between runs:
+
+- Building the same 476-byte capped GETBULK reply took **59% less median wall time than 0.7.3** in both runs. Replies that already fit showed no consistent improvement.
+- A warm pool polling 64 loopback endpoints took **30–36% longer per batch than 0.7.2** (paired median), but 2–4% less time than 0.7.3. These timings do not predict latency on a device fleet.
+- A filtered MIB hit read one of ten files. To verify a qualified miss or an unindexed scalar instance, the candidate read all ten; repeating the lookup read no more files.
 
 ### Historical cross-library comparison
 
