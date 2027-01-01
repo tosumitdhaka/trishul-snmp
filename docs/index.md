@@ -1,69 +1,66 @@
 # trishul-snmp — Documentation
 
-> A package-first SNMP runtime toolkit for manager, notification, and simulator-style use.
-
----
-
-Canonical package and runtime documentation lives in this directory. GitHub-facing
-repository and community entrypoints live under [`.github/`](../.github/).
-
----
+Choose a path based on what you want to do. The [README](../README.md) gives
+the overview and quickest localhost demo; this index is the full guide directory.
 
 ## Start Here
 
-| Document | Use it for |
-|---|---|
-| [Getting Started](getting-started.md) | Install and try an SNMPv2c GET on localhost with no device or MIB file |
-| [Python API](python-api.md) | Primary package surface for manager, notifier, listener, responder, and bundle usage |
-| [Ecosystem and Compatibility](ecosystem.md) | `tsnmp`/`tsmi` split, tested version pairing, and supported runtime inputs |
-
----
+**Try it:** [Getting Started](getting-started.md) — install, first numeric GET,
+fleet polling, symbolic enrichment, notifications, simulator and CLI examples.
 
 ## Runtime Docs
 
-| Document | Description |
-|---|---|
-| [Getting Started](getting-started.md) | Install and try an SNMPv2c GET on localhost with no device or MIB file |
-| [Python API](python-api.md) | `V2cManager`, `V3Manager`, notification APIs, responder/simulator APIs, offline decode, and public types |
-| [CLI Reference](cli.md) | Polling, notification send/listen/decode commands, options, exit codes, and examples |
-| [Troubleshooting](troubleshooting.md) | Timeouts, response errors, bundle loading and notification counters |
-| [Configuration](configuration.md) | Runtime constructor fields, bundle loading inputs, and CLI/runtime knobs |
-| [Architecture](architecture.md) | Package structure, runtime layering, call flows, and bundle boundary |
-| [Benchmarks](benchmarks.md) | [Full candidate comparison](benchmarks-0.7.4-corrected.md), [post-merge warm pool64 retest](benchmarks-pool64-merged.md), and historical cross-library results |
-| [Bundle Contract](bundles.md) | Supported compiled-JSON inputs, sidecars, validation, and scope limits |
-| [Ecosystem and Compatibility](ecosystem.md) | `tsnmp`/`tsmi` split, tested version pairing, supported bundle inputs, ecosystem status |
-| [Roadmap](roadmap.md) | Shipped scope, next milestones, and deferred work |
+### Build an application
 
----
+| Document | Use it for |
+|---|---|
+| [Python API](python-api.md) | Classes, method signatures, examples, lifecycle, return values and errors |
+| [Configuration](configuration.md) | Constructor and pool settings, defaults, validation and runtime knobs |
+| [Bundle Contract](bundles.md) | Compiled JSON inputs, sidecars, discovery, validation and scope |
+| [Ecosystem and Compatibility](ecosystem.md) | Compiler/runtime roles and tested producer/runtime pairings |
+
+### Operate and diagnose
+
+| Document | Use it for |
+|---|---|
+| [CLI Reference](cli.md) | Subcommands, flags, output formats and exit codes |
+| [Troubleshooting](troubleshooting.md) | Timeouts, agent replies, missing symbols and listener counters |
 
 ## Project Docs
 
-| Document | Description |
-|---|---|
-| [v0.2.0 Implementation Prep](v0.2.0-implementation-prep.md) | Historical implementation plan and release bar for the `0.2.0` cycle |
-| [Contributing](contributing.md) | Dev setup, test/lint/typecheck commands, and conventions |
-| [Contributors](../.github/CONTRIBUTORS.md) | Maintainer and contributor listing |
-| [Release Checklist](release-checklist.md) | Maintainer checklist for cutting and verifying a release |
-| [Changelog](CHANGELOG.md) | Version history and release notes |
+### Maintain the package
 
----
+| Document | Use it for |
+|---|---|
+| [Architecture](architecture.md) | Package structure, layering and runtime call flows |
+| [Contributing](contributing.md) | Dev setup, local checks and CI |
+| [Release Checklist](release-checklist.md) | Build, verify, tag and publish workflow |
+| [Roadmap](roadmap.md) | Unreleased work, open questions and intentionally deferred scope |
+
+## Evidence
+
+- [Benchmarks](benchmarks.md) — measured comparison hub, including historical cross-library and responder studies.
+  - [Corrected full 0.7.4 comparison](benchmarks-0.7.4-corrected.md) — three-release, two-placement plus quartet evidence.
+  - [Post-merge warm pool64 retest](benchmarks-pool64-merged.md) — the narrower, later check of one loopback workload.
+  - [Three-wheel replay guide](benchmark-release-replay.md) and [quartet guide](benchmark-quartet.md) — reproduction methods; dates, exact input identities and scope remain separate.
+
+The old candidate measurements and specific optimization studies remain linked from the benchmark hub and full report. They are evidence for their own measured snapshots, not current guarantees.
 
 ## Historical Docs
 
-| Document | Description |
+| Document | Use it for |
 |---|---|
+| [Changelog](CHANGELOG.md) | Published version history and unreleased changes |
+| [Archived roadmap notes](archive/roadmap-history.md) | Original milestone tables and deferred-work rationale (historical) |
 | [v0.6.2 remediation audit](audit-v0.6.2-remediation.md) | Historical findings and decisions for that release |
-| [Archived v0.1.0 Release Notes](archive/v0.1.0.md) | Detailed notes for the initial v0.1.0 release |
-| [Archived v0.1 Design](archive/tsnmp-v0.1-design.md) | Historical v0.1 planning and design document |
-
----
+| [v0.2.0 implementation prep](v0.2.0-implementation-prep.md) | Historical implementation plan and release bar |
+| [Archived v0.1.0 release notes](archive/v0.1.0.md) | Detailed initial release notes |
+| [Archived v0.1 design](archive/tsnmp-v0.1-design.md) | Historical planning/design document |
 
 ## Quick links
 
-- **Install:** `pip install trishul-snmp` (add `[v3]` for SNMPv3 privacy/authPriv: `pip install "trishul-snmp[v3]"`)
-- **Ecosystem status:** [Ecosystem and Compatibility](ecosystem.md)
-- **GitHub overview:** [README](../README.md)
-- **Repository:** [github.com/tosumitdhaka/trishul-snmp](https://github.com/tosumitdhaka/trishul-snmp)
-- **Issues:** [github.com/tosumitdhaka/trishul-snmp/issues](https://github.com/tosumitdhaka/trishul-snmp/issues)
-- **GitHub Contributing Entry:** [`.github/CONTRIBUTING.md`](../.github/CONTRIBUTING.md)
-- **Funding:** [`.github/FUNDING.md`](../.github/FUNDING.md)
+[Repository](https://github.com/tosumitdhaka/trishul-snmp) ·
+[Issues](https://github.com/tosumitdhaka/trishul-snmp/issues) ·
+[GitHub contributing entry](../.github/CONTRIBUTING.md) ·
+[Contributors](../.github/CONTRIBUTORS.md) ·
+[Funding](../.github/FUNDING.md)

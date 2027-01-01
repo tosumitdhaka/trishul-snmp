@@ -23,11 +23,7 @@ The base package always imports correctly without `[v3]` and covers SNMPv1,
 SNMPv2c, plus SNMPv3 `noAuthNoPriv` and `authNoPriv`. Install `[v3]` only for
 privacy/authPriv flows.
 
-For local development:
-
-```bash
-pip install -e ".[dev,v3]"
-```
+For a development install and quality checks, follow [Contributing](contributing.md#setup).
 
 Requires Python `>=3.10`.
 
@@ -37,31 +33,9 @@ Installing from the package index and installing a checkout are different. To tr
 
 ## Scope
 
-Supported interfaces:
+Use the Python managers or pool for device requests (including SET), notifiers/listeners for traps and informs (v1 has traps only), and the v2c read-only responder for simulation. The CLI covers reads, notifications and offline translation/decode, not SET. Raw MIB input is not supported; compile it separately.
 
-- manager operations plus notification send/listen/decode
-- narrow read-only responder/simulator support
-- SNMPv1 (community), SNMPv2c, and SNMPv3 USM (noAuthNoPriv, authNoPriv HMAC-MD5/SHA-1/SHA-224/SHA-256/SHA-384/SHA-512, authPriv AES-128/192/256 and 3DES-EDE)
-- Python standalone managers and `SnmpClientPool`: `get`, `get_next`, `get_bulk`, `walk`, `bulkwalk`, and `set`
-- package-first Python API
-- optional compiled-JSON bundle loading from a single module file or a bundle directory
-
-Deliberately out of scope:
-
-- raw MIB file or raw MIB directory ingestion
-- runtime dependency on `trishul-smi`
-- a CLI `set` command
-- full agent or writable responder behavior
-
-Current CLI coverage includes SNMPv1, SNMPv2c, plus SNMPv3 `get`, `getnext`,
-`getbulk`, `walk`, `bulkwalk`, `trap`, `inform`, `listen`, and `decode-notification`
-via explicit `--snmp-version {1,2c,3}` selection (SNMPv1 covers `get`, `getnext`,
-`walk`, `trap`, `listen`, and `decode-notification`; it has no informs or getbulk —
-`getbulk`/`bulkwalk` downgrade to GETNEXT loops). SNMPv3 `listen` requires explicit
-`--local-engine-*` values, and SNMPv3 `decode-notification` requires explicit
-user/auth/priv inputs.
-
----
+See [operations and types](python-api.md), [configuration](configuration.md), and [supported bundle inputs](bundles.md).
 
 ## First request with no equipment
 
@@ -88,6 +62,31 @@ asyncio.run(main())
 ```
 
 ---
+
+## Fleet polling
+
+The pool opens one IPv4 UDP socket and adds one IPv6 socket on the first IPv6 target. Devices share the socket for their address family; adding devices does not add sockets:
+
+```python
+import asyncio
+from trishul_snmp import SnmpClientPool
+
+
+async def main() -> None:
+    hosts = ["10.0.0.10", "10.0.0.11", "10.0.0.12", "10.0.0.13"]
+    async with SnmpClientPool(timeout=1.5) as pool:
+        results = await asyncio.gather(
+            *(
+                pool.get(host, "1.3.6.1.2.1.1.1.0", "1.3.6.1.2.1.1.3.0", community="public")
+                for host in hosts
+            )
+        )
+        for host, resp in zip(hosts, results, strict=True):
+            print(host, "->", resp.varbinds[0].display_value)
+
+
+asyncio.run(main())
+```
 
 ## First SNMPv1 request
 
@@ -143,6 +142,34 @@ asyncio.run(main())
 `V3Manager.open()` runs engine discovery automatically before the first request.
 
 ---
+
+## SNMPv3 with privacy and symbolic OIDs
+
+Install the `[v3]` extra and supply a valid compiled bundle plus credentials for an agent you manage. The example uses demand loading for a bundle with both sidecars; see the [bundle contract](bundles.md).
+
+```python
+import asyncio
+from trishul_snmp import AuthProtocol, PrivProtocol, UsmUser, V3Manager, load_bundle
+
+bundle = load_bundle("./bundles/", lazy=True)  # demand-loads when both manifest and oid_index exist
+user = UsmUser(
+    username="monitor",
+    auth_protocol=AuthProtocol.SHA256,
+    auth_key=b"authpass123",
+    priv_protocol=PrivProtocol.AES256,
+    priv_key=b"privpass123",
+)
+
+
+async def main() -> None:
+    async with V3Manager(host="10.0.0.10", user=user, bundle=bundle) as manager:
+        response = await manager.get("IF-MIB::ifDescr.1")
+        for varbind in response.varbinds:
+            print(varbind.display_name, "=", varbind.display_value)
+
+
+asyncio.run(main())
+```
 
 ## First symbolic GET
 
@@ -300,39 +327,76 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-`V3Notifier.send_inform()` discovers peer engine state automatically on first use.
-`V3Notifier.send_trap()` does not use peer discovery; it requires explicit
-`UsmLocalEngine` so the sender's own authoritative engine state is carried on the wire.
+`V3Notifier` needs peer engine state for informs. The inform-only example discovers it
+on opening; a trap-capable notifier defers the peer lookup until an inform needs it.
+Traps use the sender's explicit `UsmLocalEngine` and do not need peer discovery.
+For a local inform test, start the listener receive loop before opening the notifier.
+See [notifier lifecycle](python-api.md#v3notifier).
 
 ---
 
 ## First read-only responder
 
+Run this local simulator in its own terminal; it seeds fixed data and dynamic counters, and waits for SNMPv2c GET/GETNEXT/GETBULK requests. Stop it with Ctrl-C. It does not allow remote writes.
+
 ```python
 import asyncio
-
-from trishul_snmp import IntegerValue, OctetStringValue, V2cResponder, load_bundle
-
-bundle = load_bundle("./mibs-json")
+from trishul_snmp import CounterRule, OctetStringValue, UptimeRule, V2cResponder
 
 
 async def main() -> None:
-    async with V2cResponder(
+    responder = V2cResponder(
         host="127.0.0.1",
         port=1161,
         communities=["public"],
-        bundle=bundle,
-    ) as responder:
-        responder.set_objects(
-            [
-                ("IF-MIB::ifIndex.1", IntegerValue(1)),
-                ("IF-MIB::ifDescr.1", OctetStringValue(b"eth0")),
-            ]
-        )
+        objects=[
+            ("1.3.6.1.2.1.1.1.0", OctetStringValue(b"trishul-sim")),
+            ("1.3.6.1.2.1.1.3.0", UptimeRule()),
+            ("1.3.6.1.2.1.2.2.1.10.1", CounterRule(start=1000, increment=64)),
+        ],
+    )
+    async with responder:
         await responder.serve_forever()
 
 
 asyncio.run(main())
+```
+
+In another terminal, read the simulator using the Python CLI:
+
+```bash
+trishul-snmp get --host 127.0.0.1 --port 1161 --community public 1.3.6.1.2.1.1.1.0
+trishul-snmp bulkwalk --host 127.0.0.1 --port 1161 --community public --json 1.3.6.1.2.1.1
+```
+
+For symbolic object registration with a bundle, see the [responder API](python-api.md#v2cresponder). For other sources and rule options, see [simulation rules](python-api.md#simulation-rules).
+
+---
+
+## Command-line examples
+
+The [CLI reference](cli.md) documents every subcommand, accepted options and exit codes. The Python console aliases are `tsnmp` and `trishul-snmp`; the latter avoids the Rust CLI name collision.
+
+```bash
+# Inspect commands without a device
+trishul-snmp --help
+trishul-snmp get --help
+```
+
+The following examples require a configured agent or notification sender:
+
+```bash
+# Bulk-walk a device with JSON output
+trishul-snmp bulkwalk --host 10.0.0.10 --community public --json 1.3.6.1.2.1.1
+
+# SNMPv3 GET reading secrets safely from files
+trishul-snmp get --host 10.0.0.10 --snmp-version 3 --username monitor \
+  --auth-protocol sha256 --auth-key-file /run/secrets/snmp_auth \
+  --priv-protocol aes256 --priv-key-file /run/secrets/snmp_priv \
+  1.3.6.1.2.1.1.3.0
+
+# Stream incoming traps & informs as NDJSON
+trishul-snmp listen --port 1162 --community-env SNMP_COMM --json
 ```
 
 ---
@@ -354,60 +418,20 @@ print(bundle.translate("1.3.6.1.2.1.2.2.1.2.7"))
 
 ## End-to-end flows
 
-Offline translation:
+For wiring these examples into an application:
 
-1. Compile MIBs separately with `tsmi` or provide an equivalent supported JSON artifact.
-2. Load a compiled module JSON file or bundle directory with `load_bundle()`.
-3. `tsnmp` validates and normalizes the bundle.
-4. Translation resolves symbol to numeric OID and numeric OID back to symbolic name.
+- [Numeric and symbolic GET](architecture.md#4-end-to-end-call-flows): target translation, UDP dispatch and result enrichment.
+- [Walks](architecture.md#43-walk--bulkwalk): bulk vs. next traversal and termination.
+- [Notification send and receive](architecture.md#45-outbound-trapinform-send): discovery, datagram handling and acknowledgment.
+- [Offline notification decode](architecture.md#47-offline-trapinform-decode) and [read-only responder flow](architecture.md#48-read-only-responder-flow).
 
-Live numeric GET with no bundle:
-
-1. Call `manager.get()` with numeric OIDs.
-2. The manager builds numeric request varbinds.
-3. The transport sends an SNMPv2c message over UDP.
-4. The response is decoded into typed SNMP values.
-5. `display_value` is still available without symbolic metadata.
-
-Live SNMPv3 GET:
-
-1. Construct a `UsmUser` and open `V3Manager(...)`.
-2. `V3Manager.open()` performs RFC 3414 engine discovery once.
-3. `UsmModel` wraps the request PDU into an SNMPv3 message, with auth/priv enabled as configured.
-4. The response is authenticated and decrypted if required, then decoded into typed SNMP values.
-
-Live symbolic walk with a bundle:
-
-1. Load compiled JSON artifacts with `load_bundle()`.
-2. Call `manager.walk("IF-MIB::ifTable")`.
-3. The symbolic root is translated to a numeric OID before network I/O.
-4. The walk uses `GETBULK` by default or `GETNEXT` when requested.
-5. Returned numeric OIDs are enriched back into symbolic names and formatted display values.
-
-Live notification send:
-
-1. Load a bundle only if you want symbolic notification or varbind targets.
-2. Use `V2cNotifier.send_trap()` or `V2cNotifier.send_inform()` for SNMPv2c notifications.
-3. Use `V3Notifier.send_inform()` for SNMPv3 USM informs.
-4. Use `V3Notifier.send_trap()` for SNMPv3 traps only when you have explicit `UsmLocalEngine` state.
-5. `tsnmp` auto-populates `sysUpTime.0` and `snmpTrapOID.0` unless you override them.
-6. Inform requests wait for a matching response; traps are fire-and-forget.
-7. SNMPv3 informs use peer-discovered receiver state; SNMPv3 traps use the sender's local authoritative state.
-
-Responder simulation:
-
-1. Create `V2cResponder` with either the default in-memory source or a callback-backed source.
-2. Seed exact objects numerically or symbolically when a bundle is loaded.
-3. Call `serve()` or `serve_forever()` to answer `GET`, `GET_NEXT`, and `GET_BULK`.
-4. A GET for a missing instance of an object the source recognizes returns `noSuchInstance`; an unknown object returns `noSuchObject`. GETNEXT and GETBULK return `endOfMibView` when no successor exists.
-
----
+For exact call signatures and results rather than implementation internals, use the [Python API](python-api.md).
 
 ## Where Next
 
 - [Troubleshooting](troubleshooting.md) — narrow down an unexpected result before changing settings
 - [Python API](python-api.md) — primary package surface for manager, notifier, listener, responder, and bundle usage
 - [CLI Reference](cli.md) — thin wrapper for smoke testing, notifications, and offline decode
-- [Ecosystem and Compatibility](ecosystem.md) — `tsnmp`/`tsmi` split, supported inputs, and current pairing status
+- [Ecosystem and Compatibility](ecosystem.md) — `tsnmp`/`tsmi` split and recorded tested pairings
 - [Architecture](architecture.md) — package layering and end-to-end runtime call flows
 - [Bundle Contract](bundles.md) — compiled JSON expectations, sidecars, and validation rules

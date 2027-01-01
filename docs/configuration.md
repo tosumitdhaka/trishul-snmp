@@ -4,26 +4,33 @@ All runtime configuration is explicit on the manager, notifier, listener, and re
 constructors and `load_bundle()`. The CLI maps directly to these knobs; there is no hidden
 global config layer.
 
-```python
-from trishul_snmp import V2cManager, load_bundle
-
-bundle = load_bundle("./IF-MIB.json")
-manager = V2cManager(
-    host="10.0.0.10",
-    community="public",
-    timeout=2.0,
-    retries=1,
-    bundle=bundle,
-)
-```
+This reference describes the merged source checkout. For version-specific additions, see the [changelog](CHANGELOG.md). For examples, call signatures, return values and lifecycle, see [Python API](python-api.md).
 
 ---
 
 ## `SnmpClientPool`: defaults vs. per-request settings
 
-Construct the pool with `timeout=2.0`, `retries=1`, `bundle=None`, `max_datagram_size=65535`, and optional integer socket buffers `rcvbuf` / `sndbuf` (both default to `None`). A request supplies its host, UDP port (default `161`), and credentials; it may override the timeout and retries. With `community=...`, leave `version` unset for v2c or pass the integer `1` for v1. With `user=UsmUser(...)`, omit the community and version or specify `version=3`; `context_name` defaults to `b""`. Do not pass a CLI version string such as `"2c"` to the pool.
+Pool constructor (keyword-only):
 
-Reuse one `async with SnmpClientPool(...) as pool` across polling rounds. Opening binds one IPv4 socket; polling IPv6 adds a second socket on demand. `pool.socket_count` counts sockets, not targets or requests. Closing the pool releases the transport and clears cached USM peer and key state. See the [working API pattern](python-api.md#snmpclientpool).
+| Parameter | Type | Default | Purpose |
+|---|---|---|---|
+| `timeout` | `float` | `2.0` | Seconds per attempt |
+| `retries` | `int` | `1` | Additional attempts after the first |
+| `bundle` | `MibBundle \| None` | `None` | Symbolic resolution/enrichment |
+| `max_datagram_size` | `int` | `65535` | Receive datagram size limit |
+| `rcvbuf`, `sndbuf` | `int \| None` | `None` | Socket receive/send buffer sizes |
+
+Per-request: supply a host, target(s), port (default `161`), and **either**
+`community` or `user`. With a community, omit `version` for v2c or use integer
+`2`; use integer `1` for v1. With a USM user, omit `version` or use `3`.
+Do not supply the CLI string `"2c"` to the Python pool. For v3, `context_name`
+defaults to `b""`. A request may override the pool timeout/retries; `None`
+uses the constructor values.
+
+Common validation: timeout must be finite and greater than zero; retries
+must be nonnegative; datagram and explicitly supplied socket buffer sizes
+must be positive. Booleans are not valid values for these fields. See
+[pool usage and lifecycle](python-api.md#snmpclientpool).
 
 ---
 
@@ -32,125 +39,86 @@ Reuse one `async with SnmpClientPool(...) as pool` across polling rounds. Openin
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `host` | `str` | required | Target hostname or IP address |
-| `community` | `str` | required | SNMPv2c community string |
+| `community` | `str` | required | Community string (v1/v2c) |
 | `port` | `int` | `161` | Target UDP port |
 | `timeout` | `float` | `2.0` | Per-request timeout in seconds |
 | `retries` | `int` | `1` | Retry count after the first attempt |
 | `bundle` | `MibBundle \| None` | `None` | Optional bundle used for symbolic translation and enrichment |
-| `max_datagram_size` | `int` | `65535` | Maximum UDP datagram size for receive operations |
+| `max_datagram_size` | `int` | `65535` | Maximum UDP datagram size for receive operations; positive, not bool |
 
 Validation notes:
 
-- `timeout` must be greater than `0`
-- `retries` cannot be negative
+- `timeout` must be finite and greater than zero; `retries` must be nonnegative. Neither can be boolean.
+- UDP port is an integer in 0–65535 (not bool); use port 0 for an OS-assigned **local bind**, not as the remote agent port.
 - symbolic targets require a loaded bundle
 
 ---
 
 ## `V1Manager` fields
 
-`V1Manager` uses the same fields as `V2cManager`:
-
-| Field | Type | Default | Description |
-|---|---|---|---|
-| `host` | `str` | required | Target hostname or IP address |
-| `community` | `str` | required | SNMPv1 community string |
-| `port` | `int` | `161` | Target UDP port |
-| `timeout` | `float` | `2.0` | Per-request timeout in seconds |
-| `retries` | `int` | `1` | Retry count after the first attempt |
-| `bundle` | `MibBundle \| None` | `None` | Optional bundle used for symbolic translation and enrichment |
-| `max_datagram_size` | `int` | `65535` | Maximum UDP datagram size for receive operations |
-
-Behavior notes:
-
-- SNMPv1 has no GETBULK PDU: `get_bulk()` and `bulkwalk()` downgrade to GETNEXT loops
-- `walk()` always uses GETNEXT; the `bulk` argument is accepted for interface
-  compatibility but ignored
+The [community manager table](#v2cmanager-fields) applies unchanged, with SNMPv1 semantics. See [V1 bulk emulation](python-api.md#v1manager) for the operation differences.
 
 ---
 
 ## `V3Manager` fields
 
-Base install covers `noAuthNoPriv` and `authNoPriv`; add
-`pip install "trishul-snmp[v3]"` for SNMPv3 privacy (authPriv).
+Uses the [common manager fields](#v2cmanager-fields), replacing `community` with
+a required `user: UsmUser` and adding `context_name: bytes = b""`.
+Base install supports noAuthNoPriv/authNoPriv. Install the `[v3]` extra
+for authPriv.
+
+## `UsmUser` fields
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `host` | `str` | required | Target hostname or IP address |
-| `user` | `UsmUser` | required | USM credentials (`UsmUser` dataclass) |
-| `port` | `int` | `161` | Target UDP port |
-| `timeout` | `float` | `2.0` | Per-request timeout in seconds |
-| `retries` | `int` | `1` | Retry count after the first attempt |
-| `bundle` | `MibBundle \| None` | `None` | Optional bundle for symbolic resolution and enrichment |
-| `max_datagram_size` | `int` | `65535` | Maximum UDP datagram size for receive operations |
-| `context_name` | `bytes` | `b""` | SNMPv3 context name |
+| `username` | `str` | required | USM security name |
+| `auth_protocol` | `AuthProtocol` | `AuthProtocol.NONE` | HMAC algorithm |
+| `auth_key` | `bytes` | `b""` | Auth passphrase (or pre-localized key if `auth_key_localized=True`) |
+| `auth_key_localized` | `bool` | `False` | Skip RFC 3414 key derivation and use `auth_key` bytes directly |
+| `priv_protocol` | `PrivProtocol` | `PrivProtocol.NONE` | Privacy algorithm |
+| `priv_key` | `bytes` | `b""` | Priv passphrase |
 
-`UsmUser` fields: `username` (str), `auth_protocol` (AuthProtocol), `auth_key` (bytes),
-`auth_key_localized` (bool), `priv_protocol` (PrivProtocol), `priv_key` (bytes).
+Validation notes:
 
-`UsmUser` validation:
+- privacy requires authentication (noAuthPriv is forbidden)
+- a non-`NONE` `auth_protocol` or `priv_protocol` with empty/missing key material raises `ProtocolError` at `UsmUser` construction
+- a localized auth key (`auth_key_localized=True`) must be exactly the protocol's digest length: MD5 16, SHA-1 20, SHA-224 28, SHA-256 32, SHA-384 48, SHA-512 64 octets
 
-- a non-`NONE` `auth_protocol` or `priv_protocol` with empty/missing key material
-  raises `ProtocolError` at construction
-- a localized auth key (`auth_key_localized=True`) must be exactly the protocol
-  digest length: MD5 16, SHA-1 20, SHA-224 28, SHA-256 32, SHA-384 48,
-  SHA-512 64 octets
+`AuthProtocol` values: `NONE`, `MD5`, `SHA1`, `SHA224`, `SHA256`, `SHA384`, `SHA512` (RFC 7860 SHA-2 family)
 
-`AuthProtocol`: `NONE`, `MD5`, `SHA1`, `SHA224`, `SHA256`, `SHA384`, `SHA512`
-`PrivProtocol`: `NONE`, `DES`, `AES128`, `AES192`, `AES256`, `THREEDES_EDE` (DES raises `ProtocolError`)
+`PrivProtocol` values: `NONE`, `DES`, `AES128`, `AES192`, `AES256`, `THREEDES_EDE` (`DES` is recognized but raises `ProtocolError` at construction)
+
+## `UsmLocalEngine` fields
+
+| Field | Type | Description |
+|---|---|---|
+| `engine_id` | `bytes` | Local authoritative engine-id |
+| `engine_boots` | `int` | Local authoritative `engineBoots` |
+| `engine_time` | `int` | Local authoritative `engineTime` |
+
+All three fields are required for explicit local engine configuration. `engine_boots` and `engine_time` must be between 0 and 2147483647 inclusive. Callers are responsible for persisting engine boots across restarts.
 
 ---
 
 ## `V3Notifier` fields
 
-Same as `V3Manager` except `port` defaults to `162` and
-`local_engine: UsmLocalEngine | None = None` may be supplied for SNMPv3 traps.
+Uses the [v3 manager configuration](#v3manager-fields) with `port=162` and
+`local_engine: UsmLocalEngine | None = None`. Supply
+[local engine state](#usmlocalengine-fields) for traps.
 
-Base install covers `noAuthNoPriv` and `authNoPriv`; add
-`pip install "trishul-snmp[v3]"` for SNMPv3 privacy (authPriv).
-
-Behavior notes:
-
-- `send_inform()` discovers peer engine state lazily on first use
-- `send_trap()` requires `local_engine`
-- trap-capable `V3Notifier.open()` does not depend on peer discovery
-
----
+See [discovery and send behavior](python-api.md#v3notifier).
 
 ## `V2cNotifier` fields
 
-`V2cNotifier` uses the same core connection and bundle knobs as `V2cManager`,
-but defaults `port` to `162`.
-
-| Field | Type | Default | Description |
-|---|---|---|---|
-| `host` | `str` | required | Target notification receiver hostname or IP address |
-| `community` | `str` | required | SNMPv2c community string |
-| `port` | `int` | `162` | Target UDP port |
-| `timeout` | `float` | `2.0` | Inform request timeout in seconds |
-| `retries` | `int` | `1` | Inform retry count after the first attempt |
-| `bundle` | `MibBundle \| None` | `None` | Optional bundle used for symbolic translation and enrichment |
-| `max_datagram_size` | `int` | `65535` | Maximum UDP datagram size for receive operations |
-
-Validation notes:
-
-- `timeout` must be greater than `0`
-- `retries` cannot be negative
-- symbolic notification or varbind targets require a loaded bundle
-
----
+Uses the [community manager fields](#v2cmanager-fields) with `port=162`;
+timeout and retries apply to inform request/response exchanges. See the
+[notification send API](python-api.md#v2cnotifier).
 
 ## `V1Notifier` fields
 
-`V1Notifier` uses the same fields as `V2cNotifier` (`host`, `community`, `port`
-defaulting to `162`, `timeout`, `retries`, `bundle`, `max_datagram_size`).
-
-Behavior notes:
-
-- `send_trap()` targets the SNMPv1 Trap-PDU fields — `enterprise` (required),
-  `agent_addr`, `generic_trap`, `specific_trap`, `timestamp` — and returns the
-  trap timestamp rather than a request id
-- `send_inform()` always raises `ProtocolError`: SNMPv1 has no inform concept
+Uses the [v2c notifier fields](#v2cnotifier-fields). The
+[v1 trap signature and timestamp semantics](python-api.md#v1notifier) differ;
+v1 has no inform.
 
 ---
 
@@ -169,9 +137,7 @@ Behavior notes:
 
 - `communities=None` accepts any community string
 - in Python, an empty sequence permits none; entries are matched literally, so `[""]` permits only an empty community
-- informs are acknowledged automatically
-- the same listener also receives SNMPv1 Trap-PDUs, and the `communities`
-  allowlist gates both versions
+- the same allowlist gates both v1 and v2c messages; see [community listener behavior](python-api.md#v2cnotificationlistener)
 
 ---
 
@@ -190,11 +156,7 @@ Base install covers `noAuthNoPriv` and `authNoPriv` listeners; add
 | `on_error` | `Callable[[DropReason, SocketAddress, bytes], None] \| None` | `None` | Called with `(reason, source_address, data_prefix)` for each datagram rejected after dequeue; not called on queue overflow |
 | `clock` | `Callable[[], float]` | `time.monotonic` | Time source used for drop-log throttling |
 
-Behavior notes:
-
-- one listener instance handles one configured USM user
-- v3 informs are acknowledged automatically
-- discovery probes are answered automatically so `V3Notifier.send_inform()` works against the listener
+For discovery, acknowledgments and event handling, see the [USM listener API](python-api.md#v3notificationlistener).
 
 In the **unreleased 0.7.4 checkout**, both listeners expose `udp_queue_drops`
 for application UDP queue overflow. Published 0.7.3 does not expose that
@@ -222,17 +184,13 @@ Behavior notes:
 
 - when `source` is omitted, `V2cResponder` creates an `InMemoryObjectSource`
 - `objects` cannot be combined with a custom `source`
-- `GET` misses return `noSuchInstance` under known object prefixes and `noSuchObject` otherwise
-- `GET_NEXT` and `GET_BULK` exhaustion returns `endOfMibView`
 - The repetition and varbind caps bound the assembled GETBULK reply. Zero
   repetitions still allow non-repeaters; a zero varbind cap produces no
   varbinds. The separate byte cap keeps the longest ordered prefix of
   complete varbinds from that assembled reply that fits; it can end
   partway through a row. The byte cap does not skip callbacks or validation
   for assembled rows that are discarded.
-- Oversized GET, GETNEXT and SET replies use an empty `tooBig` response.
-  If even an empty reply does not fit, nothing is sent
-- `SET` requests are rejected as read-only
+- See [responder response semantics](python-api.md#v2cresponder) for misses, exhaustion and oversized replies.
 
 ---
 
@@ -240,30 +198,16 @@ Behavior notes:
 
 - `UdpClient` accepts optional `rcvbuf` and `sndbuf` (`int | None`) to configure `SO_RCVBUF`/`SO_SNDBUF` socket buffers, plus `queue_capacity` for received datagrams.
 - `UdpServer` accepts `queue_capacity` (default `1024`), `rcvbuf`, and `sndbuf` when constructed directly. `queue_capacity` is not a `V2cResponder` constructor argument.
-- Walk methods (`walk`, `bulkwalk`, `iter_walk`, `iter_bulkwalk`) raise `WalkError` (carrying `error_status` and `error_index`) whenever an agent returns a nonzero error status (except SNMPv1 `noSuchName` end-of-MIB termination).
+- Use `max_repetitions` to tune bulk requests/walks. See [walk behavior](python-api.md#operations) for the stop and error rules.
 
 ---
 
 ## Bundle loading
 
-`load_bundle(path)` accepts the following inputs:
-
-| Input | Example | Notes |
-|---|---|---|
-| Single module JSON file | `./IF-MIB.json` | Valid standalone input for narrow use cases |
-| Directory of module JSON files | `./mibs-json` | Can use optional sidecars for inventory and lookup acceleration |
-
-Optional directory sidecars:
-
-| File | Required | Purpose |
-|---|---|---|
-| `manifest.json` | no | Deterministic module inventory |
-| `oid_index.json` | no | Faster reverse OID lookup |
-
-CLI `--bundle` calls the default eager loader. In Python, `load_bundle(path, lazy=True)` can defer module reads only for a directory with both sidecars. See [validation and fallback rules](bundles.md#validation).
-
-If a directory has no `manifest.json`, `tsnmp` scans `*.json` files and ignores
-known sidecar names as module candidates.
+`load_bundle(path, *, lazy=False)` defaults to eager loading; the CLI uses this
+default. Set `lazy=True` in Python only when demand loading is useful for a
+directory with both sidecars. The [bundle contract](bundles.md) owns accepted
+inputs, sidecar names, discovery and validation rules.
 
 ---
 
