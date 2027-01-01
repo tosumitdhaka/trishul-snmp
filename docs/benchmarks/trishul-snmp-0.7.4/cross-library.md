@@ -1,6 +1,6 @@
 # Python SNMP 0.7.4: what the localhost benchmarks measured
 
-On the eight warm SNMPv2c manager workloads, the **unreleased** Trishul 0.7.4 wheel had lower median wall time than both PySNMP 7.1.38 asyncio APIs on both CPU placements. That did not carry over to every cold start or tail, or make it faster than its own previous releases. For example, a reused 64-endpoint pool remained slower than Trishul 0.7.2 in three separate studies.
+On the eight warm SNMPv2c manager workloads, the measured **pre-release** Trishul 0.7.4 wheel (same runtime code as published 0.7.4) had lower median wall time than both PySNMP 7.1.38 asyncio APIs on both CPU placements. The published distribution itself was not retimed. That did not carry over to every cold start or tail, or make it faster than its own previous releases. For example, a reused 64-endpoint pool remained slower than Trishul 0.7.2 in three separate studies.
 
 The [evidence and replay guide](evidence-and-replay.md) identifies the measured wheels, immutable harness sources, reports and raw-data boundaries. These are existing measurements, not new timings from a documentation build. All restricted cross-library tests used synthetic data on one shared Linux VM. Each measured process had one logical CPU and a 1 GiB **address-space** limit, not a dedicated core or physical RAM reservation.
 
@@ -24,7 +24,7 @@ Across 60 workers the fixture checked 396,060 timed exchanges and 687,420 delive
 
 These are **three separate schedules**, not different estimates from one experiment. Entries are paired median wall-time ratios for whole warm64 batches, placement 1 / 2. Above 1 means the numerator took longer. The cross-library baseline above is a fourth, different fixture.
 
-| Comparison | 0.7.3 / 0.7.2 | Unreleased 0.7.4 / 0.7.2 | Unreleased 0.7.4 / 0.7.3 |
+| Comparison | 0.7.3 / 0.7.2 | Pre-release 0.7.4 / 0.7.2 | Pre-release 0.7.4 / 0.7.3 |
 |---|---:|---:|---:|
 | [Original full study][original], before compatibility fixes (superseded) | 1.166 / 1.125 | 1.089 / 1.089 | 0.925 / 0.942 |
 | [Corrected full study][corrected] | 1.311 / 1.396 | 1.359 / 1.298 | 0.981 / 0.959 |

@@ -358,7 +358,7 @@ block, and second release block in separate directories.
 On 2026-12-28 we compared [tagged **v0.7.2** (A)](https://github.com/tosumitdhaka/trishul-snmp/commit/2402b901b3899a38f10c09fd8d7163423e63ee30)
 with the [unreleased **0.7.4 candidate** (B)](https://github.com/tosumitdhaka/trishul-snmp/commit/c78f9b400b75ac6575ad9ad80683bdd263cd3de9).
 This is separate from the earlier 0.7.3 → 0.7.4 responder-only benchmark and
-the historical PySNMP and Net-SNMP comparisons below.
+the [historical PySNMP and Net-SNMP comparisons](../trishul-snmp-0.7.2/cross-library.md).
 
 **Result:** The candidate built the byte-identical capped reply faster in
 all six pairs on this host (132.0 → 121.0 µs in the table; 39 more peak
