@@ -13,7 +13,7 @@
         ],
         "source_sha256": "95e769313235e4c744aeab2beefe2ead53268aaa9f4be42d51b11f4f7415d7b9",
         "destination": "docs/benchmarks/README.md",
-        "destination_sha256": "813596e9e23ce704239bbe48bce10ea0943e154b9760a2d83376f4775665d7fc",
+        "destination_sha256": "117e0a257082dda7ea586633f5965a3f3cb63560b9d614bea838277261a0db30",
         "source_byte_range_half_open": [
           0,
           3786
@@ -376,7 +376,7 @@
       "old_path": "docs/benchmarks-0.7.4-pysnmp.md",
       "new_path": "docs/benchmarks/trishul-snmp-0.7.4/cross-library.md",
       "old_sha256": "51f64eb099519007209cf9f31e4838eb8aaf34da32f6c109e95e2bfdf305cf73",
-      "new_sha256": "1fb5b1b59e5a883f6acd630e934624c989478c75a74d1d9907e6e370f476a2e3",
+      "new_sha256": "e33fc05ca7e34485bb1a18e989dfc450c8867a83464e3881a195da4658db9202",
       "byte_identical": false
     },
     {
@@ -394,7 +394,7 @@
       "byte_identical": false
     }
   ],
-  "note": "Original paths and bytes remain at the source_commit. The split hub partitions its original UTF-8 bytes by the listed inclusive line ranges. Some report bytes differ only for relocated links, repository-root command paths or navigation headings/labels, a pre-release status clarification and historical cross-reference correction, and end-of-file whitespace at split boundaries. No measured data, frozen fixture, or pinned measurement/archive URL was changed.",
+  "note": "Original paths and bytes remain at the source_commit. The split hub partitions its original UTF-8 bytes by the listed inclusive line ranges. Some report bytes differ only for relocated links, repository-root command paths or navigation headings/labels, a pre-release status clarification and historical cross-reference correction, expanded release-matrix navigation and tables transcribed from exact immutable primary source rows, and end-of-file whitespace at split boundaries. No measured data, frozen fixture, or pinned measurement/archive URL was changed.",
   "historical_readme_table": {
     "source_path": "README.md",
     "source_url": "https://github.com/tosumitdhaka/trishul-snmp/blob/67385a6ce74efe7c5c7117f5ab87c5b5e1e6f040/README.md#historical-cross-library-comparison",
@@ -420,6 +420,33 @@
     {
       "path": "README.md",
       "note": "Labels the immutable d240791f benchmark-summary link as archived; the owner-selected tables and current benchmark index remain unchanged."
+    },
+    {
+      "path": "docs/benchmarks/trishul-snmp-0.7.4/cross-library.md",
+      "note": "Expanded the warm v2c overview to all eight original rows and both paired wall-time ratios exactly as recorded at c89f9cc; no new measurements."
+    },
+    {
+      "path": "docs/benchmarks/README.md",
+      "note": "Adds the complete 0.7.4 release matrix link and distinguishes the separate internal-version study; original hub ranges unchanged."
     }
-  ]
+  ],
+  "release_matrix": {
+    "path": "docs/benchmarks/trishul-snmp-0.7.4/README.md",
+    "sha256": "2e9f3e182de89217b2eae8846a16a09db113f9b79618515a8658515feb9d53b1",
+    "sources": [
+      {
+        "path": "docs/benchmarks/trishul-snmp-0.7.4_vs_pysnmp-7.1.38/README.md",
+        "commit": "c89f9cc40ef54fe3f3d9c95abeb665b0b4b88713",
+        "sha256": "2ecc50782be60bf7813b45098ed45d5d93158df0698e0471012354317daf6c67",
+        "use": "All eight warmed public-API rows, T/D/E wall p50 and D/T/E/T median matched ratios."
+      },
+      {
+        "path": "docs/benchmarks/common-harness/demo.csv",
+        "commit": "c89f9cc40ef54fe3f3d9c95abeb665b0b4b88713",
+        "sha256": "6d76496a3e370d8d2205b942a19d88022e0401f17f7a7079df35ea14fd53f990",
+        "use": "60 exact unique participant/case rows; 53 ok and 7 excluded, displayed call p50 ns converted to rounded milliseconds."
+      }
+    ],
+    "note": "Release landing is navigational plus a rounded projection of the original CSV. Original records and historical exclusions unchanged; no copied raw archive or new timings."
+  }
 }

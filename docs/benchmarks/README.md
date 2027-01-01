@@ -1,10 +1,12 @@
 # Benchmarks
 
+**0.7.4 complete workload and participant matrix:** [Full release benchmark index](trishul-snmp-0.7.4/README.md), including all eight warm comparisons, six-participant × ten-case measured matrix, specialist profiles, frozen reports and replay evidence.
+
 **Python 0.7.4 vs PySNMP 7.1.38:** [Results by workload and exact replay instructions](trishul-snmp-0.7.4/cross-library.md). Includes the slower pooled results against 0.7.2, missed collector deadlines and the failed responder-capacity study alongside the completed comparisons.
 
 **Post-merge, January 1:** [warm 64-endpoint retest](trishul-snmp-0.7.4/warm-pool64.md) compares the merged 0.7.4 wheel with 0.7.2 and 0.7.3. Paired wall p50 versus 0.7.2 was +6.6%/+9.6%, rather than the full study’s +35.9%/+29.8%. Only this reused-pool case was timed.
 
-**Full-matrix results:** [corrected 0.7.4 installed-wheel audit rerun](trishul-snmp-0.7.4/corrected-comparison.md). After three compatibility corrections, including reverting the measured walk optimization, the same full two-placement and four-wheel matrix was rerun on the corrected pre-release wheel. These timings belong to that wheel, not to a later distribution built from the same runtime. The report gives the cap improvement, MIB verification costs, inherited pooled and V1 signals, adverse timings and measured correction tradeoffs, with exact identities and controls.
+**Internal version-comparison matrix:** [corrected 0.7.4 installed-wheel audit rerun](trishul-snmp-0.7.4/corrected-comparison.md). After three compatibility corrections, including reverting the measured walk optimization, the same full two-placement and four-wheel matrix was rerun on the corrected pre-release wheel. These timings belong to that wheel, not to a later distribution built from the same runtime. The report gives the cap improvement, MIB verification costs, inherited pooled and V1 signals, adverse timings and measured correction tradeoffs, with exact identities and controls.
 
 **Previous candidate:** [immutable #114 measurement](https://github.com/tosumitdhaka/trishul-snmp/blob/efdf42406215b02e1a5f3b827e9d75e77866c64d/docs/benchmarks-0.7.4-final.md) ([local historic report](trishul-snmp-0.7.4/prior-candidate-comparison.md)) measured the prior candidate before the three corrective changes, including the walk prototype now reverted. Do not treat its timing or its then-current retained-change descriptions as measurements or decisions for the corrected release. The corrected report explains the between-run warm-64 shift without inferring a causal cost from unpaired studies.
 
