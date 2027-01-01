@@ -7,15 +7,15 @@
 [![PyPI version](https://img.shields.io/pypi/v/trishul-snmp?style=flat&color=E8792A)](https://pypi.org/project/trishul-snmp/)
 [![Python versions](https://img.shields.io/pypi/pyversions/trishul-snmp?style=flat&color=2563EB)](https://pypi.org/project/trishul-snmp/)
 [![CI](https://img.shields.io/github/actions/workflow/status/tosumitdhaka/trishul-snmp/ci.yml?branch=main&style=flat&label=CI)](https://github.com/tosumitdhaka/trishul-snmp/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/pypi/l/trishul-snmp?style=flat&color=16A34A)](LICENSE)
+[![License: MIT](https://img.shields.io/pypi/l/trishul-snmp?style=flat&color=16A34A)](https://github.com/tosumitdhaka/trishul-snmp/blob/main/LICENSE)
 <br>
 [![Monthly Downloads](https://img.shields.io/pypi/dm/trishul-snmp?style=flat&label=monthly%20downloads&color=0EA5E9)](https://pypistats.org/packages/trishul-snmp)
 [![Total Downloads](https://img.shields.io/pepy/dt/trishul-snmp?style=flat&label=total%20downloads&color=0EA5E9)](https://pepy.tech/projects/trishul-snmp)
-[![GitHub Stars](https://img.shields.io/github/stars/tosumitdhaka/trishul-snmp?style=flat&logo=github&color=F59E0B)](https://github.com/tosumitdhaka/trishul-snmp/stargazers)
+[![GitHub Stars](https://img.shields.io/github/stars/tosumitdhaka/trishul-snmp?style=flat&logo=github&color=F59E0B)](https://github.com/tosumitdhaka/trishul-snmp)
 <br>
 [![XERJ Corpus Hub contributor](https://hub.xerj.org/contributors/tosumitdhaka/badge.svg)](https://hub.xerj.org/contributors/tosumitdhaka)
 
-[Quick Start](#quick-start) · [Capabilities](#capabilities-at-a-glance) · [Benchmarks](#performance--benchmarks) · [Docs](#documentation) · [Changelog](docs/CHANGELOG.md)
+[Quick Start](#quick-start) · [Capabilities](#capabilities-at-a-glance) · [Benchmarks](#performance--benchmarks) · [Docs](#documentation) · [Changelog](https://github.com/tosumitdhaka/trishul-snmp/blob/main/docs/CHANGELOG.md)
 
 <sub>Part of the <a href="https://www.trishul-dev.com">Trishul Ecosystem</a> · Live stats: <a href="https://pypistats.org/packages/trishul-snmp">PyPI Stats</a> · <a href="https://pepy.tech/projects/trishul-snmp">PePy</a></sub>
 
@@ -34,7 +34,7 @@ python -m pip install trishul-snmp
 python -m trishul_snmp version
 ```
 
-The command above installs the published package. To test an unreleased checkout instead, run `python -m pip install .` from its root and verify the installed version with the same version command. For SNMPv3 privacy (authPriv), install with `python -m pip install "trishul-snmp[v3]"` (or `python -m pip install ".[v3]"` from a checkout). See [installation choices](docs/getting-started.md#install) and the [Changelog](docs/CHANGELOG.md) for release status.
+The command above installs the published package. To test an unreleased checkout instead, run `python -m pip install .` from its root and verify the installed version with the same version command. For SNMPv3 privacy (authPriv), install with `python -m pip install "trishul-snmp[v3]"` (or `python -m pip install ".[v3]"` from a checkout). See [installation choices](https://github.com/tosumitdhaka/trishul-snmp/blob/main/docs/getting-started.md#install) and the [Changelog](https://github.com/tosumitdhaka/trishul-snmp/blob/main/docs/CHANGELOG.md) for release status.
 
 ## Quick Start
 
@@ -68,35 +68,35 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-Next, run a [walk](docs/getting-started.md#first-walk) or try one of these patterns:
+Next, run a [walk](https://github.com/tosumitdhaka/trishul-snmp/blob/main/docs/getting-started.md#first-walk) or try one of these patterns:
 
 ### 2. Fleet Polling with Shared Sockets (`SnmpClientPool`)
 
-[Poll multiple targets](docs/getting-started.md#fleet-polling) in one async pool with one shared IPv4 socket and an optional IPv6 socket.
+[Poll multiple targets](https://github.com/tosumitdhaka/trishul-snmp/blob/29e1d5ba7f358d71d3726ad1cd4a951faaacb93b/docs/getting-started.md#fleet-polling) in one async pool with one shared IPv4 socket and an optional IPv6 socket.
 
 ### 3. SNMPv3 USM (`authPriv`) & Lazy Compiled-JSON MIB Enrichment
 
-[Use v3 privacy with a compiled bundle](docs/getting-started.md#snmpv3-with-privacy-and-symbolic-oids). Numeric queries do not require a bundle.
+[Use v3 privacy with a compiled bundle](https://github.com/tosumitdhaka/trishul-snmp/blob/29e1d5ba7f358d71d3726ad1cd4a951faaacb93b/docs/getting-started.md#snmpv3-with-privacy-and-symbolic-oids). Numeric queries do not require a bundle.
 
 ### 4. Dynamic Agent Simulator (`V2cResponder`)
 
-[Run a local simulator with dynamic counters](docs/getting-started.md#first-read-only-responder); it accepts only SNMPv2c and is read-only over SNMP.
+[Run a local simulator with dynamic counters](https://github.com/tosumitdhaka/trishul-snmp/blob/main/docs/getting-started.md#first-read-only-responder); it accepts only SNMPv2c and is read-only over SNMP.
 
 ### 5. Built-In CLI (`tsnmp` / `trishul-snmp`)
 
-Use [the CLI examples](docs/getting-started.md#command-line-examples) or run `trishul-snmp --help` for available commands.
+Use [the CLI examples](https://github.com/tosumitdhaka/trishul-snmp/blob/29e1d5ba7f358d71d3726ad1cd4a951faaacb93b/docs/getting-started.md#command-line-examples) or run `trishul-snmp --help` for available commands.
 
 <p align="center">
-  <img src="docs/media/trishul-snmp-python-port-traffic.gif" alt="Python SNMP demo: identify a simulated switch, read its port counters twice, and find the busiest port." width="896">
+  <img src="https://raw.githubusercontent.com/tosumitdhaka/trishul-snmp/main/docs/media/trishul-snmp-python-port-traffic.gif" alt="Python SNMP demo: identify a simulated switch, read its port counters twice, and find the busiest port." width="896">
 </p>
 
 <p align="center">
-  <a href="docs/media/trishul-snmp-python-local-lab.mp4?raw=true">Download the full Python SNMP demo (MP4, 60 seconds)</a>
+  <a href="https://raw.githubusercontent.com/tosumitdhaka/trishul-snmp/main/docs/media/trishul-snmp-python-local-lab.mp4">Download the full Python SNMP demo (MP4, 60 seconds)</a>
 </p>
 
 ## Why `trishul-snmp`?
 
-The Python package uses an in-tree BER/ASN.1 codec and native `asyncio`. It does not require Net-SNMP, native extensions or a bundled MIB compiler. It ships [PEP 561 typing metadata](trishul_snmp/py.typed).
+The Python package uses an in-tree BER/ASN.1 codec and native `asyncio`. It does not require Net-SNMP, native extensions or a bundled MIB compiler. It ships [PEP 561 typing metadata](https://github.com/tosumitdhaka/trishul-snmp/blob/main/trishul_snmp/py.typed).
 
 ## Capabilities at a Glance
 
@@ -109,7 +109,7 @@ The Python package uses an in-tree BER/ASN.1 codec and native `asyncio`. It does
 | MIBs | Optional compiled JSON from `trishul-smi`; symbolic OIDs, lazy loading and display metadata. |
 | CLI | Reads and walks, notifications and offline translation/decode; no CLI SET. |
 
-See [Python API](docs/python-api.md), [configuration](docs/configuration.md), and [deferred scope](docs/roadmap.md#explicitly-deferred).
+See [Python API](https://github.com/tosumitdhaka/trishul-snmp/blob/main/docs/python-api.md), [configuration](https://github.com/tosumitdhaka/trishul-snmp/blob/main/docs/configuration.md), and [deferred scope](https://github.com/tosumitdhaka/trishul-snmp/blob/main/docs/roadmap.md#explicitly-deferred).
 
 ## Performance & Benchmarks
 
@@ -117,15 +117,15 @@ Local tests of published 0.7.2 and the unreleased 0.7.4 candidate:
 
 | Workload | 0.7.2 | 0.7.4 | Change |
 |---|---:|---:|---|
-| [Build the same size-limited 476-byte GETBULK reply](docs/benchmarks-0.7.4-corrected.md) | 122.6 / 126.7 µs | 104.2 / 107.1 µs | About **15% less time** |
+| [Build the same size-limited 476-byte GETBULK reply](https://github.com/tosumitdhaka/trishul-snmp/blob/main/docs/benchmarks-0.7.4-corrected.md) | 122.6 / 126.7 µs | 104.2 / 107.1 µs | About **15% less time** |
 | Filtered lazy MIB lookup for a known module | 10 module files | 1 module file | 9 fewer files |
-| [64 concurrent loopback GETs, one reused IPv4 socket](docs/benchmarks-pool64-merged.md) | 7.794 / 7.532 ms | 8.181 / 8.240 ms | 6.6% / 9.6% longer |
+| [64 concurrent loopback GETs, one reused IPv4 socket](https://github.com/tosumitdhaka/trishul-snmp/blob/main/docs/benchmarks-pool64-merged.md) | 7.794 / 7.532 ms | 8.181 / 8.240 ms | 6.6% / 9.6% longer |
 
 GETBULK and MIB use the corrected full study; polling uses the separate post-merge retest. Time cells show median wall time in each study's two CPU placements (Run 1 / Run 2); polling is per whole batch. Percent changes use the median of paired ratios, not divisions of the displayed medians. MIB file counts exclude sidecars.
 
 The 0.7.4 responder encodes complete bindings once and reuses the bytes to fit size-limited replies. Replies that already fit showed no clear improvement beyond run-to-run variation. Lazy lookup checks remaining modules when needed to verify the result; repeating a resolved lookup in the fixture read no more module files.
 
-**Extra work in pooled polling.** [Profiling](docs/benchmark-studies/pool-fanout.md#historical-072-to-073-shift) found two additional peer-address normalizations per successful pooled community GET compared with 0.7.2: one outgoing and one incoming (128 per 64 requests). The candidate retains this work to match replies to expected peers. Tests did not isolate its elapsed-time cost. The [gap versus 0.7.2 was larger in the earlier full study](docs/benchmarks-0.7.4-corrected.md#why-the-apparent-warm-64-slowdown-changed-versus-114); scheduling and control variation differed on the shared VM. Local timings do not predict your device fleet.
+**Extra work in pooled polling.** [Profiling](https://github.com/tosumitdhaka/trishul-snmp/blob/main/docs/benchmark-studies/pool-fanout.md#historical-072-to-073-shift) found two additional peer-address normalizations per successful pooled community GET compared with 0.7.2: one outgoing and one incoming (128 per 64 requests). The candidate retains this work to match replies to expected peers. Tests did not isolate its elapsed-time cost. The [gap versus 0.7.2 was larger in the earlier full study](https://github.com/tosumitdhaka/trishul-snmp/blob/main/docs/benchmarks-0.7.4-corrected.md#why-the-apparent-warm-64-slowdown-changed-versus-114); scheduling and control variation differed on the shared VM. Local timings do not predict your device fleet.
 
 ### Historical cross-library comparison
 
@@ -138,7 +138,7 @@ The 0.7.4 responder encodes complete bindings once and reuses the bytes to fit s
 | Pool, 16 endpoints | 1.97 ms | 8.98 ms |
 | BULKWALK (200 OIDs) | 2.81 ms | 17.6 ms |
 
-These are historical results, not 0.7.4 measurements. The checked-in scripts do not reproduce that paired 16-endpoint run. See the [benchmark hub](docs/benchmarks.md) and [historical fleet comparison notes](docs/benchmarks.md#historical-fleet-comparisons).
+These are historical results, not 0.7.4 measurements. The checked-in scripts do not reproduce that paired 16-endpoint run. See the [benchmark hub](https://github.com/tosumitdhaka/trishul-snmp/blob/main/docs/benchmarks.md) and [historical fleet comparison notes](https://github.com/tosumitdhaka/trishul-snmp/blob/main/docs/benchmarks.md#historical-fleet-comparisons).
 
 ## Need GIL-Releasing PyO3 or Native Rust? (`trishul-snmp-rust`)
 
@@ -146,17 +146,17 @@ This repository is pure Python. The [Rust crate and native CLI](https://github.c
 
 ## Architecture & Trishul Ecosystem
 
-- [trishul-smi](https://github.com/tosumitdhaka/trishul-smi) compiles raw MIBs into JSON separately; see [ecosystem compatibility](docs/ecosystem.md) and [bundle contract](docs/bundles.md).
+- [trishul-smi](https://github.com/tosumitdhaka/trishul-smi) compiles raw MIBs into JSON separately; see [ecosystem compatibility](https://github.com/tosumitdhaka/trishul-snmp/blob/main/docs/ecosystem.md) and [bundle contract](https://github.com/tosumitdhaka/trishul-snmp/blob/main/docs/bundles.md).
 - [trishul-snmp-suite](https://github.com/tosumitdhaka/trishul-snmp-suite) is a self-hosted SNMP and MIB workbench.
-- [Architecture](docs/architecture.md) describes the Python package, protocol layers and call flows.
+- [Architecture](https://github.com/tosumitdhaka/trishul-snmp/blob/main/docs/architecture.md) describes the Python package, protocol layers and call flows.
 
 ## Documentation
 
-The [documentation index](docs/index.md) is the full directory of usage guides, operating references, benchmarks, and contributor resources. See the separate [Changelog](docs/CHANGELOG.md) for release history.
+The [documentation index](https://github.com/tosumitdhaka/trishul-snmp/blob/main/docs/index.md) is the full directory of usage guides, operating references, benchmarks, and contributor resources. See the separate [Changelog](https://github.com/tosumitdhaka/trishul-snmp/blob/main/docs/CHANGELOG.md) for release history.
 
 ## Development
 
-Use the [contributing guide](docs/contributing.md) for setup, tests, lint and type checks. Follow the [release checklist](docs/release-checklist.md) to verify package artifacts.
+Use the [contributing guide](https://github.com/tosumitdhaka/trishul-snmp/blob/main/docs/contributing.md) for setup, tests, lint and type checks. Follow the [release checklist](https://github.com/tosumitdhaka/trishul-snmp/blob/main/docs/release-checklist.md) to verify package artifacts.
 
 ## Commercial Support & Consulting
 
@@ -168,7 +168,7 @@ For fixed-scope engineering sprints, architecture reviews, or 48-hour fixes, vis
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT — see [LICENSE](https://github.com/tosumitdhaka/trishul-snmp/blob/main/LICENSE).
 
 <div align="center">
 <sub>Built with care as part of the <a href="https://www.trishul-dev.com">Trishul Ecosystem</a> by <a href="https://github.com/tosumitdhaka">Sumit Dhaka</a></sub>
