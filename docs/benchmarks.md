@@ -1,18 +1,6 @@
 # Benchmarks
 
-**Current cross-library study:** [Python trishul-snmp 0.7.4 vs both PySNMP 7.1.38 asyncio APIs](benchmarks/trishul-snmp-0.7.4_vs_pysnmp-7.1.38/README.md), with one logical CPU and a 1 GiB address-space limit per process. Includes exact loopback v2c results, raw timings, controls, and a runnable harness.
-
-**Heavy-table extension:** [200 tables / one million addressable records](benchmarks/trishul-snmp-0.7.4_vs_pysnmp-7.1.38/heavy/README.md), including full million-binding BULKWALK sweeps per client, sustained GET and GETNEXT, capped streaming fixtures and independent replicated smaller-profile controls.
-
-**Notification integration:** [public SNMPv2c trap send, actual listener receipt and INFORM ACK](benchmarks/trishul-snmp-0.7.4_vs_pysnmp-7.1.38/notifications/README.md), including serial and bounded bursts, exact delivery evidence and an observed PySNMP v1arch background-error limitation.
-
-**SNMPv3 polling integration:** [cold discovery and warmed authNoPriv/authPriv GET](benchmarks/trishul-snmp-0.7.4_vs_pysnmp-7.1.38/v3/README.md), with identical verified public GET results and normal discovery/secured exchange counts, pinned independent localhost Net-SNMP fixture, wall/CPU and RSS controls.
-
-**Mixed polling/notification collector:** [isolated and mixed 30-second trials](benchmarks/trishul-snmp-0.7.4_vs_pysnmp-7.1.38/collector/README.md), with scheduled and completed requests, deadline misses, verified trap receipts, latency tails and RSS trends. These are repeated short windows, not a continuous soak test.
-
-**Reusable comparison runner:** [configuration and adapter guide](benchmarks/common-harness/README.md) and [six-participant demonstration results](benchmarks/common-harness/DEMO.md), covering actual configurable numeric v2c workloads including 500 sequential GETs and shared-session 32 × 20 GETs. The capability grid distinguishes currently runnable neutral cases from pinned specialist profiles and unsupported operations.
-
-**Wide sparse tables:** [realistic mixed-type sparse WALK/BULKWALK workloads](benchmarks/trishul-snmp-0.7.4_vs_pysnmp-7.1.38/wide-table/README.md), including full 32-column × 1,000-row sparse BULKWALK with exact cell/order/termination and complete wire count proof.
+**Python 0.7.4 vs PySNMP 7.1.38:** [Results by workload and exact replay instructions](benchmarks-0.7.4-pysnmp.md). Includes the slower pooled results against 0.7.2, missed collector deadlines and the failed responder-capacity study alongside the completed comparisons.
 
 **Post-merge, January 1:** [warm 64-endpoint retest](benchmarks-pool64-merged.md) compares the merged 0.7.4 wheel with 0.7.2 and 0.7.3. Paired wall p50 versus 0.7.2 was +6.6%/+9.6%, rather than the full study’s +35.9%/+29.8%. Only this reused-pool case was timed.
 
