@@ -1,0 +1,158 @@
+{
+  "schema": "neutral-loopback/1",
+  "placements": 1,
+  "samples": 2,
+  "cases": [
+    "first-get1",
+    "warm-get1",
+    "warm-get10",
+    "walk",
+    "bulkwalk",
+    "sparse-walk",
+    "sparse-bulkwalk",
+    "scaled-bulkwalk",
+    "sustained-get500",
+    "async32x20"
+  ],
+  "participants": [
+    {
+      "id": "trishul-0.7.2",
+      "adapter": "adapters/trishul.py",
+      "variant": "manager",
+      "wheels": [
+        {
+          "package": "trishul-snmp",
+          "version": "0.7.2",
+          "file": "trishul_snmp-0.7.2-py3-none-any.whl",
+          "sha256": "333b8225691d1babfa5dde6aefc46d80781052b9978177e85c7eac7587dedd6d",
+          "source": "pypi",
+          "payload": [
+            55,
+            "460812fcd8a901a57df4dbc94c4ef3376701cbe08f533bcf1e598f6c8358400d"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "trishul-0.7.3",
+      "adapter": "adapters/trishul.py",
+      "variant": "manager",
+      "wheels": [
+        {
+          "package": "trishul-snmp",
+          "version": "0.7.3",
+          "file": "trishul_snmp-0.7.3-py3-none-any.whl",
+          "sha256": "ce15bc0fc00640e5ae559915ebdf7679368c0600bbab16e3413ccf62f7a15c59",
+          "source": "pypi",
+          "payload": [
+            55,
+            "48751d17570e96f9aa9faecb3af4e3c9d723f6d8bdf4b83a26b4f32c8342b29a"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "trishul-0.7.4",
+      "adapter": "adapters/trishul.py",
+      "variant": "manager",
+      "wheels": [
+        {
+          "package": "trishul-snmp",
+          "version": "0.7.4",
+          "file": "trishul_snmp-0.7.4-py3-none-any.whl",
+          "sha256": "638ff1e4ff9f5c66a356b471ec4b3cc962b0d975fce59fea6fc867dfdbe1888b",
+          "source": "local",
+          "payload": [
+            57,
+            "ae3c3ff0f61b94655c246b0cd279d822f2b11de6b1053fc836f6ea0408aa3d49"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "pysnmp-v1arch",
+      "adapter": "adapters/pysnmp.py",
+      "variant": "v1arch",
+      "wheels": [
+        {
+          "package": "pyasn1",
+          "version": "0.6.5",
+          "file": "pyasn1-0.6.5-py3-none-any.whl",
+          "sha256": "4017b0fce125096b8573b39c989fdb1a4b19cf761e683398184550fea0e66587",
+          "source": "pypi",
+          "payload": [
+            37,
+            "d92e31bb637676ce03fbccfa899398031424be6a03ebfe9fd6649c08103c660f"
+          ]
+        },
+        {
+          "package": "pysnmp",
+          "version": "7.1.38",
+          "file": "pysnmp-7.1.38-py3-none-any.whl",
+          "sha256": "215a8351169ece2b45f26f9d46e6c91f54bcc3ff4b498e9e11c745d95e0b0d5e",
+          "source": "pypi",
+          "payload": [
+            158,
+            "0b392da6058164eaf4fb2d72869cc4d72e6f079d97de973e2d6e4ece585cec22"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "pysnmp-v3arch",
+      "adapter": "adapters/pysnmp.py",
+      "variant": "v3arch",
+      "wheels": [
+        {
+          "package": "pyasn1",
+          "version": "0.6.5",
+          "file": "pyasn1-0.6.5-py3-none-any.whl",
+          "sha256": "4017b0fce125096b8573b39c989fdb1a4b19cf761e683398184550fea0e66587",
+          "source": "pypi",
+          "payload": [
+            37,
+            "d92e31bb637676ce03fbccfa899398031424be6a03ebfe9fd6649c08103c660f"
+          ]
+        },
+        {
+          "package": "pysnmp",
+          "version": "7.1.38",
+          "file": "pysnmp-7.1.38-py3-none-any.whl",
+          "sha256": "215a8351169ece2b45f26f9d46e6c91f54bcc3ff4b498e9e11c745d95e0b0d5e",
+          "source": "pypi",
+          "payload": [
+            158,
+            "0b392da6058164eaf4fb2d72869cc4d72e6f079d97de973e2d6e4ece585cec22"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "native-binding",
+      "adapter": "adapters/rust.py",
+      "variant": "V2cClient",
+      "wheels": [
+        {
+          "package": "trishul-snmp-rust",
+          "version": "0.2.4",
+          "file": "trishul_snmp_rust-0.2.4-cp310-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+          "sha256": "ad6fd3bc0ced28073dbf8d31686990f80b46f0cebbca5c34c96c6f0e9edc2b3e",
+          "source": "pypi",
+          "payload": [
+            5,
+            "5beeefe37e3965e9fd9e58848fea4b71126b6df94b125bbf59b00c3f57e6ed64"
+          ]
+        }
+      ],
+      "unsupported": {
+        "warm-get10": "no-single-pdu-multi-get",
+        "walk": "not-admitted-rust-walk",
+        "bulkwalk": "not-admitted-rust-walk",
+        "sparse-walk": "not-admitted-rust-walk",
+        "sparse-bulkwalk": "not-admitted-rust-walk",
+        "scaled-bulkwalk": "not-admitted-rust-walk",
+        "async32x20": "no-public-async-single-session"
+      }
+    }
+  ]
+}

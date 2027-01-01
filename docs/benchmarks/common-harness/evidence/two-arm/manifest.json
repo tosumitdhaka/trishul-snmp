@@ -1,0 +1,13 @@
+{
+  "schema": "neutral-evidence-lines/1",
+  "raw_bytes": 28256,
+  "raw_sha256": "112635ab4cdbc21570ce074c2f5b69829a50123f618fdf7a19c5b6a2ee7a3bd4",
+  "parts": [
+    {
+      "file": "part-0001.jsonl",
+      "lines": 53,
+      "bytes": 28446,
+      "sha256": "1d4c6f2148ffa31dd42d4995d865c52f8423b91091043f3c7b9e281a15353ece"
+    }
+  ]
+}

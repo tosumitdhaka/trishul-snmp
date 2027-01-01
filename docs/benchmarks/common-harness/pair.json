@@ -1,0 +1,51 @@
+{
+  "schema": "neutral-loopback/1",
+  "placements": 1,
+  "samples": 1,
+  "cases": [
+    "first-get1",
+    "warm-get1",
+    "warm-get10"
+  ],
+  "participants": [
+    {
+      "id": "native-binding",
+      "adapter": "adapters/rust.py",
+      "variant": "V2cClient",
+      "wheels": [
+        {
+          "package": "trishul-snmp-rust",
+          "version": "0.2.4",
+          "file": "trishul_snmp_rust-0.2.4-cp310-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+          "sha256": "ad6fd3bc0ced28073dbf8d31686990f80b46f0cebbca5c34c96c6f0e9edc2b3e",
+          "source": "pypi",
+          "payload": [
+            5,
+            "5beeefe37e3965e9fd9e58848fea4b71126b6df94b125bbf59b00c3f57e6ed64"
+          ]
+        }
+      ],
+      "unsupported": {
+        "warm-get10": "no-single-pdu-multi-get"
+      }
+    },
+    {
+      "id": "trishul-0.7.3",
+      "adapter": "adapters/trishul.py",
+      "variant": "manager",
+      "wheels": [
+        {
+          "package": "trishul-snmp",
+          "version": "0.7.3",
+          "file": "trishul_snmp-0.7.3-py3-none-any.whl",
+          "sha256": "ce15bc0fc00640e5ae559915ebdf7679368c0600bbab16e3413ccf62f7a15c59",
+          "source": "pypi",
+          "payload": [
+            55,
+            "48751d17570e96f9aa9faecb3af4e3c9d723f6d8bdf4b83a26b4f32c8342b29a"
+          ]
+        }
+      ]
+    }
+  ]
+}

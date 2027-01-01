@@ -1,0 +1,7 @@
+placement,arm,case,status,comparison_blocks,timed_per_block,median_of_block_wall_p50_ns,median_of_block_cpu_p50_ns,median_of_block_wall_p95_ns,median_batch_requests_per_second,median_whole_batch_wall_ns,median_whole_batch_process_cpu_ns,same_arm_wall_p50_high_over_low,paired_wall_p50_ratio_to_requested_baseline
+0,native-binding,first-get1,ok,2,1,3622644.5,3212007.0,,,,,1.47115,
+0,trishul-0.7.3,first-get1,ok,2,1,114307707.0,114192057.5,,,,,1.31699,
+0,native-binding,warm-get1,ok,2,1,197832.0,65291.5,,,,,1.41168,
+0,trishul-0.7.3,warm-get1,ok,2,1,373772.5,175713.0,,,,,1.01127,
+0,native-binding,warm-get10,unsupported,0,0,,,,,,,,
+0,trishul-0.7.3,warm-get10,ok,2,1,537801.5,341522.5,,,,,1.05695,
