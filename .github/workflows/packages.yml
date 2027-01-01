@@ -10,7 +10,7 @@ jobs:
   verify:
     name: Build and verify wheel + sdist
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
         with:
@@ -41,6 +41,31 @@ jobs:
           bash scripts/ci_package_smoke.sh "$stage" "$version"
           python -m twine check --strict "$stage"/*.whl "$stage"/*.tar.gz
           echo "path=$stage" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      # Install the same two files on each newer interpreter. This job builds
+      # once and never uploads tag artifacts until all six installs pass.
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+          cache: pip
+
+      - name: Verify the built wheel and sdist on Python 3.14
+        env:
+          DIST_DIR: ${{ steps.dist.outputs.path }}
+          PACKAGE_VERSION: ${{ steps.dist.outputs.version }}
+        run: bash scripts/ci_package_smoke.sh "$DIST_DIR" "$PACKAGE_VERSION"
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.15"
+          cache: pip
+
+      - name: Verify the built wheel and sdist on Python 3.15
+        env:
+          DIST_DIR: ${{ steps.dist.outputs.path }}
+          PACKAGE_VERSION: ${{ steps.dist.outputs.version }}
+        run: bash scripts/ci_package_smoke.sh "$DIST_DIR" "$PACKAGE_VERSION"
 
       # The PR never publishes or supplies bytes to a tag run. On a tag, keep
       # the verified pair available for pypi approval and downstream retries.

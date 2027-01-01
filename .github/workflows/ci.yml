@@ -23,8 +23,8 @@ jobs:
   # ------------------------------------------------------------------ #
   # The reusable `quality` workflow is also called by the tag pipeline.
   # Main/PR CI and tags share these Linux checks: ruff lint + format, strict
-  # mypy, pytest matrix (3.10-3.13) with >=95% coverage enforcement, and
-  # the live-snmpd integration job.
+  # mypy, pytest matrix (3.10-3.15) with >=95% coverage enforcement, and
+  # live-snmpd integration on 3.12, 3.14, and 3.15.
   # ------------------------------------------------------------------ #
   quality:
     name: Quality
@@ -34,17 +34,27 @@ jobs:
   # The pull_request branch filters above apply to the PR base, so this
   # runs both on children into release/** and on the parent into main.
   windows-regressions:
-    name: Windows (junctions and UDP)
+    name: ${{ matrix.check-name }}
     if: github.event_name == 'pull_request'
     runs-on: windows-latest
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - python-version: "3.12"
+            check-name: Windows (junctions and UDP)
+          - python-version: "3.14"
+            check-name: Windows (junctions and UDP, Python 3.14)
+          - python-version: "3.15"
+            check-name: Windows (junctions and UDP, Python 3.15)
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
         with:
-          python-version: "3.12"
+          python-version: ${{ matrix.python-version }}
           cache: pip
       - name: Install test dependencies
         run: python -m pip install "pytest>=8.0" "pytest-asyncio>=0.23"
