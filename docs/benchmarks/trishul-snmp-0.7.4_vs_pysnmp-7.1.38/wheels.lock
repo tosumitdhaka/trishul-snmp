@@ -1,0 +1,112 @@
+[
+  {
+    "file": "hatchling-1.33.0-py3-none-any.whl",
+    "role": "build",
+    "sha256": "415290b84f464d2884303fca8974d38e7b85579069fab02a15db0828fbb1446d",
+    "package": "hatchling",
+    "version": "1.33.0",
+    "payload": [
+      68,
+      "55fa6d62451e24dbb8f23c860aea5749d772b6c40a86081c5c32a70a0eff90ac"
+    ]
+  },
+  {
+    "file": "packaging-26.4-py3-none-any.whl",
+    "role": "build",
+    "sha256": "81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2",
+    "package": "packaging",
+    "version": "26.4",
+    "payload": [
+      23,
+      "4d9cf8c6705e6de4d414f0f12b27eb49f0284906189a4cb37dc735a4142afe07"
+    ]
+  },
+  {
+    "file": "pathspec-1.1.1-py3-none-any.whl",
+    "role": "build",
+    "sha256": "a00ce642f577bf7f473932318056212bc4f8bfdf53128c78bbd5af0b9b20b189",
+    "package": "pathspec",
+    "version": "1.1.1",
+    "payload": [
+      32,
+      "4ac33508e51a666c2c3d549abb3842d58d1003712e3dc85d1788f009a4f18b5f"
+    ]
+  },
+  {
+    "file": "pip-26.3-py3-none-any.whl",
+    "role": "build",
+    "sha256": "f3b60b20ffaadd4415ed7957212a38ac63fa4c5fa375bd0f4a797777940fad13",
+    "package": "pip",
+    "version": "26.3",
+    "payload": [
+      487,
+      "bb6bbfefb7aa439f9aa8ba6f2eaea1f02697b8d95eca560281132fb04d06629d"
+    ]
+  },
+  {
+    "file": "pluggy-1.7.0-py3-none-any.whl",
+    "role": "build",
+    "sha256": "7dd7b0d8832ba3cb632c306926ded123429211b83641b35dc5c41ad2d34f9bec",
+    "package": "pluggy",
+    "version": "1.7.0",
+    "payload": [
+      14,
+      "7dd8b9160dfb3210c342564c326bdf78109593dc1f47504f3889dd91bd088d03"
+    ]
+  },
+  {
+    "file": "pyasn1-0.6.5-py3-none-any.whl",
+    "role": "runtime",
+    "sha256": "4017b0fce125096b8573b39c989fdb1a4b19cf761e683398184550fea0e66587",
+    "package": "pyasn1",
+    "version": "0.6.5",
+    "payload": [
+      32,
+      "b2a05c1c389f2d1c0056a7102af76be5ef7baffc359456212305c214c66498a6"
+    ]
+  },
+  {
+    "file": "pysnmp-7.1.38-py3-none-any.whl",
+    "role": "runtime",
+    "sha256": "215a8351169ece2b45f26f9d46e6c91f54bcc3ff4b498e9e11c745d95e0b0d5e",
+    "package": "pysnmp",
+    "version": "7.1.38",
+    "payload": [
+      155,
+      "438ecee338e2333cbe011554e6171e1095637b386c11e5442cba251b4c1db736"
+    ]
+  },
+  {
+    "file": "tomlkit-0.15.3-py3-none-any.whl",
+    "role": "build",
+    "sha256": "a83ce6de3b648e68dd9b50aabadad749ba823eb58b1d026f3c0a283c4767a9c1",
+    "package": "tomlkit",
+    "version": "0.15.3",
+    "payload": [
+      13,
+      "ddae12ce3ef7e68a282c254302db3127bdc56f098eab4c7cd423929b80d637a1"
+    ]
+  },
+  {
+    "file": "trishul_snmp-0.7.4-py3-none-any.whl",
+    "role": "local",
+    "sha256": "638ff1e4ff9f5c66a356b471ec4b3cc962b0d975fce59fea6fc867dfdbe1888b",
+    "package": "trishul-snmp",
+    "version": "0.7.4",
+    "payload": [
+      53,
+      "d6b03f0e72288358d7ef2a9662ac634d946ec09d893a27db4bb710d0f24d76bf"
+    ]
+  },
+  {
+    "file": "trove_classifiers-2026.9.21.13-py3-none-any.whl",
+    "role": "build",
+    "sha256": "8b1ff4f9c191b1040b71c37f1e445ab99732911e3cd91de52838453a854d7a17",
+    "package": "trove-classifiers",
+    "version": "2026.9.21.13",
+    "payload": [
+      3,
+      "9b14e1e64cecbf06a9b0df1dad1b82bc4712063f5277b39e3420830e80a069c7"
+    ]
+  }
+]
