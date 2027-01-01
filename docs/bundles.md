@@ -65,7 +65,7 @@ If `manifest.json` is present:
   stays pending and a failed type import leaves the enum cache unpopulated.
   Issue #51 remains open for cold negative lookups: the sidecars do not attest
   to a complete catalog of actual module names. See the
-  [complete-catalog analysis](benchmark-studies/lazy-mib-trie.md).
+  [complete-catalog analysis](benchmarks/trishul-snmp-0.7.4/studies/lazy-mib-trie.md).
 
 If `manifest.json` is absent:
 
@@ -102,7 +102,7 @@ structural instance such as `stateInstance` at `state.0` uses the receiver's
 canonical scalar parent. If the parent was omitted from the index, even an
 already loaded scalar may have a better-ranked duplicate. The first display
 may read the remaining modules; repeats perform no additional reads. See the
-[external-match compatibility study](benchmark-studies/external-match-display.md).
+[external-match compatibility study](benchmarks/trishul-snmp-0.7.4/studies/external-match-display.md).
 
 A stale entry that names a real, top-ranked record can still omit a
 lexicographically earlier alias in an unread module. A single index entry

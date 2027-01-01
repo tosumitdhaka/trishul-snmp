@@ -1,10 +1,10 @@
 # Reproduce and replay a three-wheel comparison
 
-For the separate post-merge test of just one reused pool polling 64 endpoints, see the [January 1 method, checked counts and paired results](benchmarks-pool64-merged.md). Do not replay that study as a full-matrix run or combine its samples with the run below.
+For the separate post-merge test of just one reused pool polling 64 endpoints, see the [January 1 method, checked counts and paired results](warm-pool64.md). Do not replay that study as a full-matrix run or combine its samples with the run below.
 
-For the current corrected 0.7.4 audit results see [the corrected installed-wheel rerun](benchmarks-0.7.4-corrected.md). The [prior #114 candidate report](benchmarks-0.7.4-final.md) remains historical and unchanged. This guide preserves the earlier measured identity and original collection/replay entrypoints.
+For the current corrected 0.7.4 audit results see [the corrected installed-wheel rerun](corrected-comparison.md). The [prior #114 candidate report](prior-candidate-comparison.md) remains historical and unchanged. This guide preserves the earlier measured identity and original collection/replay entrypoints.
 
-The [December 29 study](benchmarks-0.7.4.md) used candidate `71f7db3`. Its numbers and runner hash remain historical. For a new study, pin the new candidate, record its actual wheel hash, and keep the raw JSON. A matching version string alone does not identify a candidate wheel.
+The [December 29 study](december-29-comparison.md) used candidate `71f7db3`. Its numbers and runner hash remain historical. For a new study, pin the new candidate, record its actual wheel hash, and keep the raw JSON. A matching version string alone does not identify a candidate wheel.
 
 ## Historical installed-wheel result: candidate da9eae3
 
@@ -82,7 +82,7 @@ fixture_cpu=6
 
 Build environments may use pre-provisioned dependencies. Wheel installation by the benchmark itself is offline. With `--verify-published`, A and B must match the two recorded published wheels byte-for-byte or the run fails. All three wheels' package file lists and bytes, including non-Python package data, must match the pinned package tree and installed payload. Distribution metadata and loaded module origins are checked by the workers. Without that optional flag the existing source and locally built wheel modes remain available.
 
-One fresh client worker runs at a time, with four alternating A/A pairs, then `ABC, CBA, BCA, ACB, CAB, BAC`. Each build occupies each launch position twice. The same fixed responder serves all 26 workers; an action is a whole batch for fan-out, not an individual packet. The 23 timed cases produce 3,924 samples per worker (31,392 A/A and 70,632 release samples). The 24th case is a deliberately untimed packing difference. For the expected results and workload sizes see the [fixture definition](benchmarks-0.7.4.md#what-we-compared). Each timed result is checked **outside** the timing region. Incorrect results abort; failed runs are not speed measurements.
+One fresh client worker runs at a time, with four alternating A/A pairs, then `ABC, CBA, BCA, ACB, CAB, BAC`. Each build occupies each launch position twice. The same fixed responder serves all 26 workers; an action is a whole batch for fan-out, not an individual packet. The 23 timed cases produce 3,924 samples per worker (31,392 A/A and 70,632 release samples). The 24th case is a deliberately untimed packing difference. For the expected results and workload sizes see the [fixture definition](december-29-comparison.md#what-we-compared). Each timed result is checked **outside** the timing region. Incorrect results abort; failed runs are not speed measurements.
 
 ## Replay without measuring again
 

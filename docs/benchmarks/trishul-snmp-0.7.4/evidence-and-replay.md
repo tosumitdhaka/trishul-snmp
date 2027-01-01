@@ -1,6 +1,6 @@
 # Reproduce the Python 0.7.4 benchmark evidence
 
-Start with the [results by workload](benchmarks-0.7.4-pysnmp.md). This release uses the harness that actually produced its measurements. You do **not** need a standalone harness release to audit or reproduce 0.7.4. For the **next release**, pin a released standalone harness and record its version, commit, package hashes and workload configuration in that release's report. Do not substitute a moving branch or draft checkout for either study.
+Start with the [results by workload](cross-library.md). This release uses the harness that actually produced its measurements. You do **not** need a standalone harness release to audit or reproduce 0.7.4. For the **next release**, pin a released standalone harness and record its version, commit, package hashes and workload configuration in that release's report. Do not substitute a moving branch or draft checkout for either study.
 
 ## Which bytes matter?
 

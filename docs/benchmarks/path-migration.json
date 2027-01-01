@@ -1,0 +1,398 @@
+{
+  "source_commit": "67385a6ce74efe7c5c7117f5ab87c5b5e1e6f040",
+  "source_tag": "v0.7.4",
+  "source_url": "https://github.com/tosumitdhaka/trishul-snmp/blob/67385a6ce74efe7c5c7117f5ab87c5b5e1e6f040/docs",
+  "old_hub": {
+    "path": "docs/benchmarks.md",
+    "sha256": "5a1c48a3b993b5b58ab97b3ecb9aff5a70abdb33b139a211932b89bb4b06de45",
+    "sections": [
+      {
+        "source_lines_inclusive": [
+          1,
+          38
+        ],
+        "source_sha256": "95e769313235e4c744aeab2beefe2ead53268aaa9f4be42d51b11f4f7415d7b9",
+        "destination": "docs/benchmarks/README.md",
+        "destination_sha256": "813596e9e23ce704239bbe48bce10ea0943e154b9760a2d83376f4775665d7fc",
+        "source_byte_range_half_open": [
+          0,
+          3786
+        ]
+      },
+      {
+        "source_lines_inclusive": [
+          39,
+          520
+        ],
+        "source_sha256": "9701a661882cd8622594f08987d01d44455a6df14e7cea014f8f5c01573e1de2",
+        "destination": "docs/benchmarks/trishul-snmp-0.7.4/release-comparisons.md",
+        "destination_sha256": "f5f5932aae60280efda642f3ea7518d60c4eef2ce848ac5b9a5529fdacc48d7b",
+        "source_byte_range_half_open": [
+          3786,
+          34947
+        ]
+      },
+      {
+        "source_lines_inclusive": [
+          521,
+          593
+        ],
+        "source_sha256": "dd4866b41e83109eae70229580bbdf9e9f341ba14ed4dfa893917f5a2ef28402",
+        "destination": "docs/benchmarks/trishul-snmp-0.7.2/cross-library.md",
+        "destination_sha256": "b0909742b289e5ecb5fed0017b9cf3691143fc058726bdee8c1478cfcf52a0ef",
+        "source_byte_range_half_open": [
+          34947,
+          40455
+        ]
+      },
+      {
+        "source_lines_inclusive": [
+          594,
+          778
+        ],
+        "source_sha256": "18bc813e560625abbda4a8fe73470cade20be1d6f0a4db90f065a01297878e93",
+        "destination": "docs/benchmarks/trishul-snmp-0.7.4/responder-byte-path.md",
+        "destination_sha256": "afe6e0c23db89f8fcaf0bb5884346609e1dca36713259766ce584929a2d0e8dd",
+        "source_byte_range_half_open": [
+          40455,
+          49591
+        ]
+      },
+      {
+        "source_lines_inclusive": [
+          779,
+          800
+        ],
+        "source_sha256": "c39b59684049b01a1fe733ca71c04cd698ce457130135c355ed01260ac2c20d1",
+        "destination": "docs/benchmarks/trishul-snmp-0.7.2/hotpaths.md",
+        "destination_sha256": "f93a12fa72f2cdd6c4a3b7555f9435f816c8b4a82b2e0b9844e307e6f4961376",
+        "source_byte_range_half_open": [
+          49591,
+          51059
+        ]
+      },
+      {
+        "source_lines_inclusive": [
+          801,
+          819
+        ],
+        "source_sha256": "28777b0aae06eb89acf4b4c82fb5f406c8576c7d0735a6e4aba772fadf8ccb9d",
+        "destination": "docs/benchmarks/trishul-snmp-0.7.3/issues-56-65.md",
+        "destination_sha256": "9ad976238a97120be0a2ab68bb0e156a29ec3e1899d27aca73fe31f04d99ae50",
+        "source_byte_range_half_open": [
+          51059,
+          52500
+        ]
+      },
+      {
+        "source_lines_inclusive": [
+          820,
+          825
+        ],
+        "source_sha256": "d0950d8de4d603381f32de1d92f2227127d22ace4a6bedc544c06ab181e0aa10",
+        "destination": "docs/benchmarks/trishul-snmp-0.7.2/cross-library.md",
+        "destination_sha256": "b0909742b289e5ecb5fed0017b9cf3691143fc058726bdee8c1478cfcf52a0ef",
+        "source_byte_range_half_open": [
+          52500,
+          54294
+        ]
+      }
+    ],
+    "anchor_destinations": {
+      "benchmarks": "docs/benchmarks/README.md#benchmarks",
+      "component-study-and-replay-navigation": "docs/benchmarks/README.md#component-study-and-replay-navigation",
+      "three-release-benchmark": "docs/benchmarks/trishul-snmp-0.7.4/release-comparisons.md#three-release-benchmark",
+      "apples-to-apples-method": "docs/benchmarks/trishul-snmp-0.7.4/release-comparisons.md#apples-to-apples-method",
+      "wall-time": "docs/benchmarks/trishul-snmp-0.7.4/release-comparisons.md#wall-time",
+      "reproduce": "docs/benchmarks/trishul-snmp-0.7.4/release-comparisons.md#reproduce",
+      "extended-64-endpoint-release-study": "docs/benchmarks/trishul-snmp-0.7.4/release-comparisons.md#extended-64-endpoint-release-study",
+      "controls-and-timing": "docs/benchmarks/trishul-snmp-0.7.4/release-comparisons.md#controls-and-timing",
+      "pool-attribution-separate-diagnostic": "docs/benchmarks/trishul-snmp-0.7.4/release-comparisons.md#pool-attribution-separate-diagnostic",
+      "reproduce-the-study": "docs/benchmarks/trishul-snmp-0.7.4/release-comparisons.md#reproduce-the-study",
+      "paired-release-benchmark": "docs/benchmarks/trishul-snmp-0.7.4/release-comparisons.md#paired-release-benchmark",
+      "what-was-held-constant": "docs/benchmarks/trishul-snmp-0.7.4/release-comparisons.md#what-was-held-constant",
+      "different-result-at-the-same-integer-cap-not-timed": "docs/benchmarks/trishul-snmp-0.7.4/release-comparisons.md#different-result-at-the-same-integer-cap-not-timed",
+      "reproduce-the-paired-release-run": "docs/benchmarks/trishul-snmp-0.7.4/release-comparisons.md#reproduce-the-paired-release-run",
+      "historical-environment--methodology": "docs/benchmarks/trishul-snmp-0.7.2/cross-library.md#historical-environment--methodology",
+      "startup--memory": "docs/benchmarks/trishul-snmp-0.7.2/cross-library.md#startup--memory",
+      "python-api-trishul-snmp-072-vs-pysnmp-7132": "docs/benchmarks/trishul-snmp-0.7.2/cross-library.md#python-api-trishul-snmp-072-vs-pysnmp-7132",
+      "historical-fleet-comparisons": "docs/benchmarks/trishul-snmp-0.7.2/cross-library.md#historical-fleet-comparisons",
+      "cli-tsnmp-072-vs-pysnmp-wrapper-vs-net-snmp-c": "docs/benchmarks/trishul-snmp-0.7.2/cross-library.md#cli-tsnmp-072-vs-pysnmp-wrapper-vs-net-snmp-c",
+      "responder-byte-path-benchmark": "docs/benchmarks/trishul-snmp-0.7.4/responder-byte-path.md#responder-byte-path-benchmark",
+      "paired-073-and-074-candidate-results": "docs/benchmarks/trishul-snmp-0.7.4/responder-byte-path.md#paired-073-and-074-candidate-results",
+      "earlier-unpaired-main-branch-example": "docs/benchmarks/trishul-snmp-0.7.4/responder-byte-path.md#earlier-unpaired-main-branch-example",
+      "v071--v072-hot-path--lazy-mib-gains": "docs/benchmarks/trishul-snmp-0.7.2/hotpaths.md#v071--v072-hot-path--lazy-mib-gains",
+      "issues-5665-abc-microbenchmark-comparison": "docs/benchmarks/trishul-snmp-0.7.3/issues-56-65.md#issues-5665-abc-microbenchmark-comparison",
+      "honest-engineering-notes": "docs/benchmarks/trishul-snmp-0.7.2/cross-library.md#honest-engineering-notes"
+    }
+  },
+  "moved_files": [
+    {
+      "old_path": "docs/benchmark-quartet.md",
+      "new_path": "docs/benchmarks/trishul-snmp-0.7.4/quartet-replay.md",
+      "old_sha256": "938cacdbccf1ae4bedb76585d6336802f00bc35ada14bbb75f642bd4ef8d8b24",
+      "new_sha256": "d1ba9f1d9bb9567877f1e040cd343b0ba7520380c6e9c668649046d20d62fc5b",
+      "byte_identical": false
+    },
+    {
+      "old_path": "docs/benchmark-release-replay.md",
+      "new_path": "docs/benchmarks/trishul-snmp-0.7.4/three-wheel-replay.md",
+      "old_sha256": "8c399619d233cf1c333175c6e1c2f894b6498fcf0a7e01368ff184dfb86abf30",
+      "new_sha256": "35f37bfa6eb6f6381240d222125f42d15cfcf9c7d93db4bcde905180dc14a51e",
+      "byte_identical": false
+    },
+    {
+      "old_path": "docs/benchmark-studies/community-decode.md",
+      "new_path": "docs/benchmarks/trishul-snmp-0.7.4/studies/community-decode.md",
+      "old_sha256": "e63180a9cf3d0bac2a562118055eabaf8462efbc1a59977554d943e9e08a935d",
+      "new_sha256": "e63180a9cf3d0bac2a562118055eabaf8462efbc1a59977554d943e9e08a935d",
+      "byte_identical": true
+    },
+    {
+      "old_path": "docs/benchmark-studies/community-encode.md",
+      "new_path": "docs/benchmarks/trishul-snmp-0.7.4/studies/community-encode.md",
+      "old_sha256": "3906a30d2f03c02b4b9683bb1d082b5bef6e205036dc74b043b92a9068a9f48d",
+      "new_sha256": "3906a30d2f03c02b4b9683bb1d082b5bef6e205036dc74b043b92a9068a9f48d",
+      "byte_identical": true
+    },
+    {
+      "old_path": "docs/benchmark-studies/dispatch-expiry.md",
+      "new_path": "docs/benchmarks/trishul-snmp-0.7.4/studies/dispatch-expiry.md",
+      "old_sha256": "e63dc7f3d1dd90700514444d765e73cb91649758697b0b243c2ebc7a3e6c9e30",
+      "new_sha256": "e63dc7f3d1dd90700514444d765e73cb91649758697b0b243c2ebc7a3e6c9e30",
+      "byte_identical": true
+    },
+    {
+      "old_path": "docs/benchmark-studies/external-match-display.md",
+      "new_path": "docs/benchmarks/trishul-snmp-0.7.4/studies/external-match-display.md",
+      "old_sha256": "92ebaec0e0dd4b17222de00eabd2f0551b29e03dad74425dddd2665b1d528cb9",
+      "new_sha256": "a784a35fc9497f11fc53ee9d02c1fa65f08f88582427da37865eba8f17499f2e",
+      "byte_identical": false
+    },
+    {
+      "old_path": "docs/benchmark-studies/external-match/probe.py.txt",
+      "new_path": "docs/benchmarks/trishul-snmp-0.7.4/studies/external-match/probe.py.txt",
+      "old_sha256": "5be6c33d904f9d81114c94a75f055913badfca1e78fec1d3e3fde095a1aec202",
+      "new_sha256": "5be6c33d904f9d81114c94a75f055913badfca1e78fec1d3e3fde095a1aec202",
+      "byte_identical": true
+    },
+    {
+      "old_path": "docs/benchmark-studies/final-probes/mib.py.txt",
+      "new_path": "docs/benchmarks/trishul-snmp-0.7.4/studies/final-probes/mib.py.txt",
+      "old_sha256": "e0d9031d52fb5d79f413d9a5c9bd5ca068eddd3c47ac991058914df33f477be3",
+      "new_sha256": "e0d9031d52fb5d79f413d9a5c9bd5ca068eddd3c47ac991058914df33f477be3",
+      "byte_identical": true
+    },
+    {
+      "old_path": "docs/benchmark-studies/final-probes/pool.py.txt",
+      "new_path": "docs/benchmarks/trishul-snmp-0.7.4/studies/final-probes/pool.py.txt",
+      "old_sha256": "0e3555524d1c370ee0b5aa4f142ae154ba83bfd977e13973a60f31651fd949c3",
+      "new_sha256": "0e3555524d1c370ee0b5aa4f142ae154ba83bfd977e13973a60f31651fd949c3",
+      "byte_identical": true
+    },
+    {
+      "old_path": "docs/benchmark-studies/final-probes/responder.py.txt",
+      "new_path": "docs/benchmarks/trishul-snmp-0.7.4/studies/final-probes/responder.py.txt",
+      "old_sha256": "f11b26056da5444d81a4c48badc2eb56d39bad3ad412d5f1cdf85e5ba886f020",
+      "new_sha256": "f11b26056da5444d81a4c48badc2eb56d39bad3ad412d5f1cdf85e5ba886f020",
+      "byte_identical": true
+    },
+    {
+      "old_path": "docs/benchmark-studies/final-probes/standalone.py.txt",
+      "new_path": "docs/benchmarks/trishul-snmp-0.7.4/studies/final-probes/standalone.py.txt",
+      "old_sha256": "9a862dfb7ca7aa61527767e653e0b1c7211fbdd01fb5f187f7e28ae464e1026a",
+      "new_sha256": "9a862dfb7ca7aa61527767e653e0b1c7211fbdd01fb5f187f7e28ae464e1026a",
+      "byte_identical": true
+    },
+    {
+      "old_path": "docs/benchmark-studies/final-probes/v1trap.py.txt",
+      "new_path": "docs/benchmarks/trishul-snmp-0.7.4/studies/final-probes/v1trap.py.txt",
+      "old_sha256": "d3efe8561406475c1342c1d9a8c05e81c04acbcf8b8533e395d535f2ba7e603d",
+      "new_sha256": "d3efe8561406475c1342c1d9a8c05e81c04acbcf8b8533e395d535f2ba7e603d",
+      "byte_identical": true
+    },
+    {
+      "old_path": "docs/benchmark-studies/lazy-mib-trie.md",
+      "new_path": "docs/benchmarks/trishul-snmp-0.7.4/studies/lazy-mib-trie.md",
+      "old_sha256": "a806013e5cc96c3fdac018d5f3bac0e87206dd5537c7ef6c98c8c56ec8d80d59",
+      "new_sha256": "a806013e5cc96c3fdac018d5f3bac0e87206dd5537c7ef6c98c8c56ec8d80d59",
+      "byte_identical": true
+    },
+    {
+      "old_path": "docs/benchmark-studies/notification-work.md",
+      "new_path": "docs/benchmarks/trishul-snmp-0.7.4/studies/notification-work.md",
+      "old_sha256": "5fdeb1ba5552ff5661964f69a35002f046ada73af5f09df782dac44ea0b28414",
+      "new_sha256": "673bb0e717cf92ace5183b1cefb983572cee13d4b19283c2f10d4f918e2dc344",
+      "byte_identical": false
+    },
+    {
+      "old_path": "docs/benchmark-studies/notification-work/census-104.py.txt",
+      "new_path": "docs/benchmarks/trishul-snmp-0.7.4/studies/notification-work/census-104.py.txt",
+      "old_sha256": "90cb2e3de8f5bcd07349a5e97a7e6a2dabb3009df144ce1e5eec357c810e21e3",
+      "new_sha256": "90cb2e3de8f5bcd07349a5e97a7e6a2dabb3009df144ce1e5eec357c810e21e3",
+      "byte_identical": true
+    },
+    {
+      "old_path": "docs/benchmark-studies/notification-work/probe-all.py.txt",
+      "new_path": "docs/benchmarks/trishul-snmp-0.7.4/studies/notification-work/probe-all.py.txt",
+      "old_sha256": "0fc4e4c7fb8ea5266775289d3450b107425b40cc0dacff27ea11146ecd03ece8",
+      "new_sha256": "0fc4e4c7fb8ea5266775289d3450b107425b40cc0dacff27ea11146ecd03ece8",
+      "byte_identical": true
+    },
+    {
+      "old_path": "docs/benchmark-studies/notification-work/probe-events.py.txt",
+      "new_path": "docs/benchmarks/trishul-snmp-0.7.4/studies/notification-work/probe-events.py.txt",
+      "old_sha256": "5ed708be5503700efa0dfc4340dc4d6d699fdd26aa911e0db41303ca3c5ed15f",
+      "new_sha256": "5ed708be5503700efa0dfc4340dc4d6d699fdd26aa911e0db41303ca3c5ed15f",
+      "byte_identical": true
+    },
+    {
+      "old_path": "docs/benchmark-studies/notification-work/probe-queue.py.txt",
+      "new_path": "docs/benchmarks/trishul-snmp-0.7.4/studies/notification-work/probe-queue.py.txt",
+      "old_sha256": "218090d1cf5fd52c583e60378808d4f259f0bd893462264dcbe9a368952c635c",
+      "new_sha256": "218090d1cf5fd52c583e60378808d4f259f0bd893462264dcbe9a368952c635c",
+      "byte_identical": true
+    },
+    {
+      "old_path": "docs/benchmark-studies/notification-work/probe-v1-final.py.txt",
+      "new_path": "docs/benchmarks/trishul-snmp-0.7.4/studies/notification-work/probe-v1-final.py.txt",
+      "old_sha256": "c1955699ccd12ba4716566496689037a965ed85a6bd2da9a2e86051a8ecb0bce",
+      "new_sha256": "c1955699ccd12ba4716566496689037a965ed85a6bd2da9a2e86051a8ecb0bce",
+      "byte_identical": true
+    },
+    {
+      "old_path": "docs/benchmark-studies/notification-work/shapes.py.txt",
+      "new_path": "docs/benchmarks/trishul-snmp-0.7.4/studies/notification-work/shapes.py.txt",
+      "old_sha256": "751adb1b716a825f69d0e16c1a0292f3fd68ee29e0a8f0eea8a48da3fdfda6fa",
+      "new_sha256": "751adb1b716a825f69d0e16c1a0292f3fd68ee29e0a8f0eea8a48da3fdfda6fa",
+      "byte_identical": true
+    },
+    {
+      "old_path": "docs/benchmark-studies/notification-work/v1-history-counters.py.txt",
+      "new_path": "docs/benchmarks/trishul-snmp-0.7.4/studies/notification-work/v1-history-counters.py.txt",
+      "old_sha256": "3de4afd48edb4ce68300539f4817f970fca08ab911dc64928d31020e2c0b5492",
+      "new_sha256": "3de4afd48edb4ce68300539f4817f970fca08ab911dc64928d31020e2c0b5492",
+      "byte_identical": true
+    },
+    {
+      "old_path": "docs/benchmark-studies/notification-work/v1-history-probe.py.txt",
+      "new_path": "docs/benchmarks/trishul-snmp-0.7.4/studies/notification-work/v1-history-probe.py.txt",
+      "old_sha256": "d3efe8561406475c1342c1d9a8c05e81c04acbcf8b8533e395d535f2ba7e603d",
+      "new_sha256": "d3efe8561406475c1342c1d9a8c05e81c04acbcf8b8533e395d535f2ba7e603d",
+      "byte_identical": true
+    },
+    {
+      "old_path": "docs/benchmark-studies/pool-fanout.md",
+      "new_path": "docs/benchmarks/trishul-snmp-0.7.4/studies/pool-fanout.md",
+      "old_sha256": "57189d2b40f83cd7079f897a494b3718584eb612d326efe11ba4c1fa6d3df9d8",
+      "new_sha256": "57189d2b40f83cd7079f897a494b3718584eb612d326efe11ba4c1fa6d3df9d8",
+      "byte_identical": true
+    },
+    {
+      "old_path": "docs/benchmark-studies/responder-table.md",
+      "new_path": "docs/benchmarks/trishul-snmp-0.7.4/studies/responder-table.md",
+      "old_sha256": "af22dd71d68d799e2b49252f6fc56de2d36756accdec9789111374ceb11e00cf",
+      "new_sha256": "f79dbe845496053997823419fd875875ccf09ecb9a3c4f8f31cd7857ad3a3a93",
+      "byte_identical": false
+    },
+    {
+      "old_path": "docs/benchmark-studies/responder-work.md",
+      "new_path": "docs/benchmarks/trishul-snmp-0.7.4/studies/responder-work.md",
+      "old_sha256": "40163bf70fecc890cd9253b3bdffd3151411aeb56faa9f142b541caf4fe51549",
+      "new_sha256": "40163bf70fecc890cd9253b3bdffd3151411aeb56faa9f142b541caf4fe51549",
+      "byte_identical": true
+    },
+    {
+      "old_path": "docs/benchmark-studies/standalone-lifecycle.md",
+      "new_path": "docs/benchmarks/trishul-snmp-0.7.4/studies/standalone-lifecycle.md",
+      "old_sha256": "ed8ea5a6011be049d9e095c4347991d50cc0631a4f472c464268fa688a06a370",
+      "new_sha256": "33eea196e7cbce9c99ab004adf28a15a96a52c35382fed62485fb8884e11a638",
+      "byte_identical": false
+    },
+    {
+      "old_path": "docs/benchmark-studies/standalone-lifecycle/literal-resolution.patch",
+      "new_path": "docs/benchmarks/trishul-snmp-0.7.4/studies/standalone-lifecycle/literal-resolution.patch",
+      "old_sha256": "a01563c772a05ca69b93d0da8f15664775cd0f1cb97aa9120d2d8405a7946ff6",
+      "new_sha256": "a01563c772a05ca69b93d0da8f15664775cd0f1cb97aa9120d2d8405a7946ff6",
+      "byte_identical": true
+    },
+    {
+      "old_path": "docs/benchmark-studies/standalone-lifecycle/route-all.patch",
+      "new_path": "docs/benchmarks/trishul-snmp-0.7.4/studies/standalone-lifecycle/route-all.patch",
+      "old_sha256": "276db34b85b7c1320b13394aeca539e77ed3f45e03b3ff694ef0f73644ce9601",
+      "new_sha256": "276db34b85b7c1320b13394aeca539e77ed3f45e03b3ff694ef0f73644ce9601",
+      "byte_identical": true
+    },
+    {
+      "old_path": "docs/benchmark-studies/standalone-lifecycle/route-nonfinal.patch",
+      "new_path": "docs/benchmarks/trishul-snmp-0.7.4/studies/standalone-lifecycle/route-nonfinal.patch",
+      "old_sha256": "9847f0558251912257bc45f7c738d865e59a74c54ff80e454acadafc7d5fa64f",
+      "new_sha256": "9847f0558251912257bc45f7c738d865e59a74c54ff80e454acadafc7d5fa64f",
+      "byte_identical": true
+    },
+    {
+      "old_path": "docs/benchmark-studies/standalone-lifecycle/session-classification.patch",
+      "new_path": "docs/benchmarks/trishul-snmp-0.7.4/studies/standalone-lifecycle/session-classification.patch",
+      "old_sha256": "ee0c13d5a9d4d4f89ed8fe2c76199578cec09d385b5b38903ef485640783ddc7",
+      "new_sha256": "ee0c13d5a9d4d4f89ed8fe2c76199578cec09d385b5b38903ef485640783ddc7",
+      "byte_identical": true
+    },
+    {
+      "old_path": "docs/benchmark-studies/varbind-tuple-compatibility.md",
+      "new_path": "docs/benchmarks/trishul-snmp-0.7.4/studies/varbind-tuple-compatibility.md",
+      "old_sha256": "c46cdc5183545912157a57f6ac1d965426b2de24250879ad337f0ed570bae7f1",
+      "new_sha256": "899c92c18b4483c0a9f61013f0ae695add9582d82dab83eaa49d55c1afccc7c4",
+      "byte_identical": false
+    },
+    {
+      "old_path": "docs/benchmark-studies/walk-bounds.md",
+      "new_path": "docs/benchmarks/trishul-snmp-0.7.4/studies/walk-bounds.md",
+      "old_sha256": "fb14e586d88abf261511fea5c50d89bffd9fa1ecda8477ef9ebf8c218cf76a86",
+      "new_sha256": "fb14e586d88abf261511fea5c50d89bffd9fa1ecda8477ef9ebf8c218cf76a86",
+      "byte_identical": true
+    },
+    {
+      "old_path": "docs/benchmarks-0.7.4-corrected.md",
+      "new_path": "docs/benchmarks/trishul-snmp-0.7.4/corrected-comparison.md",
+      "old_sha256": "9794216a4b490cb6340a403262547a8b606001c7673d395925c5e2911710e430",
+      "new_sha256": "70b50db1e61011a6ae11cee6f88ad472dee1f4531face08987c533ff0d9acbaa",
+      "byte_identical": false
+    },
+    {
+      "old_path": "docs/benchmarks-0.7.4-evidence.md",
+      "new_path": "docs/benchmarks/trishul-snmp-0.7.4/evidence-and-replay.md",
+      "old_sha256": "8577e27e61785670239504da64cfc21791dfa8b9b304683f44003df23f410b85",
+      "new_sha256": "4111bdbbd364b5adc757f077b22d24a786e7af792acc8f4aa8a5cc439ade1aac",
+      "byte_identical": false
+    },
+    {
+      "old_path": "docs/benchmarks-0.7.4-final.md",
+      "new_path": "docs/benchmarks/trishul-snmp-0.7.4/prior-candidate-comparison.md",
+      "old_sha256": "2f604ac7a3f2e8999e54e0ccc200ddcdfa8963bfff24154b768b7537ec445e7a",
+      "new_sha256": "99190e28ba9b3a07f0c06f0d02a1662c2e9b187738c16b3a621e462aee49e105",
+      "byte_identical": false
+    },
+    {
+      "old_path": "docs/benchmarks-0.7.4-pysnmp.md",
+      "new_path": "docs/benchmarks/trishul-snmp-0.7.4/cross-library.md",
+      "old_sha256": "51f64eb099519007209cf9f31e4838eb8aaf34da32f6c109e95e2bfdf305cf73",
+      "new_sha256": "6f3fb021a24717fae786e4dd610531beef17d0d4da531b494d014bdfceeb3889",
+      "byte_identical": false
+    },
+    {
+      "old_path": "docs/benchmarks-0.7.4.md",
+      "new_path": "docs/benchmarks/trishul-snmp-0.7.4/december-29-comparison.md",
+      "old_sha256": "99379da494ff8b3d35ac77090d2c06171095aa4e733d387f54e11cfad42e5d2e",
+      "new_sha256": "a7a6bf60d862dd37050dffc788ca0f9f81b006b15aa8c8dedeebd1ad9b2dafed",
+      "byte_identical": false
+    },
+    {
+      "old_path": "docs/benchmarks-pool64-merged.md",
+      "new_path": "docs/benchmarks/trishul-snmp-0.7.4/warm-pool64.md",
+      "old_sha256": "8e24ee4529e237ea41499b714a030848546c97180a699db82d9d1e50fe878e54",
+      "new_sha256": "bf89e4a63690b614d00f8d03dc53aae526ed4dce291f5cd17cd6e8c7c5b41326",
+      "byte_identical": false
+    }
+  ],
+  "note": "Original paths and bytes remain at the source_commit. The split hub partitions its original UTF-8 bytes by the listed inclusive line ranges. Some report bytes differ only for relocated links, repository-root command paths or navigation headings/labels and end-of-file whitespace at split boundaries. No measured data, frozen fixture, or pinned measurement/archive URL was changed."
+}

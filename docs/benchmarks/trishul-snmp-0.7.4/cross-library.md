@@ -2,7 +2,7 @@
 
 On the eight warm SNMPv2c manager workloads, the **unreleased** Trishul 0.7.4 wheel had lower median wall time than both PySNMP 7.1.38 asyncio APIs on both CPU placements. That did not carry over to every cold start or tail, or make it faster than its own previous releases. For example, a reused 64-endpoint pool remained slower than Trishul 0.7.2 in three separate studies.
 
-The [evidence and replay guide](benchmarks-0.7.4-evidence.md) identifies the measured wheels, immutable harness sources, reports and raw-data boundaries. These are existing measurements, not new timings from a documentation build. All restricted cross-library tests used synthetic data on one shared Linux VM. Each measured process had one logical CPU and a 1 GiB **address-space** limit, not a dedicated core or physical RAM reservation.
+The [evidence and replay guide](evidence-and-replay.md) identifies the measured wheels, immutable harness sources, reports and raw-data boundaries. These are existing measurements, not new timings from a documentation build. All restricted cross-library tests used synthetic data on one shared Linux VM. Each measured process had one logical CPU and a 1 GiB **address-space** limit, not a dedicated core or physical RAM reservation.
 
 ## Manager and traversal
 

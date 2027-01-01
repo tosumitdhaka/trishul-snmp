@@ -190,7 +190,7 @@ the numerator. Full raw reports retain each individual ratio and quantile.
 
 ## Reproduce the rejected variants
 
-Retained experimental patches are in `docs/benchmark-studies/standalone-lifecycle/`
+Retained experimental patches are in `docs/benchmarks/trishul-snmp-0.7.4/studies/standalone-lifecycle/`
 and are **not** runtime changes. In a fresh detached worktree at the measured
 X commit, apply only the intended patch. The accompanying tests and probes can
 be copied from the final evidence-only child to that worktree. Do not apply the

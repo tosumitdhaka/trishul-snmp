@@ -142,7 +142,7 @@ The 0.7.4 responder encodes complete bindings once and reuses the bytes to fit s
 | Pool, 16 endpoints | 1.97 ms | 8.98 ms |
 | BULKWALK (200 OIDs) | 2.81 ms | 17.6 ms |
 
-These are historical results, not 0.7.4 measurements. The checked-in scripts do not reproduce that paired 16-endpoint run. See the [benchmark hub](https://github.com/tosumitdhaka/trishul-snmp/blob/main/docs/benchmarks.md) and [historical fleet comparison notes](https://github.com/tosumitdhaka/trishul-snmp/blob/d240791f9f1136e990e2fbe6af499caff98c410d/docs/benchmarks.md#historical-fleet-comparisons).
+These are historical results, not 0.7.4 measurements. The checked-in scripts do not reproduce that paired 16-endpoint run. See the [benchmark hub](https://github.com/tosumitdhaka/trishul-snmp/blob/main/docs/benchmarks/README.md) and [historical fleet comparison notes](https://github.com/tosumitdhaka/trishul-snmp/blob/d240791f9f1136e990e2fbe6af499caff98c410d/docs/benchmarks.md#historical-fleet-comparisons).
 
 ## Need GIL-Releasing PyO3 or Native Rust? (`trishul-snmp-rust`)
 

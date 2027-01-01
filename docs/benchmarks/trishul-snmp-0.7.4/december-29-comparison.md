@@ -20,7 +20,7 @@ The table counts module JSON loads in a separate untimed probe. It excludes the 
 | Qualified miss | 0 | 0 | 10 |
 | Scalar instance .0 | 1 | 1 | 10 |
 
-The qualified miss took 1.75× and 1.57× the 0.7.3 time. A manifest name can be stale, so the candidate checks unread files before concluding that a module is absent. The scalar instance took 1.54× and 1.57× as long because the OID index can omit a deeper duplicate. These costs apply to an unresolved bundle. See the [bundle contract](bundles.md#duplicate-oids-and-lazy-lookup).
+The qualified miss took 1.75× and 1.57× the 0.7.3 time. A manifest name can be stale, so the candidate checks unread files before concluding that a module is absent. The scalar instance took 1.54× and 1.57× as long because the OID index can omit a deeper duplicate. These costs apply to an unresolved bundle. See the [bundle contract](../../bundles.md#duplicate-oids-and-lazy-lookup).
 
 ## Wall time
 

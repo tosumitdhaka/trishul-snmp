@@ -20,7 +20,7 @@ the [changelog](CHANGELOG.md) for released changes and the
   See [discovery rules](bundles.md#directory-discovery-rules).
 - **Performance evidence:** investigate the adverse loopback pool64 direction
   without sacrificing reply matching or other compatibility. The [full corrected
-  study](benchmarks-0.7.4-corrected.md) and [post-merge retest](benchmarks-pool64-merged.md)
+  study](benchmarks/trishul-snmp-0.7.4/corrected-comparison.md) and [post-merge retest](benchmarks/trishul-snmp-0.7.4/warm-pool64.md)
   establish different magnitudes, not a universal regression size or a causal
   attribution. Future optimization decisions require exact checked outputs and
   matched measurements.

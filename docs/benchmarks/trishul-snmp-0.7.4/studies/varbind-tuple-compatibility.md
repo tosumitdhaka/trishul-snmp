@@ -36,8 +36,8 @@ Keep the fix for correctness, without a throughput or tail-latency claim.
 
 One Linux x86-64 host, CPython 3.12.16; fresh isolated processes pinned first to
 logical CPU 4, then CPU 6. Each placement ran the unchanged ten-case
-[public encoder probe](../../scripts/probes/wire_encode.py) on four actual
-installed wheels using the [quartet driver](../benchmark-quartet.md).
+[public encoder probe](../../../../scripts/probes/wire_encode.py) on four actual
+installed wheels using the [quartet driver](../quartet-replay.md).
 Eight counterbalanced quartet blocks and four same-build pairs each for A and X:
 48 measured launches per placement, each with 100 samples per case, totaling
 96,000 checked encodes. Ten independent complete-wire-byte oracles were identical
