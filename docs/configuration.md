@@ -196,9 +196,11 @@ Behavior notes:
 - v3 informs are acknowledged automatically
 - discovery probes are answered automatically so `V3Notifier.send_inform()` works against the listener
 
-For both listeners, a full application UDP queue increments only `udp_queue_drops`.
-The listener has not dequeued these datagrams, so they do not appear in
-`dropped` or `drop_counts`. None of these counters measures network or kernel loss.
+In the **unreleased 0.7.4 checkout**, both listeners expose `udp_queue_drops`
+for application UDP queue overflow. Published 0.7.3 does not expose that
+listener property. In both versions, `dropped` and `drop_counts` count datagrams
+rejected after dequeue, not queue overflow. None of these counters measures
+network or kernel loss.
 
 ---
 

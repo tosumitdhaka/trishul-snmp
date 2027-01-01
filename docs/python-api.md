@@ -561,7 +561,7 @@ Available methods and properties:
 | `local_address` | `SocketAddress \| None` | Bound local address once the listener is open |
 | `dropped` | `int` | Datagrams rejected by the listener after dequeue |
 | `drop_counts` | `Mapping[DropReason, int]` | Breakdown of `dropped` by reason |
-| `udp_queue_drops` | `int` | Datagrams discarded because the UDP receive queue was full |
+| `udp_queue_drops` | `int` | Datagrams discarded because the UDP receive queue was full (0.7.4 checkout only; not in published 0.7.3) |
 | `__aiter__()` | async iterator | Async iterator-first consumption model |
 
 Behavior:
@@ -576,10 +576,12 @@ Observability:
 
 - `dropped` and `drop_counts` count only datagrams the listener dequeued and then
   rejected during decoding or filtering
-- `udp_queue_drops` counts each datagram discarded by the full application-level
+- **Unreleased 0.7.4:** `udp_queue_drops` counts each datagram discarded by the full application-level
   UDP queue before decoding. These drops do not increment `dropped` or
   `drop_counts` or invoke `on_error`. The count persists across close and reopen
   of the same listener; it does not measure packet loss in the kernel or network.
+  Published 0.7.3 does not expose this listener property. Its `dropped` and
+  `drop_counts` still count listener rejections, not receive-queue overflow.
 - `DropReason` values: `UNDECODABLE_BER`, `WRONG_COMMUNITY`, `UNSUPPORTED_VERSION`,
   `WRONG_USER`, `NOT_NOTIFICATION`, `AUTHENTICATION_FAILED`, `ENGINE_BOOTS_REPLAY`,
   `OUTSIDE_TIME_WINDOW`, `DUPLICATE_SALT`
@@ -693,7 +695,8 @@ listener = V3NotificationListener(
 
 `V3NotificationListener` shares the same async context-manager, iterator, and
 observability model as `V2cNotificationListener` (`dropped`, `drop_counts`,
-`udp_queue_drops`, `on_error`, and `clock`), but handles one configured USM user, replies to
+`on_error`, `clock`, and, in the unreleased 0.7.4 checkout, `udp_queue_drops`),
+but handles one configured USM user, replies to
 discovery probes for `V3Notifier.send_inform()`, and automatically acknowledges
 inbound informs with matching v3 RESPONSE messages.
 
