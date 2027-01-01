@@ -8,6 +8,8 @@ the overview and quickest localhost demo; this index is the full guide directory
 **Try it:** [Getting Started](getting-started.md) — install, first numeric GET,
 fleet polling, symbolic enrichment, notifications, simulator and CLI examples.
 
+**Python support:** requires Python 3.10 or later; full Linux tests cover CPython 3.10–3.15. Linux integration and package checks plus targeted Windows tests cover CPython 3.12, 3.14 and 3.15; see [CI coverage](contributing.md#ci).
+
 ## Runtime Docs
 
 ### Build an application

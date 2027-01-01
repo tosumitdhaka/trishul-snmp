@@ -19,7 +19,7 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- **CPython support (#101, #102, #126):** CI tests CPython 3.10–3.15, including the new stable 3.14 and 3.15 series. Main runs 11 Linux checks. Pull requests run 15 checks in total, including focused Windows junction and UDP tests and separate installs of the same wheel and sdist on 3.12, 3.14 and 3.15. Only the tag workflow publishes; see the [release checklist](release-checklist.md).
+- **CPython support (#101, #102, #126):** Requires Python 3.10 or later; full Linux tests cover CPython 3.10–3.15, including the newly tested stable 3.14 and 3.15 series. Main runs 11 Linux checks; PRs run 15 checks including targeted Windows junction/UDP tests. The Linux Net-SNMP integration, Windows regressions, and installation of the same wheel and sdist on Linux cover CPython 3.12, 3.14 and 3.15. Only the tag workflow publishes; see the [release checklist](release-checklist.md).
 - **Compiler pairing:** A pre-release 0.7.4 wheel passed all 13 [ecosystem checks with Python trishul-smi 0.6.3](ecosystem.md#recorded-end-to-end-pairing) using standard MIBs and a loopback agent. Numeric queries do not require the compiler.
 - **Notification drop metrics (#73):** Both listener classes expose `udp_queue_drops` for datagrams discarded before the listener could dequeue them. Existing `dropped` and `drop_counts` still count listener rejections only. Queue overflows do not trigger `on_error`.
 

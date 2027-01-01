@@ -5,7 +5,7 @@
 **Async Python SNMPv1/v2c/v3 runtime, fleet poller, and simulator. Zero core runtime dependencies.**
 
 [![PyPI version](https://img.shields.io/pypi/v/trishul-snmp?style=flat&color=E8792A)](https://pypi.org/project/trishul-snmp/)
-[![Python versions](https://img.shields.io/pypi/pyversions/trishul-snmp?style=flat&color=2563EB)](https://pypi.org/project/trishul-snmp/)
+[![CI-tested CPython 3.10–3.15](https://img.shields.io/badge/CI%20tested%20CPython-3.10%E2%80%933.15-2563EB?style=flat)](https://github.com/tosumitdhaka/trishul-snmp/blob/main/.github/workflows/quality.yml)
 [![CI](https://img.shields.io/github/actions/workflow/status/tosumitdhaka/trishul-snmp/ci.yml?branch=main&style=flat&label=CI)](https://github.com/tosumitdhaka/trishul-snmp/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/pypi/l/trishul-snmp?style=flat&color=16A34A)](https://github.com/tosumitdhaka/trishul-snmp/blob/main/LICENSE)
 <br>
@@ -27,14 +27,16 @@ Poll devices, send or receive notifications, or simulate an SNMPv2c agent withou
 
 ## Installation
 
-In a virtual environment with Python 3.10 or later (tested on CPython 3.10–3.15):
+Requires Python 3.10 or later. In a virtual environment:
 
 ```bash
 python -m pip install trishul-snmp
 python -m trishul_snmp version
 ```
 
-The command above installs from PyPI. To test a source checkout instead, run `python -m pip install .` from its root and verify the installed version with the same version command. For SNMPv3 privacy (authPriv), install with `python -m pip install "trishul-snmp[v3]"` (or `python -m pip install ".[v3]"` from a checkout). See [installation choices](https://github.com/tosumitdhaka/trishul-snmp/blob/main/docs/getting-started.md#install) and the [Changelog](https://github.com/tosumitdhaka/trishul-snmp/blob/main/docs/CHANGELOG.md) for release status.
+The command above installs from PyPI. The PyPI version badge tracks the published package; the CPython badge reflects the tested source matrix. For 0.7.4, full Linux tests cover CPython 3.10–3.15. Linux Net-SNMP integration and wheel/sdist installation, and targeted Windows junction/UDP checks, cover CPython 3.12, 3.14 and 3.15. Windows coverage is focused, not the full suite. See [CI coverage](https://github.com/tosumitdhaka/trishul-snmp/blob/main/docs/contributing.md#ci).
+
+To test a source checkout instead, run `python -m pip install .` from its root and verify the installed version with the same version command. For SNMPv3 privacy (authPriv), install with `python -m pip install "trishul-snmp[v3]"` (or `python -m pip install ".[v3]"` from a checkout). See [installation choices](https://github.com/tosumitdhaka/trishul-snmp/blob/main/docs/getting-started.md#install) and the [Changelog](https://github.com/tosumitdhaka/trishul-snmp/blob/main/docs/CHANGELOG.md) for release status.
 
 ## Quick Start
 

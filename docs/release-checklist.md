@@ -7,12 +7,13 @@ Follow this checklist for every release. Steps should be completed in order.
 ## 1. Pre-release verification
 
 - [ ] On the release PR, all 11 shared Linux checks pass: Ruff lint/format,
-  strict mypy, six full test jobs on Python 3.10–3.15 (each with >=95%
+  strict mypy, six full test jobs on CPython 3.10–3.15 (each with >=95%
   coverage), and three loopback Net-SNMP integration jobs on 3.12, 3.14
   and 3.15.
 - [ ] All four additional PR jobs pass: three native Windows junction/UDP
-  checks on 3.12, 3.14 and 3.15, and one nonpublishing wheel + sdist gate.
-  Windows coverage is targeted, not the full suite. These four jobs run on
+  checks on 3.12, 3.14 and 3.15, and one nonpublishing wheel + sdist gate
+  that installs the same pair on Linux on those three CPython versions.
+  Windows coverage is targeted, not the full suite. All 15 jobs run on
   PRs into `main` or `release/**`; a push to `main` runs only the shared
   Linux checks and does not publish.
 - [ ] All 11 shared Linux checks also pass on the final `main` commit
@@ -54,6 +55,7 @@ A dated changelog is not proof of publication: verify the tag workflow and the f
   - `### Known limitations` if deferred issues remain relevant
 - [ ] Update the source baseline and call flows in `docs/architecture.md` if the architecture changed
 - [ ] Update `docs/roadmap.md` to mark shipped items as `done` and note newly deferred work if needed
+- [ ] Check `requires-python` (currently `>=3.10`) and classifiers against the tested matrix. Keep the CI-tested CPython badge and installation/CI docs aligned with the source matrix; keep the PyPI version badge tied to actual publication.
 - [ ] Update `README.md` if install instructions, public API examples, or docs links changed
 
 ---

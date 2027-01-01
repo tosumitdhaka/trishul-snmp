@@ -25,7 +25,7 @@ privacy/authPriv flows.
 
 For a development install and quality checks, follow [Contributing](contributing.md#setup).
 
-Requires Python `>=3.10`; CI tests CPython 3.10 through 3.15.
+Requires Python `>=3.10`. Full Linux tests cover CPython 3.10–3.15. On CPython 3.12, 3.14 and 3.15, CI also runs Linux Net-SNMP integration and wheel/sdist installation checks, and targeted Windows junction/UDP tests. The Windows checks are not a full test matrix. See [CI coverage](contributing.md#ci).
 
 To install a source checkout instead of the package from PyPI, run `python -m pip install .` at the repository root and check `python -m trishul_snmp version`. No compiler is required for a numeric GET.
 
