@@ -113,17 +113,32 @@ See [Python API](docs/python-api.md), [configuration](docs/configuration.md), an
 
 ## Performance & Benchmarks
 
-In [local tests of the unreleased 0.7.4 candidate](docs/benchmarks-0.7.4-corrected.md):
+Local tests of published 0.7.2 and the unreleased 0.7.4 candidate:
 
-- **Size-limited GETBULK replies.** The responder encodes each binding once and reuses the bytes to fit the size limit. Median time to build the same 476-byte reply fell about **59%** versus 0.7.3 in both runs. Replies that already fit showed no consistent change.
-- **Lazy MIB lookup.** A filtered lookup for a known module opened **1 of 10 module files**; the same lookup opened all ten in both earlier versions. When the loader cannot rule out a match, it checks remaining modules for correctness. Repeating a resolved lookup in this test needed no additional module reads.
-- **One socket, 64 endpoints.** One reused IPv4 socket handled 64 concurrent loopback GETs in [about **8.2 ms per batch**](docs/benchmarks-pool64-merged.md) (median wall time; 0.7.3: 8.5–8.6 ms; 0.7.2: 7.5–7.8 ms).
+| Workload | 0.7.2 | 0.7.4 | Change |
+|---|---:|---:|---|
+| [Build the same size-limited 476-byte GETBULK reply](docs/benchmarks-0.7.4-corrected.md) | 122.6 / 126.7 µs | 104.2 / 107.1 µs | About **15% less time** |
+| Filtered lazy MIB lookup for a known module | 10 module files | 1 module file | 9 fewer files |
+| [64 concurrent loopback GETs, one reused IPv4 socket](docs/benchmarks-pool64-merged.md) | 7.794 / 7.532 ms | 8.181 / 8.240 ms | 6.6% / 9.6% longer |
 
-Compared with 0.7.2, the pool retains [extra address work introduced in 0.7.3](docs/benchmark-studies/pool-fanout.md#historical-072-to-073-shift) to match replies to expected peers. Tests did not isolate its cost. The [gap versus 0.7.2 was larger in the earlier full study](docs/benchmarks-0.7.4-corrected.md#why-the-apparent-warm-64-slowdown-changed-versus-114), on a shared VM with variable scheduling. Use these local measurements as a guide, not a prediction for your network.
+GETBULK and MIB use the corrected full study; polling uses the separate post-merge retest. Time cells show median wall time in each study's two CPU placements (Run 1 / Run 2); polling is per whole batch. Percent changes use the median of paired ratios, not divisions of the displayed medians. MIB file counts exclude sidecars.
+
+The 0.7.4 responder encodes complete bindings once and reuses the bytes to fit size-limited replies. Replies that already fit showed no clear improvement beyond run-to-run variation. Lazy lookup checks remaining modules when needed to verify the result; repeating a resolved lookup in the fixture read no more module files.
+
+**Extra work in pooled polling.** [Profiling](docs/benchmark-studies/pool-fanout.md#historical-072-to-073-shift) found two additional peer-address normalizations per successful pooled community GET compared with 0.7.2: one outgoing and one incoming (128 per 64 requests). The candidate retains this work to match replies to expected peers. Tests did not isolate its elapsed-time cost. The [gap versus 0.7.2 was larger in the earlier full study](docs/benchmarks-0.7.4-corrected.md#why-the-apparent-warm-64-slowdown-changed-versus-114); scheduling and control variation differed on the shared VM. Local timings do not predict your device fleet.
 
 ### Historical cross-library comparison
 
-See [historical fleet comparisons](docs/benchmarks.md#historical-fleet-comparisons), the [benchmark hub](docs/benchmarks.md), and [original README tables](https://github.com/tosumitdhaka/trishul-snmp/blob/fedcf83afed976cf80379afeb160986eb4b8f92f/README.md#historical-cross-library-comparison) for older measured workloads. The checked-in scripts do not reproduce either paired fleet comparison.
+[Original Python comparison](https://github.com/tosumitdhaka/trishul-snmp/blob/fedcf83afed976cf80379afeb160986eb4b8f92f/README.md#historical-cross-library-comparison): hot SNMPv2c workloads on CPython 3.11.2, using the same separate-process 16-port UDP loopback fixture. Exact OID/value outputs were checked before timing; PySNMP reused its engine with `lookupMib=False`.
+
+| Workload (median wall time) | trishul-snmp 0.7.2 | pysnmp 7.1.32 |
+|---|---:|---:|
+| GET (1 OID) | 0.14 ms | 0.60 ms |
+| GET (10 OIDs per PDU) | 0.24 ms | 1.24 ms |
+| Pool, 16 endpoints | 1.97 ms | 8.98 ms |
+| BULKWALK (200 OIDs) | 2.81 ms | 17.6 ms |
+
+These are historical results, not 0.7.4 measurements. The checked-in scripts do not reproduce that paired 16-endpoint run. See the [benchmark hub](docs/benchmarks.md) and [historical fleet comparison notes](docs/benchmarks.md#historical-fleet-comparisons).
 
 ## Need GIL-Releasing PyO3 or Native Rust? (`trishul-snmp-rust`)
 
