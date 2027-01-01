@@ -6,16 +6,16 @@ Follow this checklist for every release. Steps should be completed in order.
 
 ## 1. Pre-release verification
 
-- [ ] On the release PR, all seven shared Linux checks pass: Ruff lint/format,
-  strict mypy, Python 3.10–3.13 tests with >=95% coverage, and loopback
-  Net-SNMP integration. Also require the two PR-only checks: the targeted native
-  Windows junction/UDP regressions and the nonpublishing wheel + sdist gate.
-  Both run on PRs into `main` or `release/**`, including child PRs. The Windows
-  job uses native Windows on Python 3.12 and exercises owned-path junction
-  rejection and UDP lifecycle/loopback, not an entire Windows test matrix.
-  A push to `main` runs the shared Linux checks; it does not run the PR-only
-  jobs or publish.
-- [ ] All seven shared Linux checks also pass on the final `main` commit
+- [ ] On the release PR, all 11 shared Linux checks pass: Ruff lint/format,
+  strict mypy, six full test jobs on Python 3.10–3.15 (each with >=95%
+  coverage), and three loopback Net-SNMP integration jobs on 3.12, 3.14
+  and 3.15.
+- [ ] All four additional PR jobs pass: three native Windows junction/UDP
+  checks on 3.12, 3.14 and 3.15, and one nonpublishing wheel + sdist gate.
+  Windows coverage is targeted, not the full suite. These four jobs run on
+  PRs into `main` or `release/**`; a push to `main` runs only the shared
+  Linux checks and does not publish.
+- [ ] All 11 shared Linux checks also pass on the final `main` commit
   before tagging.
 - [ ] Lint passes with zero errors:
   ```bash
@@ -185,12 +185,12 @@ Keep the version marked unreleased until publication.
 
 Pushing a matching `v*.*.*` tag triggers the [release workflow](../.github/workflows/release.yml). Its order is:
 
-1. **Quality:** the same seven [Linux checks](../.github/workflows/quality.yml) as on PRs and `main`.
-2. **Packages:** the same nonpublishing [wheel and sdist gate](../.github/workflows/packages.yml) used on PRs. It builds both distributions in a fresh directory, checks each from its own clean venv outside the checkout, and runs `twine check --strict` on both. Checks include installed module/distribution origins and versions, both CLI versions, all public exports, `py.typed`, the base install without the optional dependency, and adding `[v3]` without replacing the local artifact. On a tag it also requires the tag to equal `v` plus the Hatch version. This blocks a recurrence of the v0.6.0 tag/package mismatch.
+1. **Quality:** the same 11 [Linux checks](../.github/workflows/quality.yml) as on PRs and `main`.
+2. **Packages:** the same nonpublishing [wheel and sdist gate](../.github/workflows/packages.yml) used on PRs. It builds both distributions in a fresh directory, installs the same pair on Python 3.12, 3.14 and 3.15 (each format in its own clean venv outside the checkout), and runs `twine check --strict` on both. Checks include installed module/distribution origins and versions, both CLI versions, all public exports, `py.typed`, the base install without the optional dependency, and adding `[v3]` without replacing the local artifact. On a tag it also requires the tag to equal `v` plus the Hatch version. This blocks a recurrence of the v0.6.0 tag/package mismatch.
 3. **Publish to PyPI:** only the tag workflow can publish. It requires both **Quality** and **Packages**, downloads the two verified files from the **same tag run**, and uses OIDC with the repository’s configured PyPI trusted publisher in the `pypi` environment. Only this job gets `id-token: write`.
 4. **Create GitHub Release:** only after PyPI publication succeeds, attach the same two files and generate release notes. Only this job gets `contents: write`.
 
-The Windows regression job is PR-only; it does not replace any Linux check and is not part of the tag workflow. A PR's package job checks the PR **head SHA** and never uploads a distribution artifact or gets a publish token. On a tag, the package job uploads the verified `dist` pair with **seven-day retention** for approval and downstream retries. If that artifact expires, rerun the tag's build/verification before publishing; never substitute bytes from a PR or another run.
+The Windows regression jobs run only on PRs, not on tags; they do not replace any Linux check. A PR's package job checks the PR **head SHA** and never uploads a distribution artifact or gets a publish token. On a tag, the package job uploads the verified `dist` pair with **seven-day retention** for approval and downstream retries. If that artifact expires, rerun the tag's build/verification before publishing; never substitute bytes from a PR or another run.
 
 - [ ] Confirm the tag workflow completed: Quality → Packages (including tag/version match) → Publish to PyPI → Create GitHub Release.
 - [ ] Verify the package is live:
