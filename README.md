@@ -128,8 +128,6 @@ Trishul 0.7.4 had lower median wall time than both PySNMP asyncio backends in al
 
 Speedups are **Run 1 / Run 2**, using the median of matched-block dispatcher ÷ Trishul wall-time ratios, not division of the displayed medians or a throughput claim.
 
-**Detailed benchmarking:** [Full benchmark results](https://github.com/tosumitdhaka/trishul-snmp/blob/c68c765f87acfbe74c20e116dfe89c2967f3b626/docs/benchmarks/trishul-snmp-0.7.4/README.md) · [Artifacts & replay](https://github.com/tosumitdhaka/trishul-snmp/blob/e42d980eab268d8cd41769c93f6da878331e8b22/docs/benchmarks/trishul-snmp-0.7.4/evidence-and-replay.md). Reports cover million-binding walks, sparse tables, traps/INFORMs, SNMPv3, codec, startup/MIB, CPU/RSS, responder capacity and collector tests, including adverse outcomes and limitations.
-
 The benchmark build used the same runtime code as the published 0.7.4 release. Measurements used a shared Linux VM, with one logical CPU and a 1 GiB address-space limit per measured process. Trishul’s single-GET p95 was lower in 9 of 12 paired blocks against each backend. From a cold import through the first GET, it beat the dispatcher in only 4 of 6 and 3 of 6 blocks. [All eight workloads and methodology](https://github.com/tosumitdhaka/trishul-snmp/blob/c89f9cc40ef54fe3f3d9c95abeb665b0b4b88713/docs/benchmarks/trishul-snmp-0.7.4_vs_pysnmp-7.1.38/README.md) · [Archived benchmark summary](https://github.com/tosumitdhaka/trishul-snmp/blob/d240791f9f1136e990e2fbe6af499caff98c410d/docs/benchmarks-0.7.4-pysnmp.md)
 
 ### Upgrading from Trishul 0.7.2
@@ -139,6 +137,8 @@ The benchmark build used the same runtime code as the published 0.7.4 release. M
 | Same 476-byte, size-limited GETBULK reply | 122.6 / 126.7 µs | 104.2 / 107.1 µs | About 15% less time |
 | Known-module MIB lookup | 10 module files | 1 module file | 9 fewer files |
 | Reused pool, 64 loopback GETs | 7.794 / 7.532 ms | 8.181 / 8.240 ms | 6.6% / 9.6% longer |
+
+**Detailed benchmarking:** [Full benchmark results](https://github.com/tosumitdhaka/trishul-snmp/blob/c68c765f87acfbe74c20e116dfe89c2967f3b626/docs/benchmarks/trishul-snmp-0.7.4/README.md) · [Artifacts & replay](https://github.com/tosumitdhaka/trishul-snmp/blob/e42d980eab268d8cd41769c93f6da878331e8b22/docs/benchmarks/trishul-snmp-0.7.4/evidence-and-replay.md). Reports cover million-binding walks, sparse tables, traps/INFORMs, SNMPv3, codec, startup/MIB, CPU/RSS, responder capacity and collector tests, including adverse outcomes and limitations.
 
 The [GETBULK and MIB study](https://github.com/tosumitdhaka/trishul-snmp/blob/4d426fc99d573c1148f201db19785652a7331dea/docs/benchmarks-0.7.4-corrected.md) and [64-GET retest](https://github.com/tosumitdhaka/trishul-snmp/blob/fedcf83afed976cf80379afeb160986eb4b8f92f/docs/benchmarks-pool64-merged.md) used separate fixtures. Compare versions **within** a row, not timings across studies. Percentages use paired timings; file counts exclude sidecars.
 
