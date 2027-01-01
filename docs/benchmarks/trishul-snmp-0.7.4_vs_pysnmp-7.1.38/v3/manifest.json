@@ -1,0 +1,185 @@
+{
+  "contract": "trishul-benchmark-v1",
+  "version": 1,
+  "profile": "v3",
+  "method": "Client-side black-box management API. No cryptographic primitive work.",
+  "arms": [
+    {
+      "id": "T",
+      "product": "trishul-snmp",
+      "version": "0.7.4",
+      "api": "V3Manager"
+    },
+    {
+      "id": "E",
+      "product": "pysnmp",
+      "version": "7.1.38",
+      "api": "hlapi.v3arch.asyncio.SnmpEngine/get_cmd"
+    }
+  ],
+  "cases": [
+    {
+      "id": "authNoPriv.cold",
+      "protocol": "SNMPv3 USM over UDP/IPv4 loopback",
+      "operation": "GET sysLocation.0",
+      "fixture_parameters": {
+        "responder": "Net-SNMP 5.9.4",
+        "implementation": "separate Debian 13 snmpd",
+        "endpoint": "ephemeral 127.0.0.1",
+        "context": "",
+        "mode": "authNoPriv",
+        "auth": "HMAC-SHA-2-256-192",
+        "privacy": "none",
+        "user": "v3bench",
+        "oid": "1.3.6.1.2.1.1.6.0",
+        "retries": 0,
+        "timeout_seconds": 2
+      },
+      "offered_work": "Fresh worker and new authority, one inclusive session construction/readiness plus first successful authenticated GET after imports; no preknown authoritative engine.",
+      "expected_result": {
+        "count_per_call": 1,
+        "tag": "OCTET STRING",
+        "ascii": "local-v3-fixture",
+        "error_status": 0,
+        "error_index": 0
+      },
+      "measurement_units": {
+        "raw": "[wall_ns,client_process_cpu_ns] per operation",
+        "summary": "microseconds (p50, nearest-rank p95)",
+        "memory": "peak resident KiB",
+        "network": "normal req/reply exchange classes",
+        "errors": "count"
+      }
+    },
+    {
+      "id": "authNoPriv.warm",
+      "protocol": "SNMPv3 USM over UDP/IPv4 loopback",
+      "operation": "GET sysLocation.0",
+      "fixture_parameters": {
+        "responder": "Net-SNMP 5.9.4",
+        "implementation": "separate Debian 13 snmpd",
+        "endpoint": "ephemeral 127.0.0.1",
+        "context": "",
+        "mode": "authNoPriv",
+        "auth": "HMAC-SHA-2-256-192",
+        "privacy": "none",
+        "user": "v3bench",
+        "oid": "1.3.6.1.2.1.1.6.0",
+        "retries": 0,
+        "timeout_seconds": 2
+      },
+      "offered_work": "Two discarded and checked primers after first GET; 20 sequential public GETs on that same session, concurrency 1.",
+      "expected_result": {
+        "count_per_call": 1,
+        "tag": "OCTET STRING",
+        "ascii": "local-v3-fixture",
+        "error_status": 0,
+        "error_index": 0
+      },
+      "measurement_units": {
+        "raw": "[wall_ns,client_process_cpu_ns] per operation",
+        "summary": "microseconds (p50, nearest-rank p95)",
+        "memory": "peak resident KiB",
+        "network": "normal req/reply exchange classes",
+        "errors": "count"
+      }
+    },
+    {
+      "id": "authPriv.cold",
+      "protocol": "SNMPv3 USM over UDP/IPv4 loopback",
+      "operation": "GET sysLocation.0",
+      "fixture_parameters": {
+        "responder": "Net-SNMP 5.9.4",
+        "implementation": "separate Debian 13 snmpd",
+        "endpoint": "ephemeral 127.0.0.1",
+        "context": "",
+        "mode": "authPriv",
+        "auth": "HMAC-SHA-2-256-192",
+        "privacy": "AES-128-CFB",
+        "user": "v3bench",
+        "oid": "1.3.6.1.2.1.1.6.0",
+        "retries": 0,
+        "timeout_seconds": 2
+      },
+      "offered_work": "Fresh worker and new authority, one inclusive session construction/readiness plus first successful authenticated GET after imports; no preknown authoritative engine.",
+      "expected_result": {
+        "count_per_call": 1,
+        "tag": "OCTET STRING",
+        "ascii": "local-v3-fixture",
+        "error_status": 0,
+        "error_index": 0
+      },
+      "measurement_units": {
+        "raw": "[wall_ns,client_process_cpu_ns] per operation",
+        "summary": "microseconds (p50, nearest-rank p95)",
+        "memory": "peak resident KiB",
+        "network": "normal req/reply exchange classes",
+        "errors": "count"
+      }
+    },
+    {
+      "id": "authPriv.warm",
+      "protocol": "SNMPv3 USM over UDP/IPv4 loopback",
+      "operation": "GET sysLocation.0",
+      "fixture_parameters": {
+        "responder": "Net-SNMP 5.9.4",
+        "implementation": "separate Debian 13 snmpd",
+        "endpoint": "ephemeral 127.0.0.1",
+        "context": "",
+        "mode": "authPriv",
+        "auth": "HMAC-SHA-2-256-192",
+        "privacy": "AES-128-CFB",
+        "user": "v3bench",
+        "oid": "1.3.6.1.2.1.1.6.0",
+        "retries": 0,
+        "timeout_seconds": 2
+      },
+      "offered_work": "Two discarded and checked primers after first GET; 20 sequential public GETs on that same session, concurrency 1.",
+      "expected_result": {
+        "count_per_call": 1,
+        "tag": "OCTET STRING",
+        "ascii": "local-v3-fixture",
+        "error_status": 0,
+        "error_index": 0
+      },
+      "measurement_units": {
+        "raw": "[wall_ns,client_process_cpu_ns] per operation",
+        "summary": "microseconds (p50, nearest-rank p95)",
+        "memory": "peak resident KiB",
+        "network": "normal req/reply exchange classes",
+        "errors": "count"
+      }
+    }
+  ],
+  "resources": {
+    "address_space_bytes": 1073741824,
+    "soft_equals_hard": true,
+    "client_cpus": 1,
+    "fixture_cpus": 1,
+    "fixture_shares_cpu_with": "UDP relay/controller, not manager",
+    "process_scope": "each client, controller and fresh snmpd"
+  },
+  "schedule": {
+    "full": "2 swapped placements; per placement, 10 adjacent arm pairs for each mode (6 T/E, 2 T/T, 2 E/E); mode order alternated; reverse order and pair orientation on placement 2.",
+    "smoke": "1 placement, T/E, 2 modes, 1 checked primer and 2 measured warm GETs per client",
+    "independence": "Fresh client process, loop, home, manager, responder and relay per run; sequential, one in flight."
+  },
+  "validations": [
+    "Exact installed Python distribution file identities from locks, including optional deps",
+    "Fixture serves only localhost on a high port and owns the socket",
+    "All responses including primers have exact status/index, OID, BER type and value",
+    "Record only envelope-level discovery/secured message classes, never packet payloads",
+    "Withhold cold T/E ratios unless every cold request/reply class sequence matches across all launches in that mode and placement",
+    "Warm must observe exactly one matching secured request and response for every single call",
+    "Recheck singleton thread affinity, 1 GiB address-space soft+hard and ENOMEM mapping proof",
+    "Check complete serial schedule, independent same-build controls and CPU steal tick evidence",
+    "Exact deterministic raw evidence to CSV replay; negative tests for counts, timings, metadata, provenance, order and fixture conditions."
+  ],
+  "excluded": [
+    "No PySNMP v1arch/dispatcher v3 path",
+    "No direct measurement or comparison of cryptographic primitives",
+    "No v3 notifications, GETBULK/table/fleet, fault handling or production targets",
+    "No comparison of rows which do different discovery work",
+    "Import, internal construction/readiness and first API call are diagnostic boundaries only, not comparable discovery-only latencies"
+  ]
+}

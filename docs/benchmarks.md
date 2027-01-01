@@ -6,6 +6,8 @@
 
 **Notification integration:** [public SNMPv2c trap send, actual listener receipt and INFORM ACK](benchmarks/trishul-snmp-0.7.4_vs_pysnmp-7.1.38/notifications/README.md), including serial and bounded bursts, exact delivery evidence and an observed PySNMP v1arch background-error limitation.
 
+**SNMPv3 polling integration:** [cold discovery and warmed authNoPriv/authPriv GET](benchmarks/trishul-snmp-0.7.4_vs_pysnmp-7.1.38/v3/README.md), with identical verified public GET results and normal discovery/secured exchange counts, pinned independent localhost Net-SNMP fixture, wall/CPU and RSS controls.
+
 **Post-merge, January 1:** [warm 64-endpoint retest](benchmarks-pool64-merged.md) compares the merged 0.7.4 wheel with 0.7.2 and 0.7.3. Paired wall p50 versus 0.7.2 was +6.6%/+9.6%, rather than the full study’s +35.9%/+29.8%. Only this reused-pool case was timed.
 
 **Full-matrix results:** [corrected 0.7.4 installed-wheel audit rerun](benchmarks-0.7.4-corrected.md). After three compatibility corrections, including reverting the measured walk optimization, the same full two-placement and four-wheel matrix was rerun on the exact corrected candidate, which remains unreleased. The report gives the cap improvement, MIB verification costs, inherited pooled and V1 signals, adverse timings and measured correction tradeoffs, with exact identities and controls.

@@ -1,0 +1,82 @@
+{
+  "extra": [
+    {
+      "file": "cffi-2.0.0-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+      "package": "cffi",
+      "version": "2.0.0",
+      "sha256": "3e17ed538242334bf70832644a32a7aae3d83b57567f9fd60a26257e992b79ba",
+      "payload": [
+        23,
+        "357b95790baa33a38f5f206d3d714febf9d3e90759d487c64e9972bfcda1608c"
+      ]
+    },
+    {
+      "file": "cryptography-50.0.1-cp311-abi3-manylinux_2_34_x86_64.whl",
+      "package": "cryptography",
+      "version": "50.0.1",
+      "sha256": "51afcfceb15597cf2635068e4ac9a56b2abde622edde17f37d85fd7b5306497a",
+      "payload": [
+        112,
+        "a42052f886779563e3283e7d63a99d0d96ddf615cfe7a4aaaa3eb7c5f12b46c9"
+      ]
+    },
+    {
+      "file": "pycparser-2.23-py3-none-any.whl",
+      "package": "pycparser",
+      "version": "2.23",
+      "sha256": "e5c6e8d3fbad53479cab09ac03729e0a9faf2bee3db8208a550daf5af81a5934",
+      "payload": [
+        18,
+        "dbdce9a587edebc499cbf79522c9a554cf537be11fa7ef00d489709e8eb3953e"
+      ]
+    }
+  ],
+  "debian": [
+    {
+      "file": "libpci3_1%3a3.13.0-2_amd64.deb",
+      "sha256": "f8f01883368fe86417b3845aa08ea3508ca59f5e1bb0983673629e227f5ac868"
+    },
+    {
+      "file": "libsnmp-base_5.9.4+dfsg-2+deb13u1_all.deb",
+      "sha256": "a6221118a34ef418a77e923617ba009efae93b592abc4d7c373d46cb5daac69f"
+    },
+    {
+      "file": "libsnmp40t64_5.9.4+dfsg-2+deb13u1_amd64.deb",
+      "sha256": "4e454a4c7ca0e5a4acbd433c4d5ddf246335a508df99faf8c996842c09688fcd"
+    },
+    {
+      "file": "snmpd_5.9.4+dfsg-2+deb13u1_amd64.deb",
+      "sha256": "0b4a6088524946e91425912235e7b02c8043d0eaa0e2939d64011e3e705d2d66"
+    }
+  ],
+  "fixture": [
+    {
+      "path": "usr/sbin/snmpd",
+      "sha256": "e978cf8451e58d45455dce3d203bb8161e553938d1209476f7ef8d70030b1c15"
+    },
+    {
+      "path": "usr/lib/x86_64-linux-gnu/libnetsnmp.so.40.2.1",
+      "sha256": "c85574a4ab075956e487bdf831bb3484680311b1865084ad4e30206179b333d1"
+    },
+    {
+      "path": "usr/lib/x86_64-linux-gnu/libnetsnmpagent.so.40.2.1",
+      "sha256": "213ac6cce4a7d8423d1568e042ac1e7f30abf56ff3b94b9d5fbf53181d1b2d6a"
+    },
+    {
+      "path": "usr/lib/x86_64-linux-gnu/libnetsnmphelpers.so.40.2.1",
+      "sha256": "9efa5cb5f93959729183179a134b06d92914d652fc368b16690fb59c869753be"
+    },
+    {
+      "path": "usr/lib/x86_64-linux-gnu/libnetsnmpmibs.so.40.2.1",
+      "sha256": "a9f894cf356ef129b85f3bae511ada1b2eab802b40c30ec2285605200edd9a4b"
+    },
+    {
+      "path": "usr/lib/x86_64-linux-gnu/libpci.so.3.13.0",
+      "sha256": "2884e9ebcdd2bd3f16092da0b821f068e3bf5f76e6593a8902b1691d5edc737c"
+    },
+    {
+      "path": "usr/lib/x86_64-linux-gnu/libsnmp.so.40.2.1",
+      "sha256": "2382349803680b0b2b5282023cf0a378989bd76c2daa11f2f93ee8ceacc2f998"
+    }
+  ]
+}
