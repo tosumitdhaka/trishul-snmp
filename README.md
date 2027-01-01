@@ -113,13 +113,13 @@ See [Python API](docs/python-api.md), [configuration](docs/configuration.md), an
 
 ## Performance & Benchmarks
 
-Representative checked workloads in the [unreleased 0.7.4 study](docs/benchmarks-0.7.4-corrected.md):
+In [local tests of the unreleased 0.7.4 candidate](docs/benchmarks-0.7.4-corrected.md):
 
-- **Capped GETBULK:** reuse complete encoded bindings instead of re-encoding prefixes. The same 476-byte reply took about **59% less median build wall time** than 0.7.3 in both runs; already-fitting replies showed no consistent gain.
-- **Lazy MIB lookup:** a filtered hit read **1 of 10 module files**, versus 10 in both earlier releases. Uncertain cold lookups may inspect remaining modules; settled repeats in the fixture needed no more reads.
-- **Shared-socket polling:** one reused IPv4 socket polled 64 loopback endpoints concurrently in about **8.2 ms per batch** ([post-merge medians](docs/benchmarks-pool64-merged.md)), lower than 0.7.3 (8.5–8.6 ms) but longer than 0.7.2 (7.5–7.8 ms).
+- **Size-limited GETBULK replies.** The responder encodes each binding once and reuses the bytes to fit the size limit. Median time to build the same 476-byte reply fell about **59%** versus 0.7.3 in both runs. Replies that already fit showed no consistent change.
+- **Lazy MIB lookup.** A filtered lookup for a known module opened **1 of 10 module files**; the same lookup opened all ten in both earlier versions. When the loader cannot rule out a match, it checks remaining modules for correctness. Repeating a resolved lookup in this test needed no additional module reads.
+- **One socket, 64 endpoints.** One reused IPv4 socket handled 64 concurrent loopback GETs in [about **8.2 ms per batch**](docs/benchmarks-pool64-merged.md) (median wall time; 0.7.3: 8.5–8.6 ms; 0.7.2: 7.5–7.8 ms).
 
-[Work-count profiling](docs/benchmark-studies/pool-fanout.md#historical-072-to-073-shift) found additional peer normalization for reply matching; its latency contribution was not isolated. The [broader study](docs/benchmarks-0.7.4-corrected.md#why-the-apparent-warm-64-slowdown-changed-versus-114) observed a larger adverse gap versus 0.7.2 on a shared VM, with control variation. Loopback results do not predict device-fleet performance.
+Compared with 0.7.2, the pool retains [extra address work introduced in 0.7.3](docs/benchmark-studies/pool-fanout.md#historical-072-to-073-shift) to match replies to expected peers. Tests did not isolate its cost. The [gap versus 0.7.2 was larger in the earlier full study](docs/benchmarks-0.7.4-corrected.md#why-the-apparent-warm-64-slowdown-changed-versus-114), on a shared VM with variable scheduling. Use these local measurements as a guide, not a prediction for your network.
 
 ### Historical cross-library comparison
 
